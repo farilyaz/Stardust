@@ -1,34 +1,42 @@
-# Stardust ⭐
-
 <p align="center">
-  <img src="assets/stardust-mascot.png" alt="Stardust's purple star mascot wearing a chess crown" width="240">
+  <img src="assets/stardust-mascot.png" alt="Stardust's purple star mascot wearing a chess crown" width="220">
 </p>
 
-Stardust is an ambitious chess bot project with a bold goal: become stronger than Stockfish, Reckless, Leela Chess Zero, and other leading chess engines.
+<h1 align="center">Stardust</h1>
 
-The project is just getting started. Beating these engines is a long-term ambition, and Stardust has no measured playing strength yet.
+<p align="center">A chess engine built from scratch.</p>
 
-## Development plan
+---
 
-- Build a reliable chess engine with legal move generation and complete chess rules.
-- Add position evaluation and a search algorithm to find strong moves.
-- Support the Universal Chess Interface (UCI) to work with chess GUIs and engine testing tools.
-- Improve search, evaluation, and time management through testing.
-- Benchmark against established engines under consistent hardware and time controls, and publish results.
+## About
+
+Stardust is a personal research project: a chess engine written and tuned by one person. The long-term goal is to compete with the strongest engines, such as Stockfish, Reckless and Leela Chess Zero.
+
+The project is at an early stage. It has no measured playing strength yet, and results will be published only once they can be reproduced.
+
+## Roadmap
+
+1. Legal move generation covering the full rules of chess
+2. Position evaluation and search
+3. UCI support, so it works with standard chess GUIs and testing tools
+4. Search, evaluation and time management tuned through testing
+5. Benchmarks against established engines under fixed hardware and time controls
 
 ## Getting started
 
 ```sh
-git clone https://github.com/farzeenilyaszargar/stardust.git
-cd stardust
+git clone https://github.com/farilyaz/Stardust.git
+cd Stardust
 ```
 
-Engine code, build instructions, and playing instructions will be added as development progresses.
+Build and usage instructions will be added along with the engine code.
 
 ## Contributing
 
-Ideas, bug reports, testing, and code contributions are welcome. Open an issue to discuss improvements or submit a pull request.
+Stardust is developed by a single author, and the work is part of their own research. To keep the code and results consistent, **pull requests from outside contributors are not accepted.**
 
----
+You are welcome to:
 
-**Aim high. Think deeper. Wander among the stars.**
+- **Fork** the repository and build on it in your own copy
+- **Open an issue** to report a bug or share an observation
+- **Star** the project to follow its progress
