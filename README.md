@@ -10,7 +10,7 @@
 
 ## About
 
-Stardust is a UCI chess engine designed, written and tuned by one person. Every part of it is built from the ground up: move generation, search, evaluation and time management. The goal is to understand what makes engines strong, not only to copy what already works.
+Stardust is a chess engine designed, written and tuned by one person. Every part of it is built from the ground up: move generation, search, evaluation and time management. The goal is to understand what makes engines strong, not only to copy what already works.
 
 The long-term target is to compete with the strongest engines in the world, including Stockfish, Reckless and Leela Chess Zero.
 
