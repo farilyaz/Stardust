@@ -1,7 +1,7 @@
 # Stardust ⭐
 
 <p align="center">
-  <img src="assets/stardust-mascot.png" alt="Stardust's cheeky yellow star mascot" width="240">
+  <img src="assets/stardust-mascot.png" alt="Stardust's purple star mascot wearing a chess crown" width="240">
 </p>
 
 Stardust is an ambitious chess bot project with a bold goal: become stronger than Stockfish, Reckless, Leela Chess Zero, and other leading chess engines.
