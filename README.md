@@ -4,15 +4,17 @@
 
 <h1 align="center">Stardust</h1>
 
-<p align="center">A chess engine built from scratch.</p>
+<p align="center">A chess engine built from first principles, aiming for the top of the rating lists.</p>
 
 ---
 
 ## About
 
-Stardust is a personal research project: a chess engine written and tuned by one person. The long-term goal is to compete with the strongest engines, such as Stockfish, Reckless and Leela Chess Zero.
+Stardust is a UCI chess engine designed, written and tuned by one person. Every part of it is built from the ground up: move generation, search, evaluation and time management. The goal is to understand what makes engines strong, not only to copy what already works.
 
-The project is at an early stage. It has no measured playing strength yet, and results will be published only once they can be reproduced.
+The long-term target is to compete with the strongest engines in the world, including Stockfish, Reckless and Leela Chess Zero.
+
+Stardust is in early development and has no measured playing strength yet. Strength claims will be published only alongside reproducible test results.
 
 ## Roadmap
 
@@ -21,15 +23,6 @@ The project is at an early stage. It has no measured playing strength yet, and r
 3. UCI support, so it works with standard chess GUIs and testing tools
 4. Search, evaluation and time management tuned through testing
 5. Benchmarks against established engines under fixed hardware and time controls
-
-## Getting started
-
-```sh
-git clone https://github.com/farilyaz/Stardust.git
-cd Stardust
-```
-
-Build and usage instructions will be added along with the engine code.
 
 ## Contributing
 
