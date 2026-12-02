@@ -2,9 +2,10 @@
 //! builds and trains with nothing but a Rust toolchain.
 use crate::board::Board;
 use crate::controller::{Controller, HIDDEN, INPUTS};
-use crate::nnue::{feature, Network, FEATURES, QA, QB, SCALE};
+use crate::nnue::{bucket, feature, mirrored, Network, BUCKETS, FEATURES, QA, QB, SCALE};
 use crate::selfplay::SAMPLE_BYTES;
 use crate::types::*;
+use std::io::BufRead;
 
 struct Adam {
     m: Vec<f32>,
@@ -146,9 +147,12 @@ pub fn train_controller(
 
 // ---- NNUE ----
 
+/// At most 32 pieces, as feature indices seen by the side to move and by the
+/// opponent.
 struct Position {
-    /// Feature indices seen by the side to move and by the opponent.
-    features: [Vec<u16>; 2],
+    features: [[u16; 32]; 2],
+    pieces: u8,
+    bucket: u8,
     /// Search score in network units, and game result, for the side to move.
     score: f32,
     result: f32,
@@ -164,15 +168,21 @@ fn parse_position(line: &str) -> Option<Position> {
         result = 1.0 - result;
     }
     let view = |v: Color| {
-        Squares(board.occ())
-            .filter_map(|sq| board.piece_at(sq).map(|(c, k)| feature(v, c, k, sq) as u16))
-            .collect()
+        let (mut out, mirror) = ([0; 32], mirrored(&board, v));
+        for (slot, sq) in out.iter_mut().zip(Squares(board.occ())) {
+            let (c, k) = board.piece_at(sq).expect("square is occupied");
+            *slot = feature(v, mirror, c, k, sq) as u16;
+        }
+        out
     };
     let features = [view(board.stm), view(!board.stm)];
-    Some(Position { features, score: score / SCALE as f32, result })
+    let pieces = board.occ().count_ones() as u8;
+    let bucket = bucket(&board) as u8;
+    Some(Position { features, pieces, bucket, score: score / SCALE as f32, result })
 }
 
-/// Weights in one vector: features, feature biases, outputs, output biases.
+/// Weights in one vector: features, feature biases, then for each bucket the
+/// output weights and the output biases.
 struct FloatNet {
     h: usize,
     w: Vec<f32>,
@@ -180,15 +190,17 @@ struct FloatNet {
 
 impl FloatNet {
     fn size(h: usize) -> usize {
-        FEATURES * h + h + 4 * h + 2
+        FEATURES * h + h + BUCKETS * (4 * h + 2)
     }
 
     fn gradient(&self, p: &Position, g: &mut [f32]) -> f32 {
         let h = self.h;
-        let (bias, out) = (FEATURES * h, FEATURES * h + h);
+        let bias = FEATURES * h;
+        let out = bias + h + p.bucket as usize * (4 * h + 2);
+        let feats = p.features.each_ref().map(|f| &f[..p.pieces as usize]);
         let mut acc = vec![0.0; 2 * h];
-        for (half, feats) in acc.chunks_exact_mut(h).zip(&p.features) {
-            half.copy_from_slice(&self.w[bias..out]);
+        for (half, feats) in acc.chunks_exact_mut(h).zip(feats) {
+            half.copy_from_slice(&self.w[bias..bias + h]);
             for &f in feats {
                 let row = &self.w[f as usize * h..][..h];
                 half.iter_mut().zip(row).for_each(|(a, w)| *a += w);
@@ -201,7 +213,7 @@ impl FloatNet {
             sum + self.w[out + 4 * h + o]
         };
         let (x, u) = (output(0), output(1));
-        let target = 0.75 * sigmoid(p.score) + 0.25 * p.result;
+        let target = 0.9 * sigmoid(p.score) + 0.1 * p.result;
         let guess = sigmoid(x);
         // The second output learns how wrong the first one is.
         let error = (x - p.score).abs().min(1.0);
@@ -213,7 +225,7 @@ impl FloatNet {
                 g[out + o * 2 * h + i] += d[o] * active[i] * active[i];
             }
         }
-        for (half, feats) in p.features.iter().enumerate() {
+        for (half, feats) in feats.into_iter().enumerate() {
             let back: Vec<f32> = (0..h)
                 .map(|j| {
                     let i = half * h + j;
@@ -237,17 +249,24 @@ impl FloatNet {
             self.w[r].iter().map(|x| (x * q as f32).round() as i16).collect()
         };
         let (bias, out) = (FEATURES * h, FEATURES * h + h);
-        let o = |i: usize| (self.w[out + 4 * h + i] * (QA * QB) as f32).round() as i32;
+        let step = 4 * h + 2;
+        let start = |b: usize| out + b * step;
         Network {
             hidden: h,
             feature_weights: short(0..bias, QA),
             feature_biases: short(bias..out, QA),
-            output_weights: short(out..out + 4 * h, QB),
-            output_biases: [o(0), o(1)],
+            output_weights: (0..BUCKETS)
+                .flat_map(|b| short(start(b)..start(b) + 4 * h, QB))
+                .collect(),
+            output_biases: (0..BUCKETS)
+                .flat_map(|b| [start(b) + 4 * h, start(b) + 4 * h + 1])
+                .map(|i| (self.w[i] * (QA * QB) as f32).round() as i32)
+                .collect(),
         }
     }
 }
 
+/// `data` may name several files, separated by commas.
 pub fn train_nnue(
     data: &str,
     output: &str,
@@ -255,14 +274,18 @@ pub fn train_nnue(
     epochs: usize,
     threads: usize,
 ) -> Result<(), String> {
-    let text = String::from_utf8(read(data)?).map_err(|_| "data is not text")?;
-    let mut rows: Vec<Position> = text.lines().filter_map(parse_position).collect();
+    let mut rows: Vec<Position> = Vec::new();
+    for path in data.split(',') {
+        let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        let lines = std::io::BufReader::new(file).lines().map_while(Result::ok);
+        rows.extend(lines.filter_map(|l| parse_position(&l)));
+    }
     if rows.len() < 100 {
         return Err("not enough positions".into());
     }
     let mut rng = Rng(1);
     // Split by game order, so one game never lands on both sides.
-    let held_out = rows.len() / 20 + 1;
+    let held_out = rows.len() / 40 + 1;
     let (test, train) = rows.split_at_mut(held_out);
     println!("{} positions, {} held out", train.len(), test.len());
 
@@ -273,8 +296,10 @@ pub fn train_nnue(
     let mut adam = Adam::new(n);
     for epoch in 1..=epochs {
         shuffle(train, &mut rng);
-        let lr = 0.001 * (1.0 - 0.95 * (epoch - 1) as f32 / epochs as f32);
-        for batch in train.chunks(1024) {
+        // Cosine decay.
+        let done = (epoch - 1) as f32 / epochs as f32;
+        let lr = 0.00003 + 0.001 * (1.0 + (done * std::f32::consts::PI).cos()) / 2.0;
+        for batch in train.chunks(4096) {
             let (g, _) = batch_gradient(batch, n, threads, |p, g| net.gradient(p, g));
             adam.step(&mut net.w, &g, lr);
             // Keeps quantised values inside 16 bits.
@@ -324,14 +349,15 @@ mod tests {
         let fen = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1";
         let board = Board::from_fen(fen).unwrap();
         let q = net.quantize();
-        let quantised = q.evaluate(&q.refresh(&board), board.stm).score as f32 / SCALE as f32;
+        let quantised = q.evaluate(&q.refresh(&board), &board).score as f32 / SCALE as f32;
         // With a sure-loss target the output bias gradient reveals the output.
         let mut p = parse_position(&format!("{fen}|0|0")).unwrap();
         p.score = quantised;
+        let i = FEATURES * h + h + p.bucket as usize * (4 * h + 2) + 4 * h;
         p.result = sigmoid(quantised);
         let mut g = vec![0.0; FloatNet::size(h)];
         net.gradient(&p, &mut g);
-        assert!(g[FloatNet::size(h) - 2].abs() < 0.02);
+        assert!(g[i].abs() < 0.02);
     }
 
     #[test]

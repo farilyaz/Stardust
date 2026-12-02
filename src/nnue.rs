@@ -1,15 +1,18 @@
-//! Efficiently updatable network: (768 -> H) x 2 perspectives -> 2 outputs.
+//! Efficiently updatable network: (768 -> H) x 2 perspectives -> 8 x 2 outputs.
 //!
-//! Output 0 is the score, output 1 the expected absolute error.
+//! Each perspective is mirrored so its own king stands on files a to d. The
+//! output layer is chosen by the number of pieces left. Output 0 is the score,
+//! output 1 the expected absolute error.
 //! File layout (little endian): magic, u32 hidden size, i16 feature weights
-//! [768][H], i16 feature biases [H], i16 output weights [2][2H], i32 output
-//! biases [2].
+//! [768][H], i16 feature biases [H], i16 output weights [8][2][2H], i32 output
+//! biases [8][2].
 use crate::board::Board;
 use crate::eval::{Eval, MAX_EVAL};
 use crate::types::*;
 
-pub const MAGIC: &[u8; 8] = b"SDNNUE01";
+pub const MAGIC: &[u8; 8] = b"SDNNUE02";
 pub const FEATURES: usize = 768;
+pub const BUCKETS: usize = 8;
 pub const QA: i32 = 255;
 pub const QB: i32 = 64;
 pub const SCALE: i32 = 400;
@@ -21,16 +24,25 @@ pub struct Network {
     pub feature_weights: Vec<i16>,
     pub feature_biases: Vec<i16>,
     pub output_weights: Vec<i16>,
-    pub output_biases: [i32; 2],
+    pub output_biases: Vec<i32>,
 }
 
 /// Hidden layer values seen from White and from Black, stored back to back.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Accumulator(pub Vec<i16>);
 
-pub fn feature(view: Color, c: Color, k: Kind, sq: Square) -> usize {
-    let flip = if view == Color::White { 0 } else { 56 };
+/// Is the view of this colour flipped left to right?
+pub fn mirrored(board: &Board, view: Color) -> bool {
+    board.king(view).file() >= 4
+}
+
+pub fn feature(view: Color, mirror: bool, c: Color, k: Kind, sq: Square) -> usize {
+    let flip = if view == Color::White { 0 } else { 56 } ^ if mirror { 7 } else { 0 };
     (c != view) as usize * 384 + k.idx() * 64 + (sq.idx() ^ flip)
+}
+
+pub fn bucket(board: &Board) -> usize {
+    (board.occ().count_ones() as usize).saturating_sub(2).min(31) / 4
 }
 
 impl Network {
@@ -52,8 +64,8 @@ impl Network {
         if hidden == 0 || hidden > MAX_HIDDEN {
             return Err("unsupported hidden size".into());
         }
-        let shorts = FEATURES * hidden + hidden + 4 * hidden;
-        if data.len() != 12 + shorts * 2 + 8 {
+        let shorts = FEATURES * hidden + hidden + BUCKETS * 4 * hidden;
+        if data.len() != 12 + shorts * 2 + BUCKETS * 8 {
             return Err("network file has the wrong length".into());
         }
         let mut w =
@@ -61,45 +73,53 @@ impl Network {
         let mut take = |n: usize| w.by_ref().take(n).collect::<Vec<i16>>();
         let feature_weights = take(FEATURES * hidden);
         let feature_biases = take(hidden);
-        let output_weights = take(4 * hidden);
-        let tail = &data[data.len() - 8..];
-        let bias = |i: usize| i32::from_le_bytes(tail[i..i + 4].try_into().unwrap());
-        Ok(Network {
-            hidden,
-            feature_weights,
-            feature_biases,
-            output_weights,
-            output_biases: [bias(0), bias(4)],
-        })
+        let output_weights = take(BUCKETS * 4 * hidden);
+        // Larger weights would overflow the 16-bit products in `evaluate`.
+        if output_weights.iter().any(|w| w.abs() > 127) {
+            return Err("network output weights are out of range".into());
+        }
+        let output_biases = data[12 + shorts * 2..]
+            .chunks_exact(4)
+            .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
+            .collect();
+        Ok(Network { hidden, feature_weights, feature_biases, output_weights, output_biases })
     }
 
     pub fn load(path: &str) -> Result<Self, String> {
         Self::from_bytes(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?)
     }
 
-    fn apply(&self, acc: &mut [i16], view: Color, c: Color, k: Kind, sq: Square, add: bool) {
-        let f = feature(view, c, k, sq) * self.hidden;
-        let half = &mut acc[view.idx() * self.hidden..][..self.hidden];
-        for (a, w) in half.iter_mut().zip(&self.feature_weights[f..f + self.hidden]) {
-            *a = if add { a.wrapping_add(*w) } else { a.wrapping_sub(*w) };
+    fn row(&self, f: usize) -> &[i16] {
+        &self.feature_weights[f * self.hidden..][..self.hidden]
+    }
+
+    fn refresh_view(&self, board: &Board, view: Color, acc: &mut [i16]) {
+        acc.copy_from_slice(&self.feature_biases);
+        let mirror = mirrored(board, view);
+        for sq in Squares(board.occ()) {
+            if let Some((c, k)) = board.piece_at(sq) {
+                let row = self.row(feature(view, mirror, c, k, sq));
+                acc.iter_mut().zip(row).for_each(|(a, w)| *a = a.wrapping_add(*w));
+            }
         }
     }
 
     pub fn refresh(&self, board: &Board) -> Accumulator {
-        let mut acc = Accumulator([&self.feature_biases[..], &self.feature_biases].concat());
-        for sq in Squares(board.occ()) {
-            if let Some((c, k)) = board.piece_at(sq) {
-                for view in Color::ALL {
-                    self.apply(&mut acc.0, view, c, k, sq, true);
-                }
-            }
+        let mut acc = vec![0; 2 * self.hidden];
+        for (view, half) in Color::ALL.into_iter().zip(acc.chunks_exact_mut(self.hidden)) {
+            self.refresh_view(board, view, half);
         }
-        acc
+        Accumulator(acc)
     }
 
     /// Updates `next` from the accumulator of the previous position.
     pub fn update(&self, prev: &Accumulator, old: &Board, new: &Board, next: &mut Accumulator) {
-        next.0.clone_from(&prev.0);
+        let h = self.hidden;
+        next.0.resize(2 * h, 0);
+        // A move changes at most four piece squares; null moves change none.
+        let mut added = [(Color::White, Kind::Pawn, Square(0)); 4];
+        let mut removed = added;
+        let (mut n_add, mut n_sub) = (0, 0);
         for c in Color::ALL {
             let changed = old.color(c) ^ new.color(c);
             if changed == 0 {
@@ -107,30 +127,72 @@ impl Network {
             }
             for k in Kind::ALL {
                 for sq in Squares(old.bb(c, k) ^ new.bb(c, k)) {
-                    let add = new.bb(c, k) & sq.bb() != 0;
-                    for view in Color::ALL {
-                        self.apply(&mut next.0, view, c, k, sq, add);
+                    if new.bb(c, k) & sq.bb() != 0 {
+                        added[n_add] = (c, k, sq);
+                        n_add += 1;
+                    } else {
+                        removed[n_sub] = (c, k, sq);
+                        n_sub += 1;
+                    }
+                }
+            }
+        }
+        for view in Color::ALL {
+            let from = &prev.0[view.idx() * h..][..h];
+            let to = &mut next.0[view.idx() * h..][..h];
+            let mirror = mirrored(new, view);
+            if mirror != mirrored(old, view) {
+                self.refresh_view(new, view, to);
+                continue;
+            }
+            let row = |&(c, k, sq): &(Color, Kind, Square)| self.row(feature(view, mirror, c, k, sq));
+            match (&added[..n_add], &removed[..n_sub]) {
+                ([a], [s]) => {
+                    let (a, s) = (row(a), row(s));
+                    for i in 0..h {
+                        to[i] = from[i].wrapping_add(a[i]).wrapping_sub(s[i]);
+                    }
+                }
+                ([a], [s, t]) => {
+                    let (a, s, t) = (row(a), row(s), row(t));
+                    for i in 0..h {
+                        to[i] = from[i].wrapping_add(a[i]).wrapping_sub(s[i]).wrapping_sub(t[i]);
+                    }
+                }
+                (adds, subs) => {
+                    to.copy_from_slice(from);
+                    for p in adds {
+                        to.iter_mut().zip(row(p)).for_each(|(x, w)| *x = x.wrapping_add(*w));
+                    }
+                    for p in subs {
+                        to.iter_mut().zip(row(p)).for_each(|(x, w)| *x = x.wrapping_sub(*w));
                     }
                 }
             }
         }
     }
 
-    pub fn evaluate(&self, acc: &Accumulator, stm: Color) -> Eval {
-        let h = self.hidden;
-        let mut sums = [0i64; 2];
-        for (out, sum) in sums.iter_mut().enumerate() {
-            for (i, view) in [stm, !stm].into_iter().enumerate() {
-                let weights = &self.output_weights[(out * 2 + i) * h..][..h];
+    pub fn evaluate(&self, acc: &Accumulator, board: &Board) -> Eval {
+        let (h, b) = (self.hidden, bucket(board));
+        let out = |o: usize| {
+            let mut sum = 0i64;
+            for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
+                let weights = &self.output_weights[((b * 2 + o) * 2 + i) * h..][..h];
                 let values = &acc.0[view.idx() * h..][..h];
-                for (a, w) in values.iter().zip(weights) {
-                    let v = (*a as i32).clamp(0, QA);
-                    *sum += (v * v * *w as i32) as i64;
+                // Short runs cannot overflow 32 bits.
+                for (vs, ws) in values.chunks(128).zip(weights.chunks(128)) {
+                    let part: i32 = vs
+                        .iter()
+                        .zip(ws)
+                        .map(|(a, w)| {
+                            let v = (*a).clamp(0, QA as i16);
+                            v.wrapping_mul(*w) as i32 * v as i32
+                        })
+                        .sum();
+                    sum += part as i64;
                 }
             }
-        }
-        let out = |i: usize| {
-            let x = sums[i] / QA as i64 + self.output_biases[i] as i64;
+            let x = sum / QA as i64 + self.output_biases[b * 2 + o] as i64;
             (x * SCALE as i64 / (QA * QB) as i64) as i32
         };
         Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
@@ -150,8 +212,8 @@ mod tests {
             hidden: 16,
             feature_weights: v(FEATURES * 16, 40),
             feature_biases: v(16, 40),
-            output_weights: v(64, 60),
-            output_biases: [100, 50],
+            output_weights: v(64 * BUCKETS, 60),
+            output_biases: vec![100; 2 * BUCKETS],
         }
     }
 

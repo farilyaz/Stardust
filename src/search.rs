@@ -1,7 +1,7 @@
 //! Iterative-deepening principal variation search.
 use crate::board::Board;
 use crate::controller::{self, Context, Controller, Sample};
-use crate::eval::{Eval, Evaluator};
+use crate::eval::{Eval, Evaluator, MAX_EVAL};
 use crate::nnue::Accumulator;
 use crate::tt::{Bound, Table};
 use crate::types::*;
@@ -62,7 +62,9 @@ pub struct Recorder {
 }
 
 pub struct Searcher {
-    pub tt: Table,
+    pub tt: Arc<Table>,
+    /// Extra searchers that share the table, one per extra thread.
+    helpers: Vec<Searcher>,
     pub evaluator: Evaluator,
     pub controller: Option<Arc<Controller>>,
     pub recorder: Option<Recorder>,
@@ -71,6 +73,9 @@ pub struct Searcher {
     killers: [[Move; 2]; MAX_PLY + 2],
     evals: [i32; MAX_PLY + 2],
     acc: Vec<Accumulator>,
+    /// Boards on the current line, and which of them have an accumulator.
+    line: Vec<Board>,
+    ready: Vec<bool>,
     keys: Vec<u64>,
     pv: Vec<Vec<Move>>,
     limits: Limits,
@@ -111,7 +116,8 @@ fn from_tt(score: i32, ply: usize) -> i32 {
 impl Searcher {
     pub fn new(hash_mb: usize, evaluator: Evaluator) -> Self {
         Searcher {
-            tt: Table::new(hash_mb),
+            tt: Arc::new(Table::new(hash_mb)),
+            helpers: Vec::new(),
             evaluator,
             controller: None,
             recorder: None,
@@ -120,6 +126,8 @@ impl Searcher {
             killers: [[Move::NONE; 2]; MAX_PLY + 2],
             evals: [0; MAX_PLY + 2],
             acc: vec![Accumulator::default(); MAX_PLY + 2],
+            line: vec![Board::startpos(); MAX_PLY + 2],
+            ready: vec![false; MAX_PLY + 2],
             keys: Vec::new(),
             pv: vec![Vec::new(); MAX_PLY + 2],
             limits: Limits::default(),
@@ -136,9 +144,52 @@ impl Searcher {
         *self.history = [[[0; 64]; 64]; 2];
     }
 
+    /// Uses `n` threads from now on. Data generation relies on the default, one.
+    pub fn set_threads(&mut self, n: usize) {
+        self.helpers.clear();
+        for _ in 1..n {
+            let mut s = Searcher::new(1, self.evaluator.clone());
+            s.tt = self.tt.clone();
+            self.helpers.push(s);
+        }
+    }
+
+    pub fn set_hash(&mut self, megabytes: usize) {
+        self.tt = Arc::new(Table::new(megabytes));
+        self.helpers.iter_mut().for_each(|h| h.tt = self.tt.clone());
+    }
+
     /// Searches `board`. `history` holds the hashes of earlier game positions.
     /// Clearing `stop` beforehand is the caller's job.
     pub fn search(
+        &mut self,
+        board: &Board,
+        history: &[u64],
+        limits: Limits,
+        info: impl FnMut(&Report),
+    ) -> Report {
+        self.tt.new_search();
+        let mut helpers = std::mem::take(&mut self.helpers);
+        let done = Arc::new(AtomicBool::new(false));
+        let report = std::thread::scope(|scope| {
+            for h in &mut helpers {
+                h.evaluator = self.evaluator.clone();
+                h.controller = self.controller.clone();
+                h.stop = done.clone();
+                let depth = limits.depth;
+                scope.spawn(move || {
+                    h.run(board, history, Limits { depth, ..Default::default() }, |_| {})
+                });
+            }
+            let report = self.run(board, history, limits, info);
+            done.store(true, Ordering::Relaxed);
+            report
+        });
+        self.helpers = helpers;
+        Report { nodes: report.nodes + self.helpers.iter().map(|h| h.nodes).sum::<u64>(), ..report }
+    }
+
+    fn run(
         &mut self,
         board: &Board,
         history: &[u64],
@@ -150,7 +201,6 @@ impl Searcher {
         self.nodes = 0;
         self.seldepth = 0;
         self.aborted = false;
-        self.tt.new_search();
         self.killers = [[Move::NONE; 2]; MAX_PLY + 2];
         for h in self.history.iter_mut().flatten().flatten() {
             *h /= 2;
@@ -159,6 +209,8 @@ impl Searcher {
         self.keys.push(board.hash);
         if let Some(net) = self.evaluator.network() {
             self.acc[0] = net.refresh(board);
+            self.line[0] = *board;
+            self.ready[0] = true;
         }
 
         let mut report = Report::default();
@@ -248,19 +300,26 @@ impl Searcher {
         (4..=span).step_by(2).any(|back| self.keys[last - back] == board.hash)
     }
 
-    fn evaluate(&self, board: &Board, ply: usize) -> Eval {
+    fn evaluate(&mut self, board: &Board, ply: usize) -> Eval {
+        // Accumulators are brought up to date only when a score is needed.
+        if let Evaluator::Nnue(net) = &self.evaluator {
+            let known = (0..=ply).rev().find(|&p| self.ready[p]).expect("the root is ready");
+            for p in known + 1..=ply {
+                let (prev, next) = self.acc.split_at_mut(p);
+                net.update(&prev[p - 1], &self.line[p - 1], &self.line[p], &mut next[0]);
+                self.ready[p] = true;
+            }
+        }
         let mut e = self.evaluator.evaluate(board, &self.acc[ply]);
         e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
         e
     }
 
-    fn enter(&mut self, old: &Board, new: &Board, ply: usize) {
+    fn enter(&mut self, new: &Board, ply: usize) {
         self.nodes += 1;
         self.keys.push(new.hash);
-        if let Evaluator::Nnue(net) = &self.evaluator {
-            let (prev, next) = self.acc.split_at_mut(ply + 1);
-            net.update(&prev[ply], old, new, &mut next[0]);
-        }
+        self.line[ply + 1] = *new;
+        self.ready[ply + 1] = false;
     }
 
     fn negamax(
@@ -315,7 +374,11 @@ impl Searcher {
         }
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
 
-        let eval = self.evaluate(board, ply);
+        let eval = if in_check {
+            Eval { score: alpha.clamp(-MAX_EVAL, MAX_EVAL), uncertainty: 0 }
+        } else {
+            self.evaluate(board, ply)
+        };
         self.evals[ply] = if in_check { -INF } else { eval.score };
         let improving = !in_check && ply >= 2 && eval.score > self.evals[ply - 2];
 
@@ -341,7 +404,7 @@ impl Searcher {
                 let r = 3 + depth / 4 + ((eval.score - beta) / 200).min(3);
                 let mut next = *board;
                 next.make_null();
-                self.enter(board, &next, ply);
+                self.enter(&next, ply);
                 let saved = std::mem::replace(&mut self.killers[ply + 1][0], NULL_MARK);
                 let s = -self.negamax(&next, -beta, -beta + 1, depth - r, ply + 1, !cut_node);
                 self.killers[ply + 1][0] = saved;
@@ -395,7 +458,7 @@ impl Searcher {
                 }
             }
 
-            self.enter(board, &next, ply);
+            self.enter(&next, ply);
             let new_depth = depth - 1;
             let mut s;
             if index == 0 {
@@ -587,7 +650,7 @@ impl Searcher {
             }
             let mut next = *board;
             next.make_move(m);
-            self.enter(board, &next, ply);
+            self.enter(&next, ply);
             let s = -self.quiesce(&next, -beta, -alpha, ply + 1);
             self.keys.pop();
             if self.aborted {

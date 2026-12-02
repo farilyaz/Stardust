@@ -67,6 +67,7 @@ pub fn run() {
                 say(concat!("id name Stardust ", env!("CARGO_PKG_VERSION")));
                 say("id author farilyaz");
                 say("option name Hash type spin default 64 min 1 max 65536");
+                say("option name Threads type spin default 1 min 1 max 256");
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
                 say("option name ControllerFile type string default <empty>");
@@ -111,8 +112,12 @@ impl Uci {
         let mut s = self.searcher.lock().unwrap();
         let result = match name.trim().to_ascii_lowercase().as_str() {
             "hash" => value.parse().map_err(|_| "bad hash size".to_string()).map(|mb: usize| {
-                s.tt = crate::tt::Table::new(mb.clamp(1, 65_536));
+                s.set_hash(mb.clamp(1, 65_536));
             }),
+            "threads" => value
+                .parse()
+                .map_err(|_| "bad thread count".to_string())
+                .map(|n: usize| s.set_threads(n.clamp(1, 256))),
             "uci_chess960" => {
                 self.chess960 = value == "true";
                 Ok(())

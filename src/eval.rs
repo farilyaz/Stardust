@@ -32,7 +32,7 @@ impl Evaluator {
     pub fn evaluate(&self, board: &Board, acc: &Accumulator) -> Eval {
         match self {
             Evaluator::Classic => classic(board),
-            Evaluator::Nnue(net) => net.evaluate(acc, board.stm),
+            Evaluator::Nnue(net) => net.evaluate(acc, board),
         }
     }
 }

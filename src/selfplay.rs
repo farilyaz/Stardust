@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 /// A position after a few random moves that is neither over nor lopsided.
-pub fn random_opening(rng: &mut Rng, check: &mut Searcher) -> Board {
+pub fn random_opening(rng: &mut Rng, check: &mut Searcher, limit: i32) -> Board {
     loop {
         let mut board = Board::startpos();
         for _ in 0..8 + rng.below(2) {
@@ -24,7 +24,7 @@ pub fn random_opening(rng: &mut Rng, check: &mut Searcher) -> Board {
             continue;
         }
         let limits = Limits { depth: Some(6), ..Default::default() };
-        if check.search(&board, &[], limits, |_| {}).score.abs() < 120 {
+        if check.search(&board, &[], limits, |_| {}).score.abs() < limit {
             return board;
         }
     }
@@ -89,7 +89,7 @@ fn data_games<S: Send>(
                     let mut checker = Searcher::new(1, o.evaluator.clone());
                     while next.fetch_add(1, Ordering::Relaxed) < o.games {
                         s.clear();
-                        let opening = random_opening(&mut rng, &mut checker);
+                        let opening = random_opening(&mut rng, &mut checker, 350);
                         let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
                         let (result, plies) = play_self(opening, &mut s, &limits);
                         let n = save(&mut sink.lock().unwrap(), &mut s, result, &plies)?;
@@ -115,7 +115,7 @@ fn play_self(board: Board, s: &mut Searcher, limits: &Limits) -> (f32, Vec<Ply>)
         }
         let r = s.search(&board, &keys, limits.clone(), |_| {});
         plies.push(Ply { board, best: r.best, score: r.score });
-        if is_mate(r.score) {
+        if r.score.abs() > 2500 {
             let white_wins = (r.score > 0) == (board.stm == Color::White);
             return (f32::from(white_wins), plies);
         }
@@ -268,7 +268,7 @@ pub fn run_match(a: &Player, b: &Player, o: &MatchOptions) -> Tally {
                 while !done.load(Ordering::Relaxed)
                     && next.fetch_add(1, Ordering::Relaxed) < o.pairs
                 {
-                    let opening = random_opening(&mut rng, &mut checker);
+                    let opening = random_opening(&mut rng, &mut checker, 120);
                     let mut half_points = 0;
                     let mut results = Vec::new();
                     for a_white in [true, false] {
