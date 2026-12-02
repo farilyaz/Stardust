@@ -16,13 +16,48 @@ The long-term target is to compete with the strongest engines in the world, incl
 
 Stardust is in early development and has no measured playing strength yet. Strength claims will be published only alongside reproducible test results.
 
+## Play
+
+With [Rust](https://rustup.rs) installed:
+
+```bash
+cargo run --release -- serve
+```
+
+Then open <http://localhost:8080>. There are six opponent levels, optional clocks, hints, an evaluation bar and PGN export. For a chess GUI, build with `cargo build --release` and add `target/release/stardust` as a UCI engine.
+
+## How it works
+
+- **Board:** bitboards, magic sliders and fully legal move generation, checked against published perft counts. Standard chess and Chess960.
+- **Evaluation:** hand-written by default, or an NNUE network via the `EvalFile` option. Both return a score *and an uncertainty*. Pruning margins widen when the score is less certain.
+- **Search:** alpha-beta (principal variation search) with a transposition table, quiescence and the usual pruning.
+- **Search controller:** the experiment at the heart of Stardust. Instead of a fixed formula, a tiny network (`ControllerFile` option) can decide how deeply to search late moves. It learns from logged cases where a full-depth search did or did not change the decision.
+
+No trained weights are included yet, so the engine currently uses the hand-written evaluation and reduction formula.
+
+## Training and testing
+
+```bash
+stardust gen-decisions --out d.bin --games 1000 --nodes 20000
+stardust train-controller --data d.bin --out c.ctrl
+stardust gen-positions --out p.txt --games 10000 --nodes 5000
+stardust train-nnue --data p.txt --out n.nnue --hidden 128 --epochs 10
+stardust match --pairs 1000 --movetime 50 --a-controller c.ctrl
+```
+
+`match` plays paired games at equal time and stops when SPRT reaches a verdict.
+
 ## Roadmap
 
-1. Legal move generation covering the full rules of chess
-2. Position evaluation and search
-3. UCI support, so it works with standard chess GUIs and testing tools
-4. Search, evaluation and time management tuned through testing
-5. Benchmarks against established engines under fixed hardware and time controls
+- [x] Legal move generation covering the full rules of chess
+- [x] Position evaluation and search
+- [x] UCI support
+- [x] Data generation, trainers and SPRT testing
+- [x] Website for playing against the engine
+- [ ] Trained NNUE network
+- [ ] Search controller that beats the hand-written formula at equal time
+- [ ] Multi-threaded search
+- [ ] Benchmarks against established engines under fixed hardware and time controls
 
 ## Contributing
 
