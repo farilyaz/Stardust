@@ -9,6 +9,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      # Pinned so new lints in later releases cannot break the build.
+      - run: rustup toolchain install 1.95.0 --profile minimal -c rustfmt -c clippy && rustup default 1.95.0
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test

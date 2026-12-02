@@ -92,3 +92,4 @@ dialog::backdrop { background: rgba(0, 0, 0, .55); } dialog img { width: 84px; }
   aside { width: 100%; max-width: 560px; margin: 0; } #moves { height: 160px; }
 }
 @media (prefers-reduced-motion: reduce) { .piece, #evalFill { transition: none; } }
+.captured .art.black { stroke: #b9b0c6; stroke-width: 2; filter: none; }

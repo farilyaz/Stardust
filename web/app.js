@@ -1,7 +1,7 @@
 import { pieceSvg } from '/pieces.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-const LEVELS = [['Spark', 'Just learning'], ['Comet', 'Casual'], ['Meteor', 'Club player'],
+const LEVELS = [['Spark', 'Just learning'], ['Comet', 'Casual'], ['Meteor', 'Steady'],
   ['Nova', 'Quick thinker'], ['Quasar', 'Strong'], ['Supernova', 'Full strength']];
 const TIMES = [[0, 'No clock'], [3, '3 min'], [10, '10 min'], [30, '30 min']];
 const SIDES = [['w', 'White'], ['r', 'Random'], ['b', 'Black']];
