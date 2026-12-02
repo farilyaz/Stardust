@@ -1,0 +1,321 @@
+//! Engine-vs-engine games: training data and strength measurement.
+use crate::board::Board;
+use crate::controller::{Controller, Sample, INPUTS};
+use crate::eval::Evaluator;
+use crate::search::{is_mate, Limits, Recorder, Searcher};
+use crate::types::*;
+use std::fs::OpenOptions;
+use std::io::{BufWriter, Write};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+
+/// A position after a few random moves that is neither over nor lopsided.
+pub fn random_opening(rng: &mut Rng, check: &mut Searcher) -> Board {
+    loop {
+        let mut board = Board::startpos();
+        for _ in 0..8 + rng.below(2) {
+            let moves = board.legal_moves();
+            if moves.is_empty() {
+                break;
+            }
+            board.make_move(moves[rng.below(moves.len())]);
+        }
+        if board.legal_moves().is_empty() {
+            continue;
+        }
+        let limits = Limits { depth: Some(6), ..Default::default() };
+        if check.search(&board, &[], limits, |_| {}).score.abs() < 120 {
+            return board;
+        }
+    }
+}
+
+struct Ply {
+    board: Board,
+    best: Move,
+    /// From the side to move.
+    score: i32,
+}
+
+/// Plays one game; returns the result for White and the positions visited.
+fn play(mut board: Board, players: [&mut Searcher; 2], limits: &Limits) -> (f32, Vec<Ply>) {
+    let (mut keys, mut plies): (Vec<u64>, Vec<Ply>) = (Vec::new(), Vec::new());
+    let mut decisive = 0;
+    loop {
+        if let Some(result) = finished(&board, &keys, plies.len()) {
+            return (result, plies);
+        }
+        let r = players[board.stm.idx()].search(&board, &keys, limits.clone(), |_| {});
+        plies.push(Ply { board, best: r.best, score: r.score });
+        // Both sides must agree for several moves before the game is called.
+        let white = if board.stm == Color::White { r.score } else { -r.score };
+        decisive = match white {
+            w if w > 1200 => 1.max(decisive + 1),
+            w if w < -1200 => (-1).min(decisive - 1),
+            _ => 0,
+        };
+        if i32::abs(decisive) >= 8 {
+            return (if decisive > 0 { 1.0 } else { 0.0 }, plies);
+        }
+        keys.push(board.hash);
+        board.make_move(r.best);
+    }
+}
+
+pub struct DataOptions {
+    pub output: String,
+    pub games: usize,
+    pub nodes: u64,
+    pub threads: usize,
+    pub seed: u64,
+    pub evaluator: Evaluator,
+}
+
+fn data_games<S: Send>(
+    o: &DataOptions,
+    setup: impl Fn(u64) -> Searcher + Sync,
+    save: impl Fn(&mut S, &mut Searcher, f32, &[Ply]) -> std::io::Result<usize> + Sync,
+    sink: S,
+) -> std::io::Result<()> {
+    let (next, total) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    let sink = Mutex::new(sink);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..o.threads as u64)
+            .map(|t| {
+                let (next, total, sink, setup, save) = (&next, &total, &sink, &setup, &save);
+                scope.spawn(move || -> std::io::Result<()> {
+                    let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(t));
+                    let mut s = setup(rng.next());
+                    let mut checker = Searcher::new(1, o.evaluator.clone());
+                    while next.fetch_add(1, Ordering::Relaxed) < o.games {
+                        s.clear();
+                        let opening = random_opening(&mut rng, &mut checker);
+                        let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
+                        let (result, plies) = play_self(opening, &mut s, &limits);
+                        let n = save(&mut sink.lock().unwrap(), &mut s, result, &plies)?;
+                        let all = total.fetch_add(n, Ordering::Relaxed) + n;
+                        eprint!("\r{all} samples");
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        workers.into_iter().try_for_each(|w| w.join().expect("worker panicked"))
+    })?;
+    eprintln!();
+    Ok(())
+}
+
+fn play_self(board: Board, s: &mut Searcher, limits: &Limits) -> (f32, Vec<Ply>) {
+    let (mut keys, mut plies) = (Vec::new(), Vec::new());
+    let mut board = board;
+    loop {
+        if let Some(result) = finished(&board, &keys, plies.len()) {
+            return (result, plies);
+        }
+        let r = s.search(&board, &keys, limits.clone(), |_| {});
+        plies.push(Ply { board, best: r.best, score: r.score });
+        if is_mate(r.score) {
+            let white_wins = (r.score > 0) == (board.stm == Color::White);
+            return (f32::from(white_wins), plies);
+        }
+        keys.push(board.hash);
+        board.make_move(r.best);
+    }
+}
+
+/// Result for White if the game is over.
+fn finished(board: &Board, keys: &[u64], plies: usize) -> Option<f32> {
+    if board.legal_moves().is_empty() {
+        let white_wins = board.stm == Color::Black;
+        return Some(if board.in_check() { f32::from(white_wins) } else { 0.5 });
+    }
+    let repeats = keys.iter().filter(|&&k| k == board.hash).count();
+    let draw = repeats >= 2 || board.halfmove >= 100 || board.insufficient_material();
+    (draw || plies >= 400).then_some(0.5)
+}
+
+fn open(path: &str) -> std::io::Result<BufWriter<std::fs::File>> {
+    Ok(BufWriter::new(OpenOptions::new().create(true).append(true).open(path)?))
+}
+
+/// Writes `fen|score|result` lines, both from White's point of view.
+pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
+    data_games(
+        o,
+        |_| Searcher::new(8, o.evaluator.clone()),
+        |out, _, result, plies| {
+            let mut n = 0;
+            for p in plies {
+                // Only quiet positions have a meaningful static score.
+                if p.board.in_check() || !p.best.is_quiet() || is_mate(p.score) {
+                    continue;
+                }
+                let score = if p.board.stm == Color::White { p.score } else { -p.score };
+                writeln!(out, "{}|{score}|{result}", p.board.fen())?;
+                n += 1;
+            }
+            out.flush()?;
+            Ok(n)
+        },
+        open(&o.output)?,
+    )
+}
+
+/// Writes controller samples: the features, then the label, as f32.
+pub fn generate_decisions(o: &DataOptions, rate: usize) -> std::io::Result<()> {
+    data_games(
+        o,
+        |seed| {
+            let mut s = Searcher::new(8, o.evaluator.clone());
+            s.recorder = Some(Recorder { samples: Vec::new(), rng: Rng(seed), rate });
+            s
+        },
+        |out, s, _, _| {
+            let samples = std::mem::take(&mut s.recorder.as_mut().expect("recorder").samples);
+            for Sample { features, changed } in &samples {
+                for x in features.iter().chain([&f32::from(*changed)]) {
+                    out.write_all(&x.to_le_bytes())?;
+                }
+            }
+            out.flush()?;
+            Ok(samples.len())
+        },
+        open(&o.output)?,
+    )
+}
+
+pub const SAMPLE_BYTES: usize = (INPUTS + 1) * 4;
+
+pub struct Player {
+    pub evaluator: Evaluator,
+    pub controller: Option<Arc<Controller>>,
+}
+
+impl Player {
+    fn searcher(&self) -> Searcher {
+        let mut s = Searcher::new(16, self.evaluator.clone());
+        s.controller = self.controller.clone();
+        s
+    }
+}
+
+pub struct MatchOptions {
+    pub pairs: usize,
+    pub limits: Limits,
+    pub threads: usize,
+    pub seed: u64,
+    pub elo0: f64,
+    pub elo1: f64,
+}
+
+/// Outcomes of game pairs, scored 0, 1/2, 1, 3/2 or 2 for the first player.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Tally {
+    pub wins: usize,
+    pub draws: usize,
+    pub losses: usize,
+    pub pairs: [usize; 5],
+}
+
+fn expected(elo: f64) -> f64 {
+    1.0 / (1.0 + 10f64.powf(-elo / 400.0))
+}
+fn to_elo(score: f64) -> f64 {
+    let s = score.clamp(1e-6, 1.0 - 1e-6);
+    -400.0 * (1.0 / s - 1.0).log10()
+}
+
+impl Tally {
+    /// Number of pairs, mean score per game and variance of a pair's mean.
+    fn stats(&self) -> (f64, f64, f64) {
+        let n: f64 = self.pairs.iter().sum::<usize>() as f64;
+        let score = |i: usize| i as f64 / 4.0;
+        let mean = (0..5).map(|i| self.pairs[i] as f64 * score(i)).sum::<f64>() / n;
+        let var = (0..5).map(|i| self.pairs[i] as f64 * (score(i) - mean).powi(2)).sum::<f64>() / n;
+        (n, mean, var)
+    }
+    /// Log-likelihood ratio of elo1 against elo0 (normal approximation).
+    pub fn llr(&self, elo0: f64, elo1: f64) -> f64 {
+        let (n, mean, var) = self.stats();
+        if n < 8.0 || var == 0.0 {
+            return 0.0;
+        }
+        let (s0, s1) = (expected(elo0), expected(elo1));
+        n * (s1 - s0) * (2.0 * mean - s0 - s1) / (2.0 * var)
+    }
+    /// Elo difference and its 95% error margin.
+    pub fn elo(&self) -> (f64, f64) {
+        let (n, mean, var) = self.stats();
+        let half = 1.96 * (var / n).sqrt();
+        (to_elo(mean), (to_elo(mean + half) - to_elo(mean - half)) / 2.0)
+    }
+}
+
+/// Plays paired games from shared openings until SPRT decides or pairs run out.
+pub fn run_match(a: &Player, b: &Player, o: &MatchOptions) -> Tally {
+    // Error rates of 5% each way.
+    let bound = (0.95f64 / 0.05).ln();
+    let (next, done) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let tally = Mutex::new(Tally::default());
+    std::thread::scope(|scope| {
+        for t in 0..o.threads as u64 {
+            let (next, done, tally) = (&next, &done, &tally);
+            scope.spawn(move || {
+                let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(t));
+                let (mut sa, mut sb) = (a.searcher(), b.searcher());
+                let mut checker = Searcher::new(1, Evaluator::Classic);
+                while !done.load(Ordering::Relaxed)
+                    && next.fetch_add(1, Ordering::Relaxed) < o.pairs
+                {
+                    let opening = random_opening(&mut rng, &mut checker);
+                    let mut half_points = 0;
+                    let mut results = Vec::new();
+                    for a_white in [true, false] {
+                        sa.clear();
+                        sb.clear();
+                        let players = if a_white { [&mut sa, &mut sb] } else { [&mut sb, &mut sa] };
+                        let white = play(opening, players, &o.limits).0;
+                        let score = if a_white { white } else { 1.0 - white };
+                        half_points += (score * 2.0) as usize;
+                        results.push(score);
+                    }
+                    let mut t = tally.lock().unwrap();
+                    t.pairs[half_points] += 1;
+                    for r in results {
+                        match r {
+                            1.0 => t.wins += 1,
+                            0.0 => t.losses += 1,
+                            _ => t.draws += 1,
+                        }
+                    }
+                    let llr = t.llr(o.elo0, o.elo1);
+                    let (elo, err) = t.elo();
+                    eprint!(
+                        "\r+{} ={} -{}  elo {elo:.1} +/- {err:.1}  llr {llr:.2}   ",
+                        t.wins, t.draws, t.losses
+                    );
+                    if llr.abs() >= bound {
+                        done.store(true, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    eprintln!();
+    let t = *tally.lock().unwrap();
+    t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn statistics_point_the_right_way() {
+        let even = Tally { pairs: [10, 20, 40, 20, 10], ..Default::default() };
+        assert!(even.elo().0.abs() < 1e-6 && even.llr(0.0, 10.0) < 0.0);
+        let better = Tally { pairs: [0, 100, 300, 300, 50], ..Default::default() };
+        assert!(better.elo().0 > 20.0 && better.llr(0.0, 10.0) > 2.9);
+    }
+}

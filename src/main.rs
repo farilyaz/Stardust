@@ -1,26 +1,152 @@
 use stardust::board::{Board, START_FEN};
+use stardust::controller::Controller;
 use stardust::eval::Evaluator;
 use stardust::movegen::perft;
+use stardust::nnue::Network;
 use stardust::search::{Limits, Searcher};
+use stardust::selfplay::{self, DataOptions, MatchOptions, Player};
+use stardust::train;
+use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Instant;
+
+const USAGE: &str = "usage: stardust [command] [--option value ...]
+  uci                 talk to a chess GUI (default)
+  bench               fixed search benchmark
+  perft <depth> [fen] count legal move sequences
+  gen-positions       NNUE data: --out --games --nodes --threads --seed --net
+  gen-decisions       controller data: as above, plus --rate
+  train-nnue          --data --out --hidden --epochs --threads
+  train-controller    --data --out --epochs --threads
+  match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
+                      --a-net --a-controller --b-net --b-controller";
+
+type CliResult = Result<(), String>;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    match args.first().map(String::as_str) {
-        Some("perft") => run_perft(&args[1..]),
-        Some("bench") => bench(),
-        None | Some("uci") => stardust::uci::run(),
-        _ => eprintln!("usage: stardust [uci | bench | perft <depth> [fen]]"),
+    let rest = args.get(1..).unwrap_or(&[]);
+    let result = match args.first().map(String::as_str) {
+        None | Some("uci") => {
+            stardust::uci::run();
+            Ok(())
+        }
+        Some("bench") => {
+            bench();
+            Ok(())
+        }
+        Some("perft") => run_perft(rest),
+        Some(cmd) => Options::parse(rest).and_then(|o| run(cmd, &o)),
+    };
+    if let Err(e) = result {
+        eprintln!("error: {e}");
+        std::process::exit(1);
     }
 }
 
-fn run_perft(args: &[String]) {
+struct Options(HashMap<String, String>);
+
+impl Options {
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut map = HashMap::new();
+        for pair in args.chunks(2) {
+            match pair {
+                [k, v] if k.starts_with("--") => map.insert(k[2..].to_string(), v.clone()),
+                _ => return Err(format!("expected --option value, found {}", pair.join(" "))),
+            };
+        }
+        Ok(Options(map))
+    }
+    fn get<T: std::str::FromStr>(&self, key: &str, default: T) -> Result<T, String> {
+        match self.0.get(key) {
+            None => Ok(default),
+            Some(v) => v.parse().map_err(|_| format!("bad value for --{key}")),
+        }
+    }
+    fn text(&self, key: &str, default: &str) -> String {
+        self.0.get(key).cloned().unwrap_or(default.into())
+    }
+    fn evaluator(&self, key: &str) -> Result<Evaluator, String> {
+        match self.0.get(key) {
+            None => Ok(Evaluator::Classic),
+            Some(path) => Network::load(path).map(|n| Evaluator::Nnue(Arc::new(n))),
+        }
+    }
+    fn player(&self, name: &str) -> Result<Player, String> {
+        let controller = self.0.get(&format!("{name}-controller"));
+        Ok(Player {
+            evaluator: self.evaluator(&format!("{name}-net"))?,
+            controller: controller.map(|p| Controller::load(p).map(Arc::new)).transpose()?,
+        })
+    }
+}
+
+fn run(cmd: &str, o: &Options) -> CliResult {
+    let threads = o.get("threads", 4usize)?.max(1);
+    let data = |out: &str| -> Result<DataOptions, String> {
+        Ok(DataOptions {
+            output: o.text("out", out),
+            games: o.get("games", 100)?,
+            nodes: o.get("nodes", 5000)?,
+            seed: o.get("seed", 1)?,
+            evaluator: o.evaluator("net")?,
+            threads,
+        })
+    };
+    match cmd {
+        "gen-positions" => {
+            selfplay::generate_positions(&data("positions.txt")?).map_err(|e| e.to_string())
+        }
+        "gen-decisions" => {
+            let rate = o.get("rate", 64usize)?.max(1);
+            selfplay::generate_decisions(&data("decisions.bin")?, rate).map_err(|e| e.to_string())
+        }
+        "train-nnue" => train::train_nnue(
+            &o.text("data", "positions.txt"),
+            &o.text("out", "stardust.nnue"),
+            o.get("hidden", 128usize)?.clamp(1, 4096),
+            o.get("epochs", 10)?,
+            threads,
+        ),
+        "train-controller" => train::train_controller(
+            &o.text("data", "decisions.bin"),
+            &o.text("out", "stardust.ctrl"),
+            o.get("epochs", 10)?,
+            threads,
+        ),
+        "match" => {
+            let limits = match o.get("nodes", 0u64)? {
+                0 => Limits::movetime(o.get("movetime", 50)?),
+                n => Limits { nodes: Some(n), ..Default::default() },
+            };
+            let options = MatchOptions {
+                pairs: o.get("pairs", 100)?,
+                limits,
+                threads,
+                seed: o.get("seed", 1)?,
+                elo0: o.get("elo0", 0.0)?,
+                elo1: o.get("elo1", 10.0)?,
+            };
+            let t = selfplay::run_match(&o.player("a")?, &o.player("b")?, &options);
+            let (elo, err) = t.elo();
+            let llr = t.llr(options.elo0, options.elo1);
+            let verdict = match llr {
+                l if l >= 2.944 => "stronger (SPRT passed)",
+                l if l <= -2.944 => "not stronger (SPRT failed)",
+                _ => "inconclusive",
+            };
+            println!("wins {} draws {} losses {}", t.wins, t.draws, t.losses);
+            println!("elo {elo:.1} +/- {err:.1}, llr {llr:.2}: {verdict}");
+            Ok(())
+        }
+        _ => Err(format!("unknown command {cmd}\n{USAGE}")),
+    }
+}
+
+fn run_perft(args: &[String]) -> CliResult {
     let depth: u32 = args.first().and_then(|d| d.parse().ok()).unwrap_or(5);
     let fen = if args.len() > 1 { args[1..].join(" ") } else { START_FEN.into() };
-    let board = match Board::from_fen(&fen) {
-        Ok(b) => b,
-        Err(e) => return eprintln!("invalid FEN: {e}"),
-    };
+    let board = Board::from_fen(&fen)?;
     let start = Instant::now();
     let mut total = 0;
     if depth > 0 {
@@ -34,6 +160,7 @@ fn run_perft(args: &[String]) {
     }
     let secs = start.elapsed().as_secs_f64();
     println!("\n{total} nodes in {secs:.3}s ({:.0} Mnps)", total as f64 / secs / 1e6);
+    Ok(())
 }
 
 /// Fixed-depth searches: a speed check and a fingerprint of search behaviour.
