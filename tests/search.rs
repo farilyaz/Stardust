@@ -30,7 +30,7 @@ fn wins_material_and_handles_terminal_positions() {
 fn sees_repetition_as_a_draw() {
     // A winning position in which every move repeats an earlier one.
     let board = Board::from_fen("7k/8/8/8/8/8/8/KQ6 w - - 90 100").unwrap();
-    let mut history = vec![0; 4];
+    let mut history = vec![0; 5];
     for &m in board.legal_moves().iter() {
         let mut next = board;
         next.make_move(m);
