@@ -1,0 +1,226 @@
+//! Small local web server for playing against Stardust in a browser.
+//!
+//! The page sends the whole game with every request, so the server keeps no
+//! state. Requests are plain text: start FEN, moves in UCI, then the level.
+use crate::board::Board;
+use crate::game;
+use crate::search::{mate_in, Limits, Searcher};
+use crate::types::*;
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpListener, TcpStream};
+use std::sync::Mutex;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+const MAX_BODY: usize = 64 * 1024;
+const MAX_MOVES: usize = 2000;
+
+struct Engine {
+    searcher: Mutex<Searcher>,
+    rng: Mutex<Rng>,
+}
+
+/// Listens on this computer only.
+pub fn serve(port: u16, searcher: Searcher) -> Result<(), String> {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+        .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
+    let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
+    let engine = Engine { searcher: Mutex::new(searcher), rng: Mutex::new(Rng(seed)) };
+    println!("Stardust is ready: http://localhost:{port}");
+    std::thread::scope(|scope| {
+        for stream in listener.incoming().flatten() {
+            let engine = &engine;
+            scope.spawn(move || {
+                let _ = handle(stream, engine);
+            });
+        }
+    });
+    Ok(())
+}
+
+struct Response {
+    status: &'static str,
+    kind: &'static str,
+    body: Vec<u8>,
+}
+
+fn ok(kind: &'static str, body: impl Into<Vec<u8>>) -> Response {
+    Response { status: "200 OK", kind, body: body.into() }
+}
+fn fail(status: &'static str, message: &str) -> Response {
+    let body = format!("{{\"error\":{}}}", quote(message));
+    Response { status, kind: "application/json", body: body.into() }
+}
+
+fn handle(mut stream: TcpStream, engine: &Engine) -> std::io::Result<()> {
+    stream.set_read_timeout(Some(Duration::from_secs(5)))?;
+    let mut reader = BufReader::new(stream.try_clone()?).take(16 * 1024);
+    let mut line = String::new();
+    reader.read_line(&mut line)?;
+    let mut words = line.split_whitespace();
+    let method = words.next().unwrap_or("").to_string();
+    let path = words.next().unwrap_or("/").split('?').next().unwrap_or("/").to_string();
+    let (mut length, mut local) = (0usize, false);
+    loop {
+        let mut header = String::new();
+        if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
+            break;
+        }
+        let (name, value) = header.split_once(':').unwrap_or((&header, ""));
+        match name.to_ascii_lowercase().as_str() {
+            "content-length" => length = value.trim().parse().unwrap_or(usize::MAX),
+            // Other host names would mean a foreign site is pointing at us.
+            "host" => {
+                let host = value.trim().rsplit_once(':').map_or(value.trim(), |h| h.0);
+                local = host == "localhost" || host == "127.0.0.1";
+            }
+            _ => {}
+        }
+    }
+    let response = if !local {
+        fail("403 Forbidden", "only local requests are allowed")
+    } else if length > MAX_BODY {
+        fail("413 Payload Too Large", "request is too large")
+    } else {
+        reader.set_limit(MAX_BODY as u64 + 16 * 1024);
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body)?;
+        route(&method, &path, &String::from_utf8_lossy(&body), engine)
+    };
+    write!(
+        stream,
+        "HTTP/1.1 {}\r\nContent-Type: {}\r\nContent-Length: {}\r\nCache-Control: no-cache\r\n\
+         X-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",
+        response.status,
+        response.kind,
+        response.body.len()
+    )?;
+    stream.write_all(&response.body)
+}
+
+fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
+    match (method, path) {
+        ("GET", "/") => ok("text/html; charset=utf-8", include_str!("../web/index.html")),
+        ("GET", "/style.css") => ok("text/css; charset=utf-8", include_str!("../web/style.css")),
+        ("GET", "/app.js") => ok("text/javascript; charset=utf-8", include_str!("../web/app.js")),
+        ("GET", "/pieces.js") => {
+            ok("text/javascript; charset=utf-8", include_str!("../web/pieces.js"))
+        }
+        ("GET", "/mascot.png" | "/favicon.ico") => {
+            ok("image/png", &include_bytes!("../web/mascot.png")[..])
+        }
+        ("POST", "/api/state" | "/api/go" | "/api/eval") => match Game::parse(body) {
+            Err(e) => fail("400 Bad Request", &e),
+            Ok(g) => ok(
+                "application/json",
+                match path {
+                    "/api/state" => g.state(),
+                    "/api/go" => g.go(engine),
+                    _ => g.eval(engine),
+                },
+            ),
+        },
+        _ => fail("404 Not Found", "not found"),
+    }
+}
+
+struct Game {
+    board: Board,
+    keys: Vec<u64>,
+    fens: Vec<String>,
+    sans: Vec<String>,
+    level: usize,
+}
+
+impl Game {
+    fn parse(body: &str) -> Result<Self, String> {
+        let mut lines = body.lines();
+        let mut board = Board::from_fen(lines.next().unwrap_or(""))?;
+        let (mut keys, mut fens, mut sans) = (Vec::new(), vec![board.fen()], Vec::new());
+        for uci in lines.next().unwrap_or("").split_whitespace() {
+            if keys.len() >= MAX_MOVES {
+                return Err("game is too long".into());
+            }
+            let m = board.parse_uci(uci).ok_or(format!("illegal move {uci}"))?;
+            sans.push(game::san(&board, m));
+            keys.push(board.hash);
+            board.make_move(m);
+            fens.push(board.fen());
+        }
+        let level = lines.next().unwrap_or("").trim().parse().unwrap_or(5);
+        Ok(Game { board, keys, fens, sans, level })
+    }
+
+    fn over(&self) -> bool {
+        game::status(&self.board, &self.keys) != "playing"
+    }
+
+    fn state(&self) -> String {
+        let b = &self.board;
+        let legal: Vec<String> =
+            b.legal_moves().iter().map(|m| quote(&m.uci(b.chess960))).collect();
+        let legal = if self.over() { String::new() } else { legal.join(",") };
+        format!(
+            "{{\"fens\":[{}],\"sans\":[{}],\"turn\":\"{}\",\"check\":{},\"status\":\"{}\",\"legal\":[{legal}]}}",
+            self.fens.iter().map(|f| quote(f)).collect::<Vec<_>>().join(","),
+            self.sans.iter().map(|s| quote(s)).collect::<Vec<_>>().join(","),
+            if b.stm == Color::White { "w" } else { "b" },
+            b.in_check(),
+            game::status(b, &self.keys),
+        )
+    }
+
+    fn report(&self, r: crate::search::Report) -> String {
+        let sign = if self.board.stm == Color::White { 1 } else { -1 };
+        let mate = mate_in(r.score).map_or("null".to_string(), |n| (n * sign).to_string());
+        format!(
+            "{{\"move\":{},\"score\":{},\"mate\":{mate},\"depth\":{}}}",
+            quote(&r.best.uci(self.board.chess960)),
+            r.score * sign,
+            r.depth
+        )
+    }
+
+    fn go(&self, engine: &Engine) -> String {
+        if self.over() {
+            return "{\"move\":null}".into();
+        }
+        let seed = engine.rng.lock().unwrap().next();
+        let mut s = engine.searcher.lock().unwrap();
+        self.report(game::play(&mut s, &self.board, &self.keys, self.level, &mut Rng(seed)))
+    }
+
+    fn eval(&self, engine: &Engine) -> String {
+        if self.over() {
+            return "{\"move\":null}".into();
+        }
+        let mut s = engine.searcher.lock().unwrap();
+        self.report(s.search(&self.board, &self.keys, Limits::movetime(200), |_| {}))
+    }
+}
+
+fn quote(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' | '\\' => out.extend(['\\', c]),
+            c if c.is_control() => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out + "\""
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::board::START_FEN;
+
+    #[test]
+    fn describes_games() {
+        let g = Game::parse(&format!("{START_FEN}\nf2f3 e7e5 g2g4 d8h4\n")).unwrap();
+        let s = g.state();
+        assert!(s.contains("\"status\":\"checkmate\"") && s.contains("Qh4#"));
+        assert!(Game::parse(&format!("{START_FEN}\ne2e5")).is_err());
+        assert!(Game::parse("").is_err());
+    }
+}

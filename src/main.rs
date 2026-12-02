@@ -12,6 +12,7 @@ use std::time::Instant;
 
 const USAGE: &str = "usage: stardust [command] [--option value ...]
   uci                 talk to a chess GUI (default)
+  serve               play in a browser: --port --net --controller
   bench               fixed search benchmark
   perft <depth> [fen] count legal move sequences
   gen-positions       NNUE data: --out --games --nodes --threads --seed --net
@@ -94,6 +95,13 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         })
     };
     match cmd {
+        "serve" => {
+            let mut s = Searcher::new(64, o.evaluator("net")?);
+            if let Some(path) = o.0.get("controller") {
+                s.controller = Some(Arc::new(Controller::load(path)?));
+            }
+            stardust::server::serve(o.get("port", 8080)?, s)
+        }
         "gen-positions" => {
             selfplay::generate_positions(&data("positions.txt")?).map_err(|e| e.to_string())
         }
