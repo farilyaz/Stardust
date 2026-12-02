@@ -55,34 +55,38 @@
       <p id="error" role="alert" hidden></p>
     </aside>
   </main>
-  <dialog id="setup" aria-label="New game">
+  <dialog id="setup" aria-label="New game" tabindex="-1" autofocus>
+    <button class="close" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <h2>New game</h2>
-    <h3>Play as</h3>
-    <div id="sides" class="choices" role="radiogroup" aria-label="Play as"></div>
-    <h3>Minutes per side</h3>
-    <div id="times" class="choices" role="radiogroup" aria-label="Minutes per side"></div>
+    <div id="sides" role="radiogroup" aria-label="Play as"></div>
+    <div id="times" role="radiogroup" aria-label="Time control"></div>
+    <div id="custom" hidden>
+      <label>Minutes per side<output id="minText"></output><input id="min" type="range" min="1" max="180"></label>
+      <label>Seconds per move<output id="incText"></output><input id="inc" type="range" min="0" max="60"></label>
+    </div>
     <button id="start" class="primary">Play</button>
   </dialog>
-  <dialog id="settings" aria-label="Settings">
+  <dialog id="settings" aria-label="Settings" tabindex="-1" autofocus>
+    <button class="close" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <h2>Settings</h2>
     <h3>Board</h3>
-    <div id="themes" class="choices" role="radiogroup" aria-label="Board theme"></div>
-    <h3>Game</h3>
-    <div class="choices">
-      <button id="navEval">Eval bar</button>
-      <button id="navSound">Sound</button>
-      <button id="pgn">Copy PGN</button>
+    <div id="themes" role="radiogroup" aria-label="Board theme"></div>
+    <div class="rows">
+      <button id="navEval" role="switch"><svg class="ico" viewBox="0 0 24 24"><rect x="7" y="3" width="10" height="18" rx="2"/><path d="M7 13h10v8H7z" fill="currentColor"/></svg><span>Eval bar</span><i class="switch"></i></button>
+      <button id="navSound" role="switch"><svg class="ico" viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16.500 9a4.200 4.200 0 0 1 0 6M19 6.500a8 8 0 0 1 0 11"/></svg><span>Sound</span><i class="switch"></i></button>
+      <button id="pgn"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg><span id="pgnText">Copy PGN</span></button>
     </div>
   </dialog>
-  <dialog id="about" aria-label="About Stardust">
+  <dialog id="about" aria-label="About Stardust" tabindex="-1" autofocus>
+    <button class="close" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <img src="/mascot.png" alt="" class="hero">
     <h2>About Stardust</h2>
     <p>I made Stardust to be better than Stockfish, Reckless, Leela and all the others. That's the goal, and it isn't there yet.</p>
     <p>It's written from scratch in Rust, with no libraries. Instead of copying how the top engines search, I'm teaching it to decide for itself which moves deserve a deeper look.</p>
     <a class="button" href="https://github.com/farilyaz/Stardust" target="_blank" rel="noopener">Read the code</a>
   </dialog>
-  <dialog id="result" aria-labelledby="resultTitle">
-    <button id="closeResult" class="close" aria-label="Close">✕</button>
+  <dialog id="result" aria-labelledby="resultTitle" tabindex="-1" autofocus>
+    <button class="close" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div class="banner"><h2 id="resultTitle"></h2><p id="resultText"></p></div>
     <div id="versus"></div>
     <div id="summary"></div>

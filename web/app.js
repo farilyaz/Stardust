@@ -4,7 +4,20 @@ import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // A rough guess: not measured against rated engines yet, hence the '?'.
 const BOT = 'Stardust', RATING = '2300?';
-const TIMES = [[0, '∞'], [3, '3'], [10, '10'], [30, '30']];
+// Minutes and seconds added per move.
+const TIMES = [
+  ['Bullet', 'bullet', [[1, 0], [1, 1], [2, 1]]],
+  ['Blitz', 'blitz', [[3, 0], [3, 2], [5, 0]]],
+  ['Rapid', 'rapid', [[10, 0], [15, 10], [30, 0]]],
+];
+const ICON = {
+  bullet: '<path d="M4 20l5-1 10-10c2-2 2-5 1-6-1-1-4-1-6 1L4 14l-1 5zM8 10l6 6"/>',
+  blitz: '<path d="M13 2 5 14h6l-1 8 9-13h-7z"/>',
+  rapid: '<circle cx="12" cy="13.500" r="8"/><path d="M12 13.500V9M9.500 2h5M12 2v3.500"/>',
+  none: '<path d="M12 12c-2-2.700-3.500-4-5.500-4a4 4 0 0 0 0 8c2 0 3.500-1.300 5.500-4s3.500-4 5.500-4a4 4 0 0 1 0 8c-2 0-3.500-1.300-5.500-4z"/>',
+  custom: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>',
+};
+const svg = key => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[key]}</svg>`;
 const THEMES = [['nebula', 'Nebula'], ['forest', 'Green'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
 const SIDES = [['w', 'White'], ['r', 'Random'], ['b', 'Black']];
 const $ = id => document.getElementById(id);
@@ -15,7 +28,7 @@ const save = (key, value) => {
   try { localStorage.setItem('stardust.' + key, JSON.stringify(value)); } catch { /* storage is optional */ }
 };
 
-const prefs = { time: 0, side: 'w', theme: 'nebula', sound: true, eval: true, ...load('prefs', {}) };
+const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'nebula', sound: true, eval: true, ...load('prefs', {}) };
 let game = null;      // { moves, color, side, time, clocks, result }
 let state = null;     // latest server view of the game
 let view = 0;         // position being shown
@@ -119,7 +132,8 @@ function runPremove() {
 
 const canExplore = () => game?.result && state && !busy && progress === null && spot?.key === keyOf(here());
 const canMove = () => game?.result ? canExplore() : myTurn();
-const legalNow = () => game.result ? spot.legal : state.legal;
+// The position's moves load a moment after the game ends, hence the fallback.
+const legalNow = () => game.result ? (canExplore() ? spot.legal : []) : state.legal;
 const moverColor = () => game.result ? spot?.turn : game.color;
 
 // ---- Board ----
@@ -241,7 +255,6 @@ function drawPlayers() {
     const tip = bot ? 'Rough estimate, not measured yet' : 'Estimated from this game only';
     $(id).innerHTML = `${avatar(bot)}<div class="id"><span class="who${bot && thinking ? ' thinking' : ''}">${bot ? BOT : 'You'}
       ${rating ? `<small title="${tip}">(${rating})</small>` : ''}</span>${material(c)}</div>
-      ${s.acc != null ? `<span class="acc" title="Accuracy so far, judged by Stardust">${s.acc.toFixed(1)}%</span>` : ''}
       ${game?.time ? `<span class="clock" data-c="${c}"></span>` : ''}`;
   }
   if (game?.time) drawClocks();
@@ -532,8 +545,8 @@ function draw() {
   document.documentElement.dataset.theme = prefs.theme;
   document.body.classList.toggle('flipped', flipped);
   document.body.classList.toggle('no-eval', !prefs.eval);
-  $('navEval').setAttribute('aria-pressed', prefs.eval);
-  $('navSound').setAttribute('aria-pressed', prefs.sound);
+  $('navEval').setAttribute('aria-checked', prefs.eval);
+  $('navSound').setAttribute('aria-checked', prefs.sound);
   drawSquares(); drawPieces(); drawMarks(); drawPlayers(); drawMoves(); drawEval(); drawBadges(); drawSpeech(); drawReview();
   $('statusText').textContent = game?.result?.text ?? '';
   document.querySelectorAll('[data-go]').forEach(b => b.disabled = !state || (['first', 'prev'].includes(b.dataset.go) ? here().at === 0 : here().at === here().fens.length - 1));
@@ -659,6 +672,10 @@ function win(color, how) {
 function finish() {
   persist();
   premoves = [];
+  // The clock can run out in the middle of a move.
+  if (drag) drag.piece.el.classList.remove('drag');
+  drag = selected = sketch = null;
+  document.querySelectorAll('.promo, .shade').forEach(e => e.remove());
   draw();
   const r = game.result.score, mine = token;
   const how = r === '1/2-1/2' ? 'draw' : (r === '1-0') === (game.color === 'w') ? 'won' : 'lost';
@@ -710,6 +727,7 @@ async function requestEval() {
     else { drawEval(); drawPlayers(); }
   } catch (e) { if (mine === token) showError(e); }
 }
+const bonus = c => { if (game.time) game.clocks[c] += (game.inc ?? 0) * 1000; };
 async function engineMove() {
   const mine = token;
   if (game.result || state.turn === game.color) return;
@@ -719,6 +737,7 @@ async function engineMove() {
     const [r] = await Promise.all([api('go', game), new Promise(r => setTimeout(r, 350))]);
     if (mine !== token || game.result) return;
     game.moves.push(r.move);
+    bonus(state.turn);
     thinking = false;
     if (!await refresh(mine)) return;
     afterMove();
@@ -747,6 +766,7 @@ async function userMove(uci) {
   try {
     if (!await refresh(mine)) return;
     busy = false;
+    bonus(game.color);
     afterMove();
     engineMove();
   } catch (e) {
@@ -828,7 +848,7 @@ async function begin(g) {
 }
 function newGame(opts) {
   const color = opts.side === 'r' ? (Math.random() < .5 ? 'w' : 'b') : opts.side;
-  begin({ moves: [], color, side: opts.side, time: opts.time, clocks: { w: opts.time * 60000, b: opts.time * 60000 }, result: null });
+  begin({ moves: [], color, side: opts.side, time: opts.time, inc: opts.inc ?? 0, clocks: { w: opts.time * 60000, b: opts.time * 60000 }, result: null });
 }
 // ---- Board input ----
 function squareAt(e) {
@@ -903,22 +923,50 @@ $('board').addEventListener('pointerup', drop);
 $('board').addEventListener('pointercancel', drop);
 
 // ---- Controls ----
+// Fills a group of radio buttons from [value, html, label] items.
 function options(id, items, key) {
-  const paint = () => $(id).replaceChildren(...items.map(([value, label]) => {
+  $(id).replaceChildren(...items.map(([value, html, label]) => {
     const b = document.createElement('button');
-    b.textContent = label;
+    b.innerHTML = html;
+    b.title = label;
+    b.setAttribute('aria-label', label);
     b.setAttribute('role', 'radio');
-    b.setAttribute('aria-checked', prefs[key] === value);
-    b.onclick = () => { prefs[key] = value; save('prefs', prefs); paint(); draw(); };
+    b.dataset.value = value;
+    b.dataset.key = key;
+    b.onclick = () => { prefs[key] = value; save('prefs', prefs); check(); draw(); };
     return b;
   }));
-  paint();
 }
-options('times', TIMES, 'time');
-options('sides', SIDES, 'side');
-options('themes', THEMES, 'theme');
+function check() {
+  document.querySelectorAll('[data-key]').forEach(b => b.setAttribute('aria-checked', prefs[b.dataset.key] === b.dataset.value));
+  $('custom').hidden = prefs.tc !== 'custom';
+  for (const k of ['min', 'inc']) $(k).value = prefs[k];
+  $('minText').textContent = `${prefs.min} min`;
+  $('incText').textContent = `${prefs.inc} sec`;
+}
+const KIND = { w: pieceSvg('wk'), r: '<b>?</b>', b: pieceSvg('bk') };
+options('sides', SIDES.map(([v, l]) => [v, `<span class="side ${v}">${KIND[v]}</span>${l}`, l]), 'side');
+options('themes', THEMES.map(([v, l]) => [v, `<span class="swatch" data-theme="${v}"></span>${l}`, l]), 'theme');
+for (const [label, key, list] of TIMES) {
+  const row = document.createElement('div');
+  row.innerHTML = `<h4>${svg(key)}${label}</h4><div class="choices" id="tc-${key}"></div>`;
+  $('times').append(row);
+  options('tc-' + key, list.map(([m, i]) => [`${m}+${i}`, i ? `${m} | ${i}` : `${m} min`, i ? `${m} minutes, ${i} seconds per move` : `${m} minutes`]), 'tc');
+}
+{
+  const row = document.createElement('div');
+  row.innerHTML = '<div class="choices" id="tc-more"></div>';
+  $('times').append(row);
+  options('tc-more', [['none', svg('none') + 'No clock', 'No clock'], ['custom', svg('custom') + 'Custom', 'Custom']], 'tc');
+}
+for (const k of ['min', 'inc']) $(k).oninput = () => { prefs[k] = +$(k).value; save('prefs', prefs); check(); };
+check();
+function chosen() {
+  const [time, inc] = prefs.tc === 'none' ? [0, 0] : prefs.tc === 'custom' ? [prefs.min, prefs.inc] : prefs.tc.split('+').map(Number);
+  return { side: prefs.side, time, inc };
+}
 const toggle = key => { prefs[key] = !prefs[key]; save('prefs', prefs); draw(); requestEval(); };
-$('start').onclick = () => { $('setup').close(); newGame(prefs); };
+$('start').onclick = () => { $('setup').close(); newGame(chosen()); };
 $('navNew').onclick = () => $('setup').showModal();
 $('navSettings').onclick = () => $('settings').showModal();
 // Clicking outside a dialog closes it.
@@ -938,7 +986,7 @@ $('review').onclick = $('reviewBtn').onclick = openReview;
 $('startReview').onclick = () => { tab = 'moves'; show(1); };
 $('backToGame').onclick = () => show(line.own.base);
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
-$('closeResult').onclick = () => $('result').close();
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 $('newAfter').onclick = () => { $('result').close(); $('setup').showModal(); };
 $('navAbout').onclick = () => $('about').showModal();
 $('graph').onclick = e => {
@@ -976,8 +1024,8 @@ $('pgn').onclick = async () => {
   const tags = { Event: 'Casual game', Site: 'Stardust', Date: date, Round: '-', White: w ? me : bot, Black: w ? bot : me, Result: score };
   const text = Object.entries(tags).map(([k, v]) => `[${k} "${v}"]`).join('\n') + '\n\n' +
     state.sans.map((s, i) => (i % 2 ? '' : `${i / 2 + 1}. `) + s).join(' ') + ` ${score}\n`;
-  try { await navigator.clipboard.writeText(text); $('pgn').textContent = 'Copied'; } catch { $('pgn').textContent = 'Copy blocked'; }
-  setTimeout(() => $('pgn').textContent = 'Copy PGN', 1500);
+  try { await navigator.clipboard.writeText(text); $('pgnText').textContent = 'Copied'; } catch { $('pgnText').textContent = 'Copy blocked'; }
+  setTimeout(() => $('pgnText').textContent = 'Copy PGN', 1500);
 };
 document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
 addEventListener('keydown', e => {
@@ -1004,4 +1052,4 @@ addEventListener('pagehide', () => { if (game) persist(); });
 draw();
 const saved = load('game', null);
 if (saved?.moves) begin(saved);
-else newGame(prefs);
+else newGame(chosen());
