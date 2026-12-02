@@ -50,7 +50,7 @@ struct Uci {
 }
 
 pub fn run() {
-    let searcher = Searcher::new(64, Evaluator::Classic);
+    let searcher = Searcher::new(64, Evaluator::builtin());
     let mut uci = Uci {
         board: Board::startpos(),
         keys: Vec::new(),
@@ -123,6 +123,10 @@ impl Uci {
                 Ok(())
             }
             "evalfile" if unset => {
+                s.evaluator = Evaluator::builtin();
+                Ok(())
+            }
+            "evalfile" if value == "classic" => {
                 s.evaluator = Evaluator::Classic;
                 Ok(())
             }

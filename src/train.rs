@@ -77,9 +77,10 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 
 // ---- Controller ----
 
-type Decision = ([f32; INPUTS], f32);
+/// Features, label and the slot of the usual log-odds.
+type Decision = ([f32; INPUTS], f32, usize);
 
-fn controller_gradient(c: &Controller, (x, y): &Decision, g: &mut [f32]) -> f32 {
+fn controller_gradient(c: &Controller, (x, y, _): &Decision, g: &mut [f32]) -> f32 {
     let z = c.logit(x);
     let d = sigmoid(z) - y;
     let (bias, out) = (INPUTS * HIDDEN, INPUTS * HIDDEN + HIDDEN);
@@ -111,7 +112,8 @@ pub fn train_controller(
         .map(|row| {
             let mut v = row.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
             let x = std::array::from_fn(|_| v.next().unwrap());
-            (x, v.next().unwrap())
+            let slot = v.next().unwrap() as usize;
+            (x, v.next().unwrap(), slot)
         })
         .collect();
     if rows.len() < 100 {
@@ -129,7 +131,7 @@ pub fn train_controller(
     let n = Controller::weight_count();
     let mut w: Vec<f32> = (0..n).map(|_| (rng.unit() - 0.5) * 0.5).collect();
     w[n - 1] = (rate / (1.0 - rate)).ln();
-    let mut c = Controller::new(w)?;
+    let mut c = Controller { w };
     let mut adam = Adam::new(n);
     for epoch in 1..=epochs {
         shuffle(train, &mut rng);
@@ -141,6 +143,20 @@ pub fn train_controller(
         let (_, loss) = batch_gradient(test, n, threads, |s, g| controller_gradient(&c, s, g));
         println!("epoch {epoch}: held-out loss {loss:.4}");
     }
+    // The average log-odds for each depth and move count. Rare slots fall back
+    // on the overall average.
+    let size = Controller::table_size();
+    let (mut sum, mut count) = (vec![0.0f64; size], vec![0.0f64; size]);
+    let mut all = 0.0f64;
+    for (x, _, slot) in train.iter() {
+        let z = c.logit(x) as f64;
+        let i = slot.checked_sub(n).filter(|&i| i < size).ok_or("bad sample")?;
+        sum[i] += z;
+        count[i] += 1.0;
+        all += z;
+    }
+    let all = all / train.len() as f64;
+    c.w.extend((0..size).map(|i| ((sum[i] + all * 50.0) / (count[i] + 50.0)) as f32));
     let c = Controller::new(c.w)?;
     std::fs::write(output, c.to_bytes()).map_err(|e| format!("{output}: {e}"))
 }
@@ -336,7 +352,7 @@ mod tests {
     fn controller_gradient_is_correct() {
         let mut rng = Rng(5);
         let w: Vec<f32> = (0..Controller::weight_count()).map(|_| rng.unit() - 0.5).collect();
-        let sample = (std::array::from_fn(|_| rng.unit()), 1.0);
+        let sample = (std::array::from_fn(|_| rng.unit()), 1.0, 0);
         check(&w, |w, g| controller_gradient(&Controller { w: w.to_vec() }, &sample, g), 1);
     }
 

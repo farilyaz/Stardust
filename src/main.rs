@@ -21,6 +21,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   gen-decisions       controller data: as above, plus --rate
   train-nnue          --data --out --hidden --epochs --threads
   train-controller    --data --out --epochs --threads
+                      (--net classic is the hand-written evaluation)
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
                       --a-net --a-controller --b-net --b-controller
   versus              two UCI programs: --a --a-options --b --b-options, rest as above
@@ -73,7 +74,8 @@ impl Options {
     }
     fn evaluator(&self, key: &str) -> Result<Evaluator, String> {
         match self.0.get(key) {
-            None => Ok(Evaluator::Classic),
+            None => Ok(Evaluator::builtin()),
+            Some(name) if name == "classic" => Ok(Evaluator::Classic),
             Some(path) => Network::load(path).map(|n| Evaluator::Nnue(Arc::new(n))),
         }
     }
@@ -227,7 +229,7 @@ fn bench() {
     let mut nodes = 0;
     for fen in FENS {
         let board = Board::from_fen(fen).expect("bench FEN is valid");
-        let mut s = Searcher::new(16, Evaluator::Classic);
+        let mut s = Searcher::new(16, Evaluator::builtin());
         let limits = Limits { depth: Some(12), ..Default::default() };
         nodes += s.search(&board, &[], limits, |_| {}).nodes;
     }

@@ -23,6 +23,11 @@ pub enum Evaluator {
 }
 
 impl Evaluator {
+    /// The trained network that ships with the engine.
+    pub fn builtin() -> Self {
+        let net = Network::from_bytes(include_bytes!("../nets/stardust.nnue"));
+        Evaluator::Nnue(Arc::new(net.expect("the built-in network is valid")))
+    }
     pub fn network(&self) -> Option<&Network> {
         match self {
             Evaluator::Classic => None,

@@ -1,6 +1,6 @@
 //! Iterative-deepening principal variation search.
 use crate::board::Board;
-use crate::controller::{self, Context, Controller, Sample};
+use crate::controller::{self, Context, Controller, Decision, Sample};
 use crate::eval::{Eval, Evaluator, MAX_EVAL};
 use crate::nnue::Accumulator;
 use crate::tt::{Bound, Table};
@@ -591,12 +591,20 @@ impl Searcher {
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
                     };
-                    r = match &self.controller {
-                        Some(c) if depth >= controller::MIN_DEPTH => c.reduction(&ctx),
-                        _ => ctx.baseline(),
-                    }
-                    .clamp(0, new_depth - 1);
                     self.record(&ctx, &next, alpha, new_depth, ply);
+                    let decision = match &self.controller {
+                        Some(c) if depth >= controller::MIN_DEPTH => c.decide(&ctx),
+                        _ => Decision::Reduce(ctx.baseline() as i32),
+                    };
+                    r = match decision {
+                        Decision::Reduce(r) => r.clamp(0, new_depth - 1),
+                        Decision::Skip if ply > 0 && best > -MATE_BOUND => {
+                            self.keys.pop();
+                            index += 1;
+                            continue;
+                        }
+                        Decision::Skip => new_depth - 1,
+                    };
                 }
                 s = -self.negamax(&next, -alpha - 1, -alpha, new_depth - r, ply + 1, true);
                 if s > alpha && r > 0 {
@@ -674,7 +682,8 @@ impl Searcher {
         let s = -self.negamax(next, -alpha - 1, -alpha, depth, ply + 1, !ctx.cut_node);
         self.shadow = false;
         if !self.aborted {
-            let sample = Sample { features: ctx.features(), changed: s > alpha };
+            let sample =
+                Sample { features: ctx.features(), slot: ctx.usual_slot(), changed: s > alpha };
             self.recorder.as_mut().expect("recorder is set").samples.push(sample);
         }
     }

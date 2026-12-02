@@ -1,15 +1,26 @@
-//! Search controller: decides how far late moves are reduced.
+//! Search controller: decides how far late moves are reduced, or skipped.
 //!
 //! The baseline is the usual depth/move-count formula. A trained controller
-//! replaces it with a tiny network that predicts the chance that searching the
-//! move to full depth would change the decision (raise alpha). Unlikely moves
-//! are searched shallowly; a surprising result is always re-searched.
+//! corrects it with a tiny network that predicts the chance that searching the
+//! move to full depth would change the decision (raise alpha). Moves more
+//! promising than usual for their depth and place in the list are searched
+//! deeper, less promising ones shallower, and hopeless ones not at all. A
+//! surprising result is always re-searched.
 pub const INPUTS: usize = 14;
 pub const HIDDEN: usize = 16;
-pub const MAGIC: &[u8; 8] = b"SDCTRL01";
+pub const MAGIC: &[u8; 8] = b"SDCTRL02";
 /// Below this depth a saved search is worth less than the network's cost.
-pub const MIN_DEPTH: i32 = 4;
-const WEIGHTS: usize = INPUTS * HIDDEN + HIDDEN + HIDDEN + 1;
+pub const MIN_DEPTH: i32 = 3;
+const NET: usize = INPUTS * HIDDEN + HIDDEN + HIDDEN + 1;
+/// The usual log-odds for each depth and move-count bucket.
+const DEPTHS: usize = 24;
+const PLACES: usize = 10;
+const WEIGHTS: usize = NET + DEPTHS * PLACES;
+/// Plies of reduction per unit of log-odds away from the usual.
+pub const STRENGTH: f32 = 0.35;
+/// Moves with lower log-odds than this are skipped at low depth.
+pub const SKIP: f32 = -7.0;
+const SKIP_DEPTH: i32 = 7;
 
 /// What the search knows about a move just before searching it.
 #[derive(Clone, Copy, Debug, Default)]
@@ -54,7 +65,7 @@ impl Context {
     }
 
     /// Hand-written reduction, in plies.
-    pub fn baseline(&self) -> i32 {
+    pub fn baseline(&self) -> f32 {
         let base = 0.6 + (self.depth as f32).ln() * (self.index as f32 + 1.0).ln() / 2.3;
         let mut r = base - self.history as f32 / 10_000.0;
         r += if self.cut_node { 0.8 } else { 0.0 };
@@ -62,13 +73,28 @@ impl Context {
         r -= if self.improving { 0.5 } else { 0.0 };
         r -= if self.killer { 0.8 } else { 0.0 };
         r -= if self.gives_check || self.in_check { 0.8 } else { 0.0 };
-        r as i32
+        r
     }
+
+    /// Where the usual log-odds for this kind of move are kept.
+    pub fn usual_slot(&self) -> usize {
+        let depth = (self.depth.max(0) as usize).min(DEPTHS - 1);
+        let place = (2.0 * (self.index as f32 + 1.0).log2()) as usize;
+        NET + depth * PLACES + place.saturating_sub(2).min(PLACES - 1)
+    }
+}
+
+/// What to do with a late move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Decision {
+    Reduce(i32),
+    Skip,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Controller {
-    /// Hidden weights, hidden biases, output weights, output bias.
+    /// Hidden weights, hidden biases, output weights, output bias, then the
+    /// usual log-odds by depth and move count.
     pub w: Vec<f32>,
 }
 
@@ -79,13 +105,17 @@ impl Controller {
         }
         Ok(Controller { w })
     }
+    /// Size of the network alone.
     pub const fn weight_count() -> usize {
-        WEIGHTS
+        NET
+    }
+    pub const fn table_size() -> usize {
+        DEPTHS * PLACES
     }
 
     /// Log-odds that a full-depth search would raise alpha.
     pub fn logit(&self, x: &[f32; INPUTS]) -> f32 {
-        let (hidden, rest) = self.w.split_at(INPUTS * HIDDEN);
+        let (hidden, rest) = self.w[..NET].split_at(INPUTS * HIDDEN);
         let (bias, out) = rest.split_at(HIDDEN);
         let mut sum = out[HIDDEN];
         for h in 0..HIDDEN {
@@ -96,12 +126,14 @@ impl Controller {
         sum
     }
 
-    /// Reduction in plies: proportional to how surprising a success would be.
-    pub fn reduction(&self, ctx: &Context) -> i32 {
-        // ln(1 + e^-z) is -ln(probability).
-        let surprise = (1.0 + (-self.logit(&ctx.features()).clamp(-12.0, 12.0)).exp()).ln();
-        let r = surprise * (ctx.depth as f32).ln() / 3.2 - if ctx.pv { 0.7 } else { 0.0 };
-        r as i32
+    pub fn decide(&self, ctx: &Context) -> Decision {
+        let z = self.logit(&ctx.features());
+        let usual = self.w[ctx.usual_slot()];
+        if z < SKIP && ctx.depth <= SKIP_DEPTH && !ctx.pv && !ctx.in_check {
+            return Decision::Skip;
+        }
+        let change = (STRENGTH * (usual - z)).clamp(-2.0, 2.0);
+        Decision::Reduce((ctx.baseline() + change) as i32)
     }
 
     pub fn to_bytes(&self) -> Vec<u8> {
@@ -122,6 +154,7 @@ impl Controller {
 #[derive(Clone, Copy, Debug)]
 pub struct Sample {
     pub features: [f32; INPUTS],
+    pub slot: usize,
     pub changed: bool,
 }
 
@@ -132,12 +165,27 @@ mod tests {
     #[test]
     fn unlikely_moves_are_reduced_more() {
         let mut w = vec![0.0; WEIGHTS];
-        w[WEIGHTS - 1] = -5.0;
         let ctx = Context { depth: 10, index: 10, ..Default::default() };
-        let unlikely = Controller::new(w.clone()).unwrap().reduction(&ctx);
-        w[WEIGHTS - 1] = 3.0;
-        let likely = Controller::new(w).unwrap().reduction(&ctx);
-        assert!(unlikely > 2 && likely == 0);
+        let reduction = |w: &[f32]| match Controller::new(w.to_vec()).unwrap().decide(&ctx) {
+            Decision::Reduce(r) => r,
+            Decision::Skip => unreachable!(),
+        };
+        let usual = reduction(&w);
+        assert_eq!(usual, ctx.baseline() as i32);
+        w[NET - 1] = -5.0;
+        assert!(reduction(&w) > usual);
+        w[NET - 1] = 5.0;
+        assert!(reduction(&w) < usual);
         assert!(Controller::new(vec![0.0; 3]).is_err());
+    }
+
+    #[test]
+    fn hopeless_moves_are_skipped_only_at_low_depth() {
+        let mut w = vec![0.0; WEIGHTS];
+        w[NET - 1] = -20.0;
+        let c = Controller::new(w).unwrap();
+        let at = |depth| c.decide(&Context { depth, index: 10, ..Default::default() });
+        assert_eq!(at(5), Decision::Skip);
+        assert!(at(12) != Decision::Skip);
     }
 }
