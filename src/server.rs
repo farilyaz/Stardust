@@ -106,16 +106,21 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         ("GET", "/pieces.js") => {
             ok("text/javascript; charset=utf-8", include_str!("../web/pieces.js"))
         }
+        ("GET", "/review.js") => {
+            ok("text/javascript; charset=utf-8", include_str!("../web/review.js"))
+        }
+        ("GET", "/player.jpg") => ok("image/jpeg", &include_bytes!("../web/player.jpg")[..]),
         ("GET", "/mascot.png" | "/favicon.ico") => {
             ok("image/png", &include_bytes!("../web/mascot.png")[..])
         }
-        ("POST", "/api/state" | "/api/go" | "/api/eval") => match Game::parse(body) {
+        ("POST", "/api/state" | "/api/go" | "/api/eval" | "/api/second") => match Game::parse(body) {
             Err(e) => fail("400 Bad Request", &e),
             Ok(g) => ok(
                 "application/json",
                 match path {
                     "/api/state" => g.state(),
                     "/api/go" => g.go(engine),
+                    "/api/second" => g.second(engine),
                     _ => g.eval(engine),
                 },
             ),
@@ -129,6 +134,8 @@ struct Game {
     keys: Vec<u64>,
     fens: Vec<String>,
     sans: Vec<String>,
+    /// Whether each move left material to be taken.
+    sacs: Vec<bool>,
     clock_ms: u64,
 }
 
@@ -136,7 +143,8 @@ impl Game {
     fn parse(body: &str) -> Result<Self, String> {
         let mut lines = body.lines();
         let mut board = Board::from_fen(lines.next().unwrap_or(""))?;
-        let (mut keys, mut fens, mut sans) = (Vec::new(), vec![board.fen()], Vec::new());
+        let (mut keys, mut fens) = (Vec::new(), vec![board.fen()]);
+        let (mut sans, mut sacs) = (Vec::new(), Vec::new());
         for uci in lines.next().unwrap_or("").split_whitespace() {
             if keys.len() >= MAX_MOVES {
                 return Err("game is too long".into());
@@ -144,11 +152,13 @@ impl Game {
             let m = board.parse_uci(uci).ok_or(format!("illegal move {uci}"))?;
             sans.push(game::san(&board, m));
             keys.push(board.hash);
+            let taken = if m.is_capture() { board.kind_at(m.to()).map_or(0, worth) } else { 0 };
             board.make_move(m);
+            sacs.push(offers_piece(&board, taken));
             fens.push(board.fen());
         }
         let clock_ms = lines.next().unwrap_or("").trim().parse().unwrap_or(0);
-        Ok(Game { board, keys, fens, sans, clock_ms })
+        Ok(Game { board, keys, fens, sans, sacs, clock_ms })
     }
 
     fn over(&self) -> bool {
@@ -161,9 +171,10 @@ impl Game {
             b.legal_moves().iter().map(|m| quote(&m.uci(b.chess960))).collect();
         let legal = if self.over() { String::new() } else { legal.join(",") };
         format!(
-            "{{\"fens\":[{}],\"sans\":[{}],\"turn\":\"{}\",\"check\":{},\"status\":\"{}\",\"legal\":[{legal}]}}",
+            "{{\"fens\":[{}],\"sans\":[{}],\"sacs\":[{}],\"turn\":\"{}\",\"check\":{},\"status\":\"{}\",\"legal\":[{legal}]}}",
             self.fens.iter().map(|f| quote(f)).collect::<Vec<_>>().join(","),
             self.sans.iter().map(|s| quote(s)).collect::<Vec<_>>().join(","),
+            self.sacs.iter().map(|s| s.to_string()).collect::<Vec<_>>().join(","),
             if b.stm == Color::White { "w" } else { "b" },
             b.in_check(),
             game::status(b, &self.keys),
@@ -174,8 +185,9 @@ impl Game {
         let sign = if self.board.stm == Color::White { 1 } else { -1 };
         let mate = mate_in(r.score).map_or("null".to_string(), |n| (n * sign).to_string());
         format!(
-            "{{\"move\":{},\"score\":{},\"mate\":{mate},\"depth\":{}}}",
+            "{{\"move\":{},\"san\":{},\"score\":{},\"mate\":{mate},\"depth\":{}}}",
             quote(&r.best.uci(self.board.chess960)),
+            quote(&game::san(&self.board, r.best)),
             r.score * sign,
             r.depth
         )
@@ -193,6 +205,28 @@ impl Game {
         self.report(s.search(&self.board, &self.keys, Limits::movetime(ms), |_| {}))
     }
 
+    /// Rough score of the best alternative to the engine's favourite move.
+    fn second(&self, engine: &Engine) -> String {
+        let mut s = engine.searcher.lock().unwrap();
+        let best = s.search(&self.board, &self.keys, Limits::movetime(100), |_| {}).best;
+        let mut keys = self.keys.clone();
+        keys.push(self.board.hash);
+        let sign = if self.board.stm == Color::White { 1 } else { -1 };
+        let mut top: Option<i32> = None;
+        for &m in self.board.legal_moves().iter().filter(|&&m| m != best) {
+            let mut next = self.board;
+            next.make_move(m);
+            // A move that ends the game is scored without searching.
+            let score = match game::status(&next, &keys) {
+                "playing" => -s.search(&next, &keys, Limits::movetime(20), |_| {}).score,
+                "checkmate" => 30_000,
+                _ => 0,
+            };
+            top = Some(top.map_or(score, |t| t.max(score)));
+        }
+        format!("{{\"score\":{}}}", top.map_or("null".into(), |t| (t * sign).to_string()))
+    }
+
     fn eval(&self, engine: &Engine) -> String {
         if self.over() {
             return "{\"move\":null}".into();
@@ -200,6 +234,19 @@ impl Game {
         let mut s = engine.searcher.lock().unwrap();
         self.report(s.search(&self.board, &self.keys, Limits::movetime(200), |_| {}))
     }
+}
+
+fn worth(kind: Kind) -> i32 {
+    [100, 320, 330, 500, 950, 0][kind.idx()]
+}
+
+/// Can the side to move win a piece, beyond the `taken` it has just lost?
+fn offers_piece(board: &Board, taken: i32) -> bool {
+    board.legal_moves().iter().any(|&m| {
+        m.is_capture()
+            && board.kind_at(m.to()).is_some_and(|k| k != Kind::Pawn)
+            && board.see_ge(m, taken + 180)
+    })
 }
 
 fn quote(s: &str) -> String {
@@ -218,6 +265,15 @@ fn quote(s: &str) -> String {
 mod tests {
     use super::*;
     use crate::board::START_FEN;
+
+    #[test]
+    fn spots_sacrifices() {
+        // The Greek gift, then an even trade of knights.
+        let fen = "rnbq1rk1/pppn1ppp/4p3/3pP3/1b1P4/2NB1N2/PPP2PPP/R1BQK2R w KQ - 0 1";
+        assert_eq!(Game::parse(&format!("{fen}\nd3h7")).unwrap().sacs, [true]);
+        let fen = "4k3/8/5p2/4n3/8/5N2/8/4K3 w - - 0 1";
+        assert_eq!(Game::parse(&format!("{fen}\nf3e5")).unwrap().sacs, [false]);
+    }
 
     #[test]
     fn describes_games() {
