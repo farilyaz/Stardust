@@ -1,0 +1,595 @@
+//! Matches against other engines: a UCI client, a referee and the live match
+//! shown on the website.
+use crate::board::{Board, START_FEN};
+use crate::eval::Evaluator;
+use crate::game;
+use crate::search::{mate_in, Limits, Searcher};
+use crate::selfplay::{random_opening, Tally};
+use crate::types::*;
+use std::io::{BufRead, BufReader, Write};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{channel, Receiver};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+/// Another engine, running as its own process.
+pub struct UciEngine {
+    child: Child,
+    input: ChildStdin,
+    lines: Receiver<String>,
+}
+
+impl UciEngine {
+    pub fn start(path: &Path, options: &[(String, String)]) -> Result<Self, String> {
+        let mut child = Command::new(path)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let input = child.stdin.take().expect("stdin is piped");
+        let output = child.stdout.take().expect("stdout is piped");
+        let (tx, lines) = channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(output).lines().map_while(Result::ok) {
+                if tx.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut e = UciEngine { child, input, lines };
+        let patience = Duration::from_secs(20);
+        e.send("uci")?;
+        e.wait_for("uciok", patience)?;
+        for (name, value) in options {
+            e.send(&format!("setoption name {name} value {value}"))?;
+        }
+        e.send("isready")?;
+        e.wait_for("readyok", patience)?;
+        Ok(e)
+    }
+
+    fn send(&mut self, line: &str) -> Result<(), String> {
+        writeln!(self.input, "{line}")
+            .and_then(|_| self.input.flush())
+            .map_err(|_| "engine has stopped".to_string())
+    }
+
+    /// Returns all lines up to and including the one starting with `word`.
+    fn wait_for(&mut self, word: &str, patience: Duration) -> Result<Vec<String>, String> {
+        let deadline = Instant::now() + patience;
+        let mut seen = Vec::new();
+        loop {
+            let left = deadline.saturating_duration_since(Instant::now());
+            let line =
+                self.lines.recv_timeout(left).map_err(|_| format!("no {word} from engine"))?;
+            let found = line.split_whitespace().next() == Some(word);
+            seen.push(line);
+            if found {
+                return Ok(seen);
+            }
+        }
+    }
+
+    fn best(&mut self, g: &Record, limit: Limit) -> Result<(Move, Option<Score>), String> {
+        let moves: Vec<String> = g.moves.iter().map(|m| m.uci(false)).collect();
+        self.send(&format!("position fen {} moves {}", g.start.fen(), moves.join(" ")))?;
+        self.send(&match limit {
+            Limit::Time(ms) => format!("go movetime {ms}"),
+            Limit::Nodes(n) => format!("go nodes {n}"),
+        })?;
+        let wait = match limit {
+            Limit::Time(ms) => Duration::from_millis(ms + 5000),
+            Limit::Nodes(_) => Duration::from_secs(120),
+        };
+        let lines = self.wait_for("bestmove", wait)?;
+        let uci = lines.last().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("");
+        let m = g.board.parse_uci(uci).ok_or(format!("illegal move {uci}"))?;
+        Ok((m, lines.iter().rev().find_map(|l| parse_score(l))))
+    }
+
+    fn new_game(&mut self) -> Result<(), String> {
+        self.send("ucinewgame")?;
+        self.send("isready")?;
+        self.wait_for("readyok", Duration::from_secs(20)).map(|_| ())
+    }
+}
+
+impl Drop for UciEngine {
+    fn drop(&mut self) {
+        let _ = self.send("quit");
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+/// From the side to move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Score {
+    Cp(i32),
+    Mate(i32),
+}
+
+impl Score {
+    fn from_search(score: i32) -> Self {
+        mate_in(score).map_or(Score::Cp(score), Score::Mate)
+    }
+    fn cp(self) -> i32 {
+        match self {
+            Score::Cp(c) => c,
+            Score::Mate(n) => 10_000 * n.signum(),
+        }
+    }
+    fn for_side(self, c: Color) -> Self {
+        match (self, c) {
+            (s, Color::White) => s,
+            (Score::Cp(x), _) => Score::Cp(-x),
+            (Score::Mate(x), _) => Score::Mate(-x),
+        }
+    }
+}
+
+fn parse_score(line: &str) -> Option<Score> {
+    let mut words = line.split_whitespace().skip_while(|w| *w != "score").skip(1);
+    match (words.next()?, words.next()?.parse().ok()?) {
+        ("cp", x) => Some(Score::Cp(x)),
+        ("mate", x) => Some(Score::Mate(x)),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum Limit {
+    Time(u64),
+    Nodes(u64),
+}
+
+pub enum Player {
+    Internal(Box<Searcher>),
+    External(UciEngine),
+}
+
+impl Player {
+    fn best(&mut self, g: &Record, limit: Limit) -> Result<(Move, Option<Score>), String> {
+        match self {
+            Player::External(e) => e.best(g, limit),
+            Player::Internal(s) => {
+                let limits = match limit {
+                    // The whole budget, as the other engine will use it all too.
+                    Limit::Time(ms) => Limits {
+                        hard: Some(Duration::from_millis(ms.saturating_sub(5).max(1))),
+                        ..Default::default()
+                    },
+                    Limit::Nodes(n) => Limits { nodes: Some(n), ..Default::default() },
+                };
+                let r = s.search(&g.board, &g.keys, limits, |_| {});
+                Ok((r.best, Some(Score::from_search(r.score))))
+            }
+        }
+    }
+    fn new_game(&mut self) -> Result<(), String> {
+        match self {
+            Player::External(e) => e.new_game(),
+            Player::Internal(s) => {
+                s.clear();
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A game in progress.
+struct Record {
+    start: Board,
+    board: Board,
+    keys: Vec<u64>,
+    moves: Vec<Move>,
+}
+
+/// Plays one game, white first in `players`. Returns White's result and why,
+/// or None if `on_move` stopped it. A crash or illegal move is an error.
+fn play(
+    start: Board,
+    players: [&mut Player; 2],
+    limit: Limit,
+    adjudicate: bool,
+    mut on_move: impl FnMut(Move, Option<Score>) -> bool,
+) -> Result<Option<(f32, &'static str)>, String> {
+    let mut g = Record { start, board: start, keys: Vec::new(), moves: Vec::new() };
+    let mut decisive = 0;
+    loop {
+        match game::status(&g.board, &g.keys) {
+            "playing" if g.moves.len() < 500 => {}
+            "playing" => return Ok(Some((0.5, "move limit"))),
+            "checkmate" => {
+                let white_won = g.board.stm == Color::Black;
+                return Ok(Some((f32::from(white_won), "checkmate")));
+            }
+            why => return Ok(Some((0.5, why))),
+        }
+        let side = g.board.stm;
+        let (m, score) = players[side.idx()].best(&g, limit)?;
+        let score = score.map(|s| s.for_side(side));
+        // Both sides must agree for several moves before the game is called.
+        decisive = match score.map_or(0, Score::cp) {
+            s if s > 1200 => 1.max(decisive + 1),
+            s if s < -1200 => (-1).min(decisive - 1),
+            _ => 0,
+        };
+        if adjudicate && i32::abs(decisive) >= 8 {
+            return Ok(Some((if decisive > 0 { 1.0 } else { 0.0 }, "adjudication")));
+        }
+        g.keys.push(g.board.hash);
+        g.board.make_move(m);
+        g.moves.push(m);
+        if !on_move(m, score) {
+            return Ok(None);
+        }
+    }
+}
+
+/// How to start an engine: a program and its UCI options.
+#[derive(Clone)]
+pub struct Spec {
+    pub path: PathBuf,
+    pub options: Vec<(String, String)>,
+}
+
+impl Spec {
+    /// Options look like `Threads=1,UCI_Elo=2000`.
+    pub fn parse(path: &str, options: &str) -> Self {
+        let pairs = options.split(',').filter_map(|o| o.split_once('='));
+        Spec {
+            path: path.into(),
+            options: pairs.map(|(k, v)| (k.trim().into(), v.trim().into())).collect(),
+        }
+    }
+}
+
+pub struct VersusOptions {
+    pub pairs: usize,
+    pub limit: Limit,
+    pub threads: usize,
+    pub seed: u64,
+    pub elo0: f64,
+    pub elo1: f64,
+}
+
+/// Paired games between two programs until SPRT decides or pairs run out.
+pub fn versus(a: &Spec, b: &Spec, o: &VersusOptions) -> Result<Tally, String> {
+    let (next, done) = (AtomicUsize::new(0), AtomicBool::new(false));
+    let tally = Mutex::new(Tally::default());
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..o.threads as u64)
+            .map(|t| {
+                let (next, done, tally) = (&next, &done, &tally);
+                scope.spawn(move || -> Result<(), String> {
+                    let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(t));
+                    let mut checker = Searcher::new(1, Evaluator::Classic);
+                    let mut pa = Player::External(UciEngine::start(&a.path, &a.options)?);
+                    let mut pb = Player::External(UciEngine::start(&b.path, &b.options)?);
+                    while !done.load(Ordering::Relaxed)
+                        && next.fetch_add(1, Ordering::Relaxed) < o.pairs
+                    {
+                        let opening = random_opening(&mut rng, &mut checker, 120);
+                        let mut results = [0.0; 2];
+                        for (r, a_white) in results.iter_mut().zip([true, false]) {
+                            pa.new_game()?;
+                            pb.new_game()?;
+                            let players =
+                                if a_white { [&mut pa, &mut pb] } else { [&mut pb, &mut pa] };
+                            let (white, _) = play(opening, players, o.limit, true, |_, _| true)?
+                                .expect("nothing stops the game");
+                            *r = if a_white { white } else { 1.0 - white };
+                        }
+                        let mut t = tally.lock().unwrap();
+                        t.add(results);
+                        let (elo, err) = t.elo();
+                        let llr = t.llr(o.elo0, o.elo1);
+                        eprint!(
+                            "\r+{} ={} -{}  elo {elo:.1} +/- {err:.1}  llr {llr:.2}   ",
+                            t.wins, t.draws, t.losses
+                        );
+                        if llr.abs() >= (0.95f64 / 0.05).ln() {
+                            done.store(true, Ordering::Relaxed);
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        workers.into_iter().try_for_each(|w| w.join().expect("worker panicked"))
+    })?;
+    eprintln!();
+    let t = *tally.lock().unwrap();
+    Ok(t)
+}
+
+// ---- The website's arena ----
+
+/// An opponent the website may choose. Visitors never supply a path.
+#[derive(Clone)]
+pub struct Opponent {
+    pub id: String,
+    pub name: String,
+    pub note: String,
+    /// None is Stardust's own first version, with the hand-written evaluation.
+    pub spec: Option<Spec>,
+}
+
+fn find_program(name: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    std::env::split_paths(&path)
+        .chain(["/opt/homebrew/bin", "/usr/local/bin", "/usr/games"].map(PathBuf::from))
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+
+/// Engines found on this computer, plus any given on the command line.
+pub fn find_opponents(extra: &[String]) -> Vec<Opponent> {
+    let mut list = vec![Opponent {
+        id: "classic".into(),
+        name: "Stardust Classic".into(),
+        note: "The first version, with a hand-written evaluation".into(),
+        spec: None,
+    }];
+    let one = ("Threads".to_string(), "1".to_string());
+    if let Some(path) = find_program("stockfish") {
+        for elo in [1500, 2000, 2400, 2700, 3000] {
+            list.push(Opponent {
+                id: format!("stockfish-{elo}"),
+                name: format!("Stockfish {elo}"),
+                note: format!("Stockfish limited to about {elo}"),
+                spec: Some(Spec {
+                    path: path.clone(),
+                    options: vec![
+                        one.clone(),
+                        ("UCI_LimitStrength".into(), "true".into()),
+                        ("UCI_Elo".into(), elo.to_string()),
+                    ],
+                }),
+            });
+        }
+        list.push(Opponent {
+            id: "stockfish".into(),
+            name: "Stockfish Full".into(),
+            note: "One of the strongest engines in the world".into(),
+            spec: Some(Spec { path, options: vec![one.clone()] }),
+        });
+    }
+    let known = ["reckless", "berserk", "obsidian", "viridithas", "lc0", "gnuchess"];
+    for name in known {
+        if let Some(path) = find_program(name) {
+            list.push(Opponent {
+                id: name.into(),
+                name: name[..1].to_uppercase() + &name[1..],
+                note: "Installed on this computer".into(),
+                spec: Some(Spec { path, options: Vec::new() }),
+            });
+        }
+    }
+    for (i, p) in extra.iter().enumerate() {
+        let path = PathBuf::from(p);
+        let name = path.file_stem().map_or("Engine".into(), |s| s.to_string_lossy().into_owned());
+        list.push(Opponent {
+            id: format!("extra-{i}"),
+            name,
+            note: "Added on the command line".into(),
+            spec: Some(Spec { path, options: Vec::new() }),
+        });
+    }
+    list
+}
+
+#[derive(Clone, Default)]
+struct Finished {
+    start: String,
+    moves: Vec<String>,
+    stardust_white: bool,
+    /// Points for Stardust.
+    points: f32,
+    reason: String,
+}
+
+#[derive(Default)]
+struct Live {
+    running: bool,
+    opponent: String,
+    ms: u64,
+    total: usize,
+    start: String,
+    moves: Vec<String>,
+    scores: Vec<Option<Score>>,
+    stardust_white: bool,
+    games: Vec<Finished>,
+    error: Option<String>,
+}
+
+#[derive(Clone)]
+pub struct Arena {
+    live: Arc<Mutex<Live>>,
+    cancel: Arc<AtomicBool>,
+    pub opponents: Arc<Vec<Opponent>>,
+    template: Arc<dyn Fn() -> Searcher + Send + Sync>,
+}
+
+impl Arena {
+    pub fn new(
+        opponents: Vec<Opponent>,
+        template: impl Fn() -> Searcher + Send + Sync + 'static,
+    ) -> Self {
+        Arena {
+            live: Arc::new(Mutex::new(Live {
+                start: START_FEN.into(),
+                stardust_white: true,
+                ..Default::default()
+            })),
+            cancel: Arc::default(),
+            opponents: Arc::new(opponents),
+            template: Arc::new(template),
+        }
+    }
+
+    /// `body` holds the opponent's id, milliseconds per move and game count.
+    pub fn start(&self, body: &str) -> Result<(), String> {
+        let words: Vec<&str> = body.split_whitespace().collect();
+        let [id, ms, games] = words[..] else { return Err("expected: opponent ms games".into()) };
+        let opponent =
+            self.opponents.iter().find(|o| o.id == id).ok_or("unknown opponent")?.clone();
+        let ms: u64 = ms.parse().map_err(|_| "bad time")?;
+        let games: usize = games.parse().map_err(|_| "bad game count")?;
+        let (ms, games) = (ms.clamp(50, 60_000), games.clamp(1, 100));
+        {
+            let mut l = self.live.lock().unwrap();
+            if l.running {
+                return Err("a match is already running".into());
+            }
+            *l = Live {
+                running: true,
+                opponent: opponent.name.clone(),
+                ms,
+                total: games,
+                start: START_FEN.into(),
+                stardust_white: true,
+                ..Default::default()
+            };
+        }
+        self.cancel.store(false, Ordering::Relaxed);
+        let arena = self.clone();
+        std::thread::spawn(move || {
+            let result = arena.run(&opponent, ms, games);
+            let mut l = arena.live.lock().unwrap();
+            l.running = false;
+            l.error = result.err();
+        });
+        Ok(())
+    }
+
+    pub fn stop(&self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    fn run(&self, opponent: &Opponent, ms: u64, games: usize) -> Result<(), String> {
+        let mut us = Player::Internal(Box::new((self.template)()));
+        let mut them = match &opponent.spec {
+            Some(spec) => Player::External(UciEngine::start(&spec.path, &spec.options)?),
+            None => Player::Internal(Box::new(Searcher::new(64, Evaluator::Classic))),
+        };
+        let seed = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(1, |d| d.as_nanos() as u64);
+        let mut rng = Rng(seed);
+        let mut checker = Searcher::new(1, Evaluator::Classic);
+        let mut opening = Board::startpos();
+        for n in 0..games {
+            let white = n % 2 == 0;
+            // Each opening is played once with either colour.
+            if white {
+                opening = random_opening(&mut rng, &mut checker, 80);
+            }
+            us.new_game()?;
+            them.new_game()?;
+            {
+                let mut l = self.live.lock().unwrap();
+                l.start = opening.fen();
+                l.moves.clear();
+                l.scores.clear();
+                l.stardust_white = white;
+            }
+            let players = if white { [&mut us, &mut them] } else { [&mut them, &mut us] };
+            let outcome = play(opening, players, Limit::Time(ms), false, |m, score| {
+                let mut l = self.live.lock().unwrap();
+                l.moves.push(m.uci(false));
+                l.scores.push(score);
+                !self.cancel.load(Ordering::Relaxed)
+            })?;
+            let Some((result, reason)) = outcome else { return Ok(()) };
+            let mut l = self.live.lock().unwrap();
+            let done = Finished {
+                start: l.start.clone(),
+                moves: l.moves.clone(),
+                stardust_white: white,
+                points: if white { result } else { 1.0 - result },
+                reason: reason.into(),
+            };
+            l.games.push(done);
+            drop(l);
+            if self.cancel.load(Ordering::Relaxed) {
+                return Ok(());
+            }
+            // Time to see the final position.
+            std::thread::sleep(Duration::from_millis(2500));
+        }
+        Ok(())
+    }
+
+    /// The live match as JSON. Engine names come from this computer.
+    pub fn state(&self) -> String {
+        use crate::server::quote;
+        let l = self.live.lock().unwrap();
+        let score = |s: &Option<Score>| match s {
+            Some(Score::Cp(c)) => format!("{{\"score\":{c},\"mate\":null}}"),
+            Some(Score::Mate(m)) => format!("{{\"score\":0,\"mate\":{m}}}"),
+            None => "null".into(),
+        };
+        let game = |g: &Finished| {
+            format!(
+                "{{\"start\":{},\"moves\":{},\"white\":{},\"points\":{},\"reason\":{}}}",
+                quote(&g.start),
+                quote(&g.moves.join(" ")),
+                g.stardust_white,
+                g.points,
+                quote(&g.reason)
+            )
+        };
+        let opponents: Vec<String> = self
+            .opponents
+            .iter()
+            .map(|o| {
+                let (id, name, note) = (quote(&o.id), quote(&o.name), quote(&o.note));
+                format!("{{\"id\":{id},\"name\":{name},\"note\":{note}}}")
+            })
+            .collect();
+        format!(
+            "{{\"running\":{},\"opponent\":{},\"ms\":{},\"total\":{},\"start\":{},\"moves\":{},\
+             \"white\":{},\"score\":{},\"error\":{},\"games\":[{}],\"opponents\":[{}]}}",
+            l.running,
+            quote(&l.opponent),
+            l.ms,
+            l.total,
+            quote(&l.start),
+            quote(&l.moves.join(" ")),
+            l.stardust_white,
+            l.scores.last().map_or("null".into(), score),
+            l.error.as_ref().map_or("null".into(), |e| quote(e)),
+            l.games.iter().map(game).collect::<Vec<_>>().join(","),
+            opponents.join(",")
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_scores_and_options() {
+        assert_eq!(parse_score("info depth 9 score cp -31 nodes 5"), Some(Score::Cp(-31)));
+        assert_eq!(parse_score("info score mate 3 pv e2e4"), Some(Score::Mate(3)));
+        assert_eq!(parse_score("info string hello"), None);
+        assert_eq!(Score::Mate(3).for_side(Color::Black), Score::Mate(-3));
+        let s = Spec::parse("x", "Threads=1, UCI_Elo=2000");
+        assert_eq!(s.options[1], ("UCI_Elo".into(), "2000".into()));
+    }
+
+    #[test]
+    fn plays_a_short_game() {
+        let mut a = Player::Internal(Box::new(Searcher::new(1, Evaluator::Classic)));
+        let mut b = Player::Internal(Box::new(Searcher::new(1, Evaluator::Classic)));
+        let start = Board::from_fen("7k/5Q2/8/8/8/8/8/K7 w - - 0 1").unwrap();
+        let end = play(start, [&mut a, &mut b], Limit::Nodes(20_000), false, |_, _| true);
+        assert_eq!(end.unwrap(), Some((1.0, "checkmate")));
+    }
+}

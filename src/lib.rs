@@ -1,4 +1,5 @@
 //! Stardust chess engine.
+pub mod arena;
 pub mod attacks;
 pub mod board;
 pub mod controller;

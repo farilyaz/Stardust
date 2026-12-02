@@ -227,6 +227,17 @@ fn to_elo(score: f64) -> f64 {
 }
 
 impl Tally {
+    /// Adds a pair of games, scored for the first player.
+    pub fn add(&mut self, results: [f32; 2]) {
+        self.pairs[(results.iter().sum::<f32>() * 2.0) as usize] += 1;
+        for r in results {
+            match r {
+                1.0 => self.wins += 1,
+                0.0 => self.losses += 1,
+                _ => self.draws += 1,
+            }
+        }
+    }
     /// Number of pairs, mean score per game and variance of a pair's mean.
     fn stats(&self) -> (f64, f64, f64) {
         let n: f64 = self.pairs.iter().sum::<usize>() as f64;
@@ -269,26 +280,16 @@ pub fn run_match(a: &Player, b: &Player, o: &MatchOptions) -> Tally {
                     && next.fetch_add(1, Ordering::Relaxed) < o.pairs
                 {
                     let opening = random_opening(&mut rng, &mut checker, 120);
-                    let mut half_points = 0;
-                    let mut results = Vec::new();
-                    for a_white in [true, false] {
+                    let mut results = [0.0; 2];
+                    for (r, a_white) in results.iter_mut().zip([true, false]) {
                         sa.clear();
                         sb.clear();
                         let players = if a_white { [&mut sa, &mut sb] } else { [&mut sb, &mut sa] };
                         let white = play(opening, players, &o.limits).0;
-                        let score = if a_white { white } else { 1.0 - white };
-                        half_points += (score * 2.0) as usize;
-                        results.push(score);
+                        *r = if a_white { white } else { 1.0 - white };
                     }
                     let mut t = tally.lock().unwrap();
-                    t.pairs[half_points] += 1;
-                    for r in results {
-                        match r {
-                            1.0 => t.wins += 1,
-                            0.0 => t.losses += 1,
-                            _ => t.draws += 1,
-                        }
-                    }
+                    t.add(results);
                     let llr = t.llr(o.elo0, o.elo1);
                     let (elo, err) = t.elo();
                     eprint!(

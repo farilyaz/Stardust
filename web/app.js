@@ -1029,7 +1029,7 @@ $('pgn').onclick = async () => {
 };
 document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
 addEventListener('keydown', e => {
-  if (document.querySelector('dialog[open]')) return;
+  if (location.hash === '#arena' || document.querySelector('dialog[open]')) return;
   const where = { ArrowLeft: 'prev', ArrowRight: 'next', ArrowUp: 'first', ArrowDown: 'last' }[e.key];
   if (where && game) { e.preventDefault(); go(where); }
 });

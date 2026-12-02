@@ -14,6 +14,11 @@ pub const INF: i32 = 32_001;
 pub const MATE: i32 = 32_000;
 pub const MATE_BOUND: i32 = MATE - 1000;
 const HISTORY_MAX: i32 = 16_384;
+/// Colour, piece and target square of a move, as one index.
+const PLACES: usize = 12 * 64;
+const NO_PLACE: usize = usize::MAX;
+const CORRECTION_SIZE: usize = 1 << 14;
+const CORRECTION_MAX: i32 = 64 * 32;
 
 #[derive(Clone, Debug, Default)]
 pub struct Limits {
@@ -70,7 +75,15 @@ pub struct Searcher {
     pub recorder: Option<Recorder>,
     pub stop: Arc<AtomicBool>,
     history: Box<[[[i32; 64]; 64]; 2]>,
+    /// How well a move follows the one played one or two plies earlier.
+    follow: Vec<i16>,
+    /// How far static scores have been off, by pawn structure.
+    correction: Vec<[i16; 2]>,
     killers: [[Move; 2]; MAX_PLY + 2],
+    /// What was played at each ply, and any move left out of the search there.
+    places: [usize; MAX_PLY + 2],
+    excluded: [Move; MAX_PLY + 2],
+    root_depth: i32,
     evals: [i32; MAX_PLY + 2],
     acc: Vec<Accumulator>,
     /// Boards on the current line, and which of them have an accumulator.
@@ -123,7 +136,12 @@ impl Searcher {
             recorder: None,
             stop: Arc::new(AtomicBool::new(false)),
             history: Box::new([[[0; 64]; 64]; 2]),
+            follow: vec![0; 2 * PLACES * PLACES],
+            correction: vec![[0; 2]; CORRECTION_SIZE],
             killers: [[Move::NONE; 2]; MAX_PLY + 2],
+            places: [NO_PLACE; MAX_PLY + 2],
+            excluded: [Move::NONE; MAX_PLY + 2],
+            root_depth: 0,
             evals: [0; MAX_PLY + 2],
             acc: vec![Accumulator::default(); MAX_PLY + 2],
             line: vec![Board::startpos(); MAX_PLY + 2],
@@ -141,7 +159,14 @@ impl Searcher {
 
     pub fn clear(&mut self) {
         self.tt.clear();
+        self.clear_history();
+        self.helpers.iter_mut().for_each(Searcher::clear_history);
+    }
+
+    fn clear_history(&mut self) {
         *self.history = [[[0; 64]; 64]; 2];
+        self.follow.fill(0);
+        self.correction.fill([0; 2]);
     }
 
     /// Uses `n` threads from now on. Data generation relies on the default, one.
@@ -202,9 +227,7 @@ impl Searcher {
         self.seldepth = 0;
         self.aborted = false;
         self.killers = [[Move::NONE; 2]; MAX_PLY + 2];
-        for h in self.history.iter_mut().flatten().flatten() {
-            *h /= 2;
-        }
+        self.excluded = [Move::NONE; MAX_PLY + 2];
         self.keys = history.to_vec();
         self.keys.push(board.hash);
         if let Some(net) = self.evaluator.network() {
@@ -218,6 +241,7 @@ impl Searcher {
         report.best = first;
         let max_depth = self.limits.depth.unwrap_or(100).clamp(1, 100);
         for depth in 1..=max_depth {
+            self.root_depth = depth;
             let score = self.aspiration(board, depth, report.score);
             // A partial iteration is still usable: it starts with the old best move.
             if let Some(&best) = self.pv[0].first() {
@@ -312,6 +336,8 @@ impl Searcher {
         }
         let mut e = self.evaluator.evaluate(board, &self.acc[ply]);
         e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
+        let c = self.correction[pawn_slot(board)][board.stm.idx()];
+        e.score = (e.score + c as i32 / 32).clamp(-MAX_EVAL, MAX_EVAL);
         e
     }
 
@@ -320,6 +346,34 @@ impl Searcher {
         self.keys.push(new.hash);
         self.line[ply + 1] = *new;
         self.ready[ply + 1] = false;
+    }
+
+    /// Moves the correction for this pawn structure towards what search found.
+    fn correct(&mut self, board: &Board, error: i32, depth: i32) {
+        let c = &mut self.correction[pawn_slot(board)][board.stm.idx()];
+        let weight = (depth + 1).min(16);
+        let target = (error * 32).clamp(-CORRECTION_MAX, CORRECTION_MAX);
+        *c = ((*c as i32 * (256 - weight) + target * weight) / 256) as i16;
+    }
+
+    fn place(board: &Board, m: Move) -> usize {
+        let kind = board.kind_at(m.from()).map_or(0, |k| k.idx());
+        (board.stm.idx() * 6 + kind) * 64 + m.to().idx()
+    }
+
+    fn follow_slot(&self, ply: usize, back: usize, place: usize) -> Option<usize> {
+        let before = *self.places.get(ply.checked_sub(back)?)?;
+        (before != NO_PLACE).then_some(((back - 1) * PLACES + before) * PLACES + place)
+    }
+
+    /// Everything known about how well a quiet move has done.
+    fn quiet_history(&self, board: &Board, m: Move, ply: usize) -> i32 {
+        let place = Self::place(board, m);
+        let mut h = self.history[board.stm.idx()][m.from().idx()][m.to().idx()];
+        for back in 1..=2 {
+            h += self.follow_slot(ply, back, place).map_or(0, |i| self.follow[i] as i32);
+        }
+        h
     }
 
     fn negamax(
@@ -359,8 +413,9 @@ impl Searcher {
             }
         }
 
+        let excluded = self.excluded[ply];
         let entry = self.tt.get(board.hash);
-        if let Some(e) = entry {
+        if let Some(e) = entry.filter(|_| excluded.is_none()) {
             let s = from_tt(e.score as i32, ply);
             let usable = match e.bound {
                 Bound::Exact => true,
@@ -382,7 +437,23 @@ impl Searcher {
         self.evals[ply] = if in_check { -INF } else { eval.score };
         let improving = !in_check && ply >= 2 && eval.score > self.evals[ply - 2];
 
-        if !pv_node && !in_check && !is_mate(beta) {
+        // A search result is a better guess than the static score.
+        let static_score = eval.score;
+        let mut eval = eval;
+        if let Some(e) = entry.filter(|_| !in_check && excluded.is_none()) {
+            let s = from_tt(e.score as i32, ply);
+            let better = match e.bound {
+                Bound::Exact => true,
+                Bound::Lower => s > eval.score,
+                Bound::Upper => s < eval.score,
+                Bound::None => false,
+            };
+            if better && !is_mate(s) {
+                eval.score = s;
+            }
+        }
+
+        if !pv_node && !in_check && !is_mate(beta) && excluded.is_none() {
             // Margins widen with uncertainty: prune only when the score is trustworthy.
             let margin = 75 * (depth - improving as i32) + eval.uncertainty / 2;
             if depth <= 7 && eval.score - margin >= beta {
@@ -404,6 +475,7 @@ impl Searcher {
                 let r = 3 + depth / 4 + ((eval.score - beta) / 200).min(3);
                 let mut next = *board;
                 next.make_null();
+                self.places[ply] = NO_PLACE;
                 self.enter(&next, ply);
                 let saved = std::mem::replace(&mut self.killers[ply + 1][0], NULL_MARK);
                 let s = -self.negamax(&next, -beta, -beta + 1, depth - r, ply + 1, !cut_node);
@@ -417,7 +489,7 @@ impl Searcher {
                 }
             }
         }
-        if tt_move.is_none() && depth >= 5 {
+        if tt_move.is_none() && depth >= 5 && excluded.is_none() {
             depth -= 1;
         }
 
@@ -425,16 +497,19 @@ impl Searcher {
         if moves.is_empty() {
             return if in_check { -MATE + ply as i32 } else { 0 };
         }
-        let us = board.stm.idx();
         let killers = self.killers[ply];
-        let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers));
+        let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply));
         let original_alpha = alpha;
         let (mut best, mut best_move) = (-INF, Move::NONE);
-        let mut tried: Vec<Move> = Vec::new();
+        let (mut tried, mut n_tried) = ([Move::NONE; 64], 0);
         let mut index = 0;
 
         while let Some(m) = picker.next() {
+            if m == excluded {
+                continue;
+            }
             let quiet = m.is_quiet();
+            let history = if quiet { self.quiet_history(board, m, ply) } else { 0 };
             let mut next = *board;
             next.make_move(m);
             let gives_check = next.in_check();
@@ -452,14 +527,46 @@ impl Searcher {
                         continue;
                     }
                 }
+                if quiet && depth <= 4 && history < -5000 * depth {
+                    continue;
+                }
                 let limit = if quiet { -50 * depth } else { -90 * depth };
                 if depth <= 6 && !board.see_ge(m, limit) {
                     continue;
                 }
             }
 
+            let mut extension = 0;
+            if let Some(e) = entry.filter(|_| {
+                m == tt_move && ply > 0 && depth >= 7 && (ply as i32) < 2 * self.root_depth
+            }) {
+                let s = from_tt(e.score as i32, ply);
+                let reliable = e.bound != Bound::Upper && e.depth as i32 >= depth - 3;
+                if reliable && excluded.is_none() && !is_mate(s) {
+                    // Is every other move clearly worse?
+                    let target = s - 2 * depth;
+                    let saved = self.places[ply];
+                    self.excluded[ply] = m;
+                    let rest =
+                        self.negamax(board, target - 1, target, (depth - 1) / 2, ply, cut_node);
+                    self.excluded[ply] = Move::NONE;
+                    self.places[ply] = saved;
+                    if self.aborted {
+                        return 0;
+                    }
+                    if rest < target {
+                        extension = 1 + (!pv_node && rest < target - 20) as i32;
+                    } else if target >= beta {
+                        return target;
+                    } else if s >= beta {
+                        extension = -1;
+                    }
+                }
+            }
+
+            self.places[ply] = Self::place(board, m);
             self.enter(&next, ply);
-            let new_depth = depth - 1;
+            let new_depth = depth - 1 + extension;
             let mut s;
             if index == 0 {
                 s = -self.negamax(&next, -beta, -alpha, new_depth, ply + 1, !pv_node && !cut_node);
@@ -480,7 +587,7 @@ impl Searcher {
                         tt_move: !tt_move.is_none(),
                         tt_capture: tt_move.is_capture(),
                         good_see,
-                        history: self.history[us][m.from().idx()][m.to().idx()],
+                        history,
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
                     };
@@ -518,17 +625,22 @@ impl Searcher {
                     }
                     if s >= beta {
                         if quiet {
-                            self.reward(us, ply, m, &tried, depth);
+                            self.reward(board, ply, m, &tried[..n_tried], depth);
                         }
                         break;
                     }
                 }
             }
-            if quiet {
-                tried.push(m);
+            if quiet && n_tried < tried.len() {
+                tried[n_tried] = m;
+                n_tried += 1;
             }
         }
 
+        // Only the excluded move was legal.
+        if !excluded.is_none() {
+            return if best == -INF { original_alpha } else { best };
+        }
         let bound = if best >= beta {
             Bound::Lower
         } else if best > original_alpha {
@@ -537,6 +649,15 @@ impl Searcher {
             Bound::Upper
         };
         self.tt.put(board.hash, best_move, to_tt(best, ply), depth, bound);
+        let quiet_best = best_move.is_none() || best_move.is_quiet();
+        let useful = match bound {
+            Bound::Lower => best > static_score,
+            Bound::Upper => best < static_score,
+            _ => true,
+        };
+        if !in_check && quiet_best && useful && !is_mate(best) && !self.shadow {
+            self.correct(board, best - static_score, depth);
+        }
         best
     }
 
@@ -558,7 +679,7 @@ impl Searcher {
         }
     }
 
-    fn reward(&mut self, us: usize, ply: usize, m: Move, tried: &[Move], depth: i32) {
+    fn reward(&mut self, board: &Board, ply: usize, m: Move, tried: &[Move], depth: i32) {
         if self.killers[ply][0] != m {
             // The null-move marker must survive until its search returns.
             if self.killers[ply][0] != NULL_MARK {
@@ -569,14 +690,21 @@ impl Searcher {
             }
         }
         let bonus = (depth * depth * 16).min(1600);
-        let changes = tried.iter().map(|&q| (q, -bonus)).chain([(m, bonus)]);
-        for (q, delta) in changes {
+        let us = board.stm.idx();
+        for (q, delta) in tried.iter().map(|&q| (q, -bonus)).chain([(m, bonus)]) {
             let h = &mut self.history[us][q.from().idx()][q.to().idx()];
             *h += delta - *h * bonus / HISTORY_MAX;
+            let place = Self::place(board, q);
+            for back in 1..=2 {
+                if let Some(i) = self.follow_slot(ply, back, place) {
+                    let h = self.follow[i] as i32;
+                    self.follow[i] = (h + delta - h * bonus / HISTORY_MAX) as i16;
+                }
+            }
         }
     }
 
-    fn order(&self, board: &Board, m: Move, tt_move: Move, killers: &[Move; 2]) -> i32 {
+    fn order(&self, board: &Board, m: Move, tt_move: Move, killers: &[Move; 2], ply: usize) -> i32 {
         if m == tt_move {
             return 1 << 30;
         }
@@ -594,7 +722,7 @@ impl Searcher {
         if m == killers[1] {
             return 100_000;
         }
-        self.history[board.stm.idx()][m.from().idx()][m.to().idx()]
+        self.quiet_history(board, m, ply)
     }
 
     fn quiesce(&mut self, board: &Board, mut alpha: i32, beta: i32, ply: usize) -> i32 {
@@ -635,7 +763,7 @@ impl Searcher {
         let moves = if in_check { board.legal_moves() } else { board.noisy_moves() };
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let killers = [Move::NONE; 2];
-        let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers));
+        let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply));
         let mut best_move = Move::NONE;
         while let Some(m) = picker.next() {
             if !in_check {
@@ -650,6 +778,7 @@ impl Searcher {
             }
             let mut next = *board;
             next.make_move(m);
+            self.places[ply] = Self::place(board, m);
             self.enter(&next, ply);
             let s = -self.quiesce(&next, -beta, -alpha, ply + 1);
             self.keys.pop();
@@ -671,6 +800,13 @@ impl Searcher {
         self.tt.put(board.hash, best_move, to_tt(best, ply), 0, bound);
         best
     }
+}
+
+fn pawn_slot(board: &Board) -> usize {
+    let pawns = |c| board.bb(c, Kind::Pawn);
+    let h = pawns(Color::White).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+        ^ pawns(Color::Black).wrapping_mul(0xC2B2_AE3D_27D4_EB4F).rotate_left(32);
+    ((h ^ h >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 50) as usize
 }
 
 /// Stored in the killer slot of a node reached by a null move. From == to, so

@@ -1,10 +1,11 @@
+use stardust::arena::{self, Arena, Limit, Spec, VersusOptions};
 use stardust::board::{Board, START_FEN};
 use stardust::controller::Controller;
 use stardust::eval::Evaluator;
 use stardust::movegen::perft;
 use stardust::nnue::Network;
 use stardust::search::{Limits, Searcher};
-use stardust::selfplay::{self, DataOptions, MatchOptions, Player};
+use stardust::selfplay::{self, DataOptions, MatchOptions, Player, Tally};
 use stardust::train;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -12,7 +13,8 @@ use std::time::Instant;
 
 const USAGE: &str = "usage: stardust [command] [--option value ...]
   uci                 talk to a chess GUI (default)
-  serve               play in a browser: --port --net --controller
+  serve               play in a browser: --port --net --controller --threads
+                      --engines path,path (extra Arena opponents)
   bench               fixed search benchmark
   perft <depth> [fen] count legal move sequences
   gen-positions       NNUE data: --out --games --nodes --threads --seed --net
@@ -20,7 +22,9 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   train-nnue          --data --out --hidden --epochs --threads
   train-controller    --data --out --epochs --threads
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
-                      --a-net --a-controller --b-net --b-controller";
+                      --a-net --a-controller --b-net --b-controller
+  versus              two UCI programs: --a --a-options --b --b-options, rest as above
+                      (options look like Threads=1,UCI_Elo=2000)";
 
 type CliResult = Result<(), String>;
 
@@ -96,11 +100,24 @@ fn run(cmd: &str, o: &Options) -> CliResult {
     };
     match cmd {
         "serve" => {
-            let mut s = Searcher::new(64, o.evaluator("net")?);
-            if let Some(path) = o.0.get("controller") {
-                s.controller = Some(Arc::new(Controller::load(path)?));
-            }
-            stardust::server::serve(o.get("port", 8080)?, s)
+            let evaluator = o.evaluator("net")?;
+            let controller = o.0.get("controller").map(|p| Controller::load(p).map(Arc::new));
+            let controller = controller.transpose()?;
+            let build = move || {
+                let mut s = Searcher::new(64, evaluator.clone());
+                s.controller = controller.clone();
+                s
+            };
+            let mut player = build();
+            player.set_threads(threads);
+            let extra: Vec<String> = o
+                .text("engines", "")
+                .split(',')
+                .filter(|e| !e.is_empty())
+                .map(Into::into)
+                .collect();
+            let arena = Arena::new(arena::find_opponents(&extra), build);
+            stardust::server::serve(o.get("port", 8080)?, player, arena)
         }
         "gen-positions" => {
             selfplay::generate_positions(&data("positions.txt")?).map_err(|e| e.to_string())
@@ -122,6 +139,27 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             o.get("epochs", 10)?,
             threads,
         ),
+        "versus" => {
+            let spec = |name: &str| {
+                let options = o.text(&format!("{name}-options"), "");
+                Spec::parse(&o.text(name, "stardust"), &options)
+            };
+            let limit = match o.get("nodes", 0u64)? {
+                0 => Limit::Time(o.get("movetime", 50)?),
+                n => Limit::Nodes(n),
+            };
+            let options = VersusOptions {
+                pairs: o.get("pairs", 100)?,
+                limit,
+                threads,
+                seed: o.get("seed", 1)?,
+                elo0: o.get("elo0", 0.0)?,
+                elo1: o.get("elo1", 10.0)?,
+            };
+            let t = arena::versus(&spec("a"), &spec("b"), &options)?;
+            report(&t, options.elo0, options.elo1);
+            Ok(())
+        }
         "match" => {
             let limits = match o.get("nodes", 0u64)? {
                 0 => Limits::movetime(o.get("movetime", 50)?),
@@ -136,19 +174,23 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 elo1: o.get("elo1", 10.0)?,
             };
             let t = selfplay::run_match(&o.player("a")?, &o.player("b")?, &options);
-            let (elo, err) = t.elo();
-            let llr = t.llr(options.elo0, options.elo1);
-            let verdict = match llr {
-                l if l >= 2.944 => "stronger (SPRT passed)",
-                l if l <= -2.944 => "not stronger (SPRT failed)",
-                _ => "inconclusive",
-            };
-            println!("wins {} draws {} losses {}", t.wins, t.draws, t.losses);
-            println!("elo {elo:.1} +/- {err:.1}, llr {llr:.2}: {verdict}");
+            report(&t, options.elo0, options.elo1);
             Ok(())
         }
         _ => Err(format!("unknown command {cmd}\n{USAGE}")),
     }
+}
+
+fn report(t: &Tally, elo0: f64, elo1: f64) {
+    let (elo, err) = t.elo();
+    let llr = t.llr(elo0, elo1);
+    let verdict = match llr {
+        l if l >= 2.944 => "stronger (SPRT passed)",
+        l if l <= -2.944 => "not stronger (SPRT failed)",
+        _ => "inconclusive",
+    };
+    println!("wins {} draws {} losses {}", t.wins, t.draws, t.losses);
+    println!("elo {elo:.1} +/- {err:.1}, llr {llr:.2}: {verdict}");
 }
 
 fn run_perft(args: &[String]) -> CliResult {

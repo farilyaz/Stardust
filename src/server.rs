@@ -3,6 +3,7 @@
 //! The page sends the whole game with every request, so the server keeps no
 //! state. Requests are plain text: start FEN, moves in UCI, then the
 //! engine's remaining clock in milliseconds (0 for none).
+use crate::arena::Arena;
 use crate::board::Board;
 use crate::game;
 use crate::search::{mate_in, Limits, Searcher};
@@ -19,13 +20,14 @@ const MAX_MOVES: usize = 2000;
 
 struct Engine {
     searcher: Mutex<Searcher>,
+    arena: Arena,
 }
 
 /// Listens on this computer only.
-pub fn serve(port: u16, searcher: Searcher) -> Result<(), String> {
+pub fn serve(port: u16, searcher: Searcher, arena: Arena) -> Result<(), String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
-    let engine = Engine { searcher: Mutex::new(searcher) };
+    let engine = Engine { searcher: Mutex::new(searcher), arena };
     println!("Stardust is ready: http://localhost:{port}");
     std::thread::scope(|scope| {
         for stream in listener.incoming().flatten() {
@@ -60,7 +62,7 @@ fn handle(mut stream: TcpStream, engine: &Engine) -> std::io::Result<()> {
     let mut words = line.split_whitespace();
     let method = words.next().unwrap_or("").to_string();
     let path = words.next().unwrap_or("/").split('?').next().unwrap_or("/").to_string();
-    let (mut length, mut local) = (0usize, false);
+    let (mut length, mut local, mut foreign) = (0usize, false, false);
     loop {
         let mut header = String::new();
         if reader.read_line(&mut header)? == 0 || header.trim().is_empty() {
@@ -74,10 +76,16 @@ fn handle(mut stream: TcpStream, engine: &Engine) -> std::io::Result<()> {
                 let host = value.trim().rsplit_once(':').map_or(value.trim(), |h| h.0);
                 local = host == "localhost" || host == "127.0.0.1";
             }
+            // Pages on other sites must not be able to start matches.
+            "origin" => {
+                let origin = value.trim().trim_start_matches("http://");
+                let host = origin.rsplit_once(':').map_or(origin, |h| h.0);
+                foreign = host != "localhost" && host != "127.0.0.1";
+            }
             _ => {}
         }
     }
-    let response = if !local {
+    let response = if !local || foreign {
         fail("403 Forbidden", "only local requests are allowed")
     } else if length > MAX_BODY {
         fail("413 Payload Too Large", "request is too large")
@@ -103,6 +111,18 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         ("GET", "/") => ok("text/html; charset=utf-8", include_str!("../web/index.html")),
         ("GET", "/style.css") => ok("text/css; charset=utf-8", include_str!("../web/style.css")),
         ("GET", "/app.js") => ok("text/javascript; charset=utf-8", include_str!("../web/app.js")),
+        ("GET", "/arena.js") => {
+            ok("text/javascript; charset=utf-8", include_str!("../web/arena.js"))
+        }
+        ("POST", "/api/arena") => ok("application/json", engine.arena.state()),
+        ("POST", "/api/arena/start") => match engine.arena.start(body) {
+            Ok(()) => ok("application/json", "{}"),
+            Err(e) => fail("400 Bad Request", &e),
+        },
+        ("POST", "/api/arena/stop") => {
+            engine.arena.stop();
+            ok("application/json", "{}")
+        }
         ("GET", "/pieces.js") => {
             ok("text/javascript; charset=utf-8", include_str!("../web/pieces.js"))
         }
@@ -250,7 +270,7 @@ fn offers_piece(board: &Board, taken: i32) -> bool {
     })
 }
 
-fn quote(s: &str) -> String {
+pub fn quote(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
         match c {

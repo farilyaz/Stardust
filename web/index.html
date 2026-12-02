@@ -9,17 +9,19 @@
 </head>
 <body>
   <header><div class="inner">
-    <span class="brand"><img src="/mascot.png" alt="">Stardust</span>
+    <div class="left"><a class="brand" href="#play"><img src="/mascot.png" alt="">Stardust</a>
+    <a class="tab" id="tabPlay" href="#play">Play</a>
+    <a class="tab" id="tabArena" href="#arena">Arena</a></div>
     <nav>
       <button id="navAbout">About</button>
       <a href="https://github.com/farilyaz/Stardust" target="_blank" rel="noopener"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.580 0 0 3.580 0 8c0 3.540 2.290 6.530 5.470 7.590.4.070.55-.17.55-.38 0-.19-.01-.82-.01-1.490-2.010.37-2.530-.49-2.690-.94-.09-.23-.48-.94-.82-1.130-.28-.15-.68-.52-.01-.53.63-.01 1.080.58 1.230.82.72 1.210 1.870.87 2.330.66.070-.52.28-.87.51-1.070-1.780-.2-3.640-.89-3.640-3.950 0-.87.31-1.590.82-2.150-.08-.2-.36-1.020.08-2.120 0 0 .67-.21 2.200.82.64-.18 1.320-.27 2-.27s1.360.09 2 .27c1.530-1.040 2.200-.82 2.200-.82.44 1.100.16 1.920.08 2.120.51.56.82 1.270.82 2.150 0 3.070-1.870 3.750-3.650 3.950.29.25.54.73.54 1.480 0 1.070-.01 1.930-.01 2.200 0 .21.15.46.55.38A8.010 8.010 0 0 0 16 8c0-4.420-3.580-8-8-8z"/></svg>GitHub</a>
     </nav>
   </div></header>
-  <main>
-    <div id="evalBar" role="img" aria-label="Evaluation"><div id="evalFill"></div><span id="evalText"></span></div>
+  <main id="play">
+    <div id="evalBar" class="evalBar" role="img" aria-label="Evaluation"><div id="evalFill" class="evalFill"></div><span id="evalText" class="evalText"></span></div>
     <section>
       <div class="player" id="topPlayer"></div>
-      <div id="board" aria-label="Chess board"><svg id="marks" viewBox="0 0 8 8" aria-hidden="true"></svg><svg id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg><div id="badges"></div></div>
+      <div id="board" class="board" aria-label="Chess board"><svg id="marks" viewBox="0 0 8 8" aria-hidden="true"></svg><svg id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg><div id="badges"></div></div>
       <div class="player" id="bottomPlayer"></div>
     </section>
     <aside>
@@ -33,7 +35,7 @@
         <div id="report"></div>
       </div>
       <p id="opening"></p>
-      <ol id="moves"></ol>
+      <ol id="moves" class="moves"></ol>
       <div id="explore" hidden><span>Exploring a line</span><button id="backToGame">Back to game</button></div>
       <button id="startReview" class="primary" hidden>Start review</button>
       <button id="reviewBtn" class="primary" hidden>Game review</button>
@@ -53,6 +55,42 @@
       </div>
       <p id="statusText" role="status"></p>
       <p id="error" role="alert" hidden></p>
+    </aside>
+  </main>
+  <main id="arena" hidden>
+    <div class="evalBar" role="img" aria-label="Evaluation"><div class="evalFill" id="arenaFill"></div><span class="evalText" id="arenaEval"></span></div>
+    <section>
+      <div class="player" id="arenaTop"></div>
+      <div id="arenaBoard" class="board" aria-label="Arena board"></div>
+      <div class="player" id="arenaBottom"></div>
+    </section>
+    <aside>
+      <h2 class="title">Arena</h2>
+      <div id="arenaSetup">
+        <h3>Opponent</h3>
+        <div id="arenaOpponents" class="choices" role="radiogroup" aria-label="Opponent"></div>
+        <p id="arenaHint" hidden>Install Stockfish to see it here.</p>
+        <h3>Time per move</h3>
+        <div id="arenaTimes" class="choices" role="radiogroup" aria-label="Time per move"></div>
+        <h3>Games</h3>
+        <div id="arenaGames" class="choices" role="radiogroup" aria-label="Games"></div>
+        <p>Both engines use one thread and the same time. Each opening is played from both sides.</p>
+      </div>
+      <div id="arenaMatch" hidden>
+        <div id="arenaScore"></div>
+        <ol id="arenaMoves" class="moves"></ol>
+        <ol id="arenaList"></ol>
+      </div>
+      <p id="arenaError" role="alert" hidden></p>
+      <button id="arenaStart" class="primary">Start match</button>
+      <button id="arenaStop" class="stop" hidden>Stop match</button>
+      <button id="arenaAgain" class="primary" hidden>New match</button>
+      <div class="nav">
+        <button data-arena="first" title="First move" aria-label="First move"><svg viewBox="0 0 24 24"><path d="M18 5l-8 7 8 7M6 5v14"/></svg></button>
+        <button data-arena="prev" title="Previous move" aria-label="Previous move"><svg viewBox="0 0 24 24"><path d="M15 5l-8 7 8 7"/></svg></button>
+        <button data-arena="next" title="Next move" aria-label="Next move"><svg viewBox="0 0 24 24"><path d="M9 5l8 7-8 7"/></svg></button>
+        <button data-arena="last" title="Last move" aria-label="Last move"><svg viewBox="0 0 24 24"><path d="M6 5l8 7-8 7M18 5v14"/></svg></button>
+      </div>
     </aside>
   </main>
   <dialog id="setup" aria-label="New game" tabindex="-1" autofocus>
@@ -94,5 +132,6 @@
     <div class="choices"><button id="rematch">Rematch</button><button id="newAfter">New game</button></div>
   </dialog>
   <script type="module" src="/app.js"></script>
+  <script type="module" src="/arena.js"></script>
 </body>
 </html>

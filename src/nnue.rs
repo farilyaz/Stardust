@@ -145,7 +145,8 @@ impl Network {
                 self.refresh_view(new, view, to);
                 continue;
             }
-            let row = |&(c, k, sq): &(Color, Kind, Square)| self.row(feature(view, mirror, c, k, sq));
+            let row =
+                |&(c, k, sq): &(Color, Kind, Square)| self.row(feature(view, mirror, c, k, sq));
             match (&added[..n_add], &removed[..n_sub]) {
                 ([a], [s]) => {
                     let (a, s) = (row(a), row(s));

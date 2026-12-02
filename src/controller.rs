@@ -47,7 +47,7 @@ impl Context {
             flag(self.tt_move),
             flag(self.tt_capture),
             flag(self.good_see),
-            self.history as f32 / 16_384.0,
+            self.history as f32 / 32_768.0,
             (self.margin as f32 / 400.0).clamp(-2.0, 2.0),
             self.uncertainty as f32 / 200.0,
         ]
@@ -56,7 +56,7 @@ impl Context {
     /// Hand-written reduction, in plies.
     pub fn baseline(&self) -> i32 {
         let base = 0.6 + (self.depth as f32).ln() * (self.index as f32 + 1.0).ln() / 2.3;
-        let mut r = base - self.history as f32 / 8192.0;
+        let mut r = base - self.history as f32 / 10_000.0;
         r += if self.cut_node { 0.8 } else { 0.0 };
         r -= if self.pv { 1.0 } else { 0.0 };
         r -= if self.improving { 0.5 } else { 0.0 };
