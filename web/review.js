@@ -25,8 +25,8 @@ const EXTRA = { winner: ['Winner', '#81b64c', CROWN], mated: ['Checkmated', '#e0
 export function icon(key) {
   const [label, color, mark] = GRADES[key] ?? EXTRA[key];
   const art = mark[0] === 'M'
-    ? `<path d="${mark}" transform="translate(9.200 9) scale(.57)"/>`
-    : `<text x="16" y="23" font-size="${mark.length > 1 ? 19 : 21}" text-anchor="middle">${mark}</text>`;
+    ? `<path d="${mark}" transform="translate(7.600 7.400) scale(.7)"/>`
+    : `<text x="16" y="${mark.length > 1 ? 23.5 : 24}" font-size="${mark.length > 1 ? 21 : 23}" text-anchor="middle">${mark}</text>`;
   return `<svg class="grade" viewBox="0 0 32 32" role="img" aria-label="${label}"><circle cx="16" cy="16" r="15.500" fill="${color}"/><g fill="#fff">${art}</g></svg>`;
 }
 

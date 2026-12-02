@@ -5,7 +5,7 @@ const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // A rough guess: not measured against rated engines yet, hence the '?'.
 const BOT = 'Stardust', RATING = '2300?';
 const TIMES = [[0, '∞'], [3, '3'], [10, '10'], [30, '30']];
-const THEMES = [['nebula', 'Nebula'], ['forest', 'Forest'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
+const THEMES = [['nebula', 'Nebula'], ['forest', 'Green'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
 const SIDES = [['w', 'White'], ['r', 'Random'], ['b', 'Black']];
 const $ = id => document.getElementById(id);
 const load = (key, fallback) => {
@@ -28,6 +28,12 @@ let premoves = [];    // { from, to }, played in order on your turns
 let review = null;    // { grades, seconds } once the game has been analysed
 let progress = null;  // 0 to 1 while analysing
 let speech = '';
+let tab = 'moves';    // review panel: 'report' or 'moves'
+// Side lines explored after a game live in game.lines as { base, moves, sans },
+// so the game itself never changes. `line` is the one on the board.
+let line = null;      // { own, at, state }
+let spot = null;      // { key, legal, turn } of the position, once the game is over
+const lineEvals = new Map();
 
 // ---- Server ----
 async function api(path, g) {
@@ -111,6 +117,11 @@ function runPremove() {
   draw();
 }
 
+const canExplore = () => game?.result && state && !busy && progress === null && spot?.key === keyOf(here());
+const canMove = () => game?.result ? canExplore() : myTurn();
+const legalNow = () => game.result ? spot.legal : state.legal;
+const moverColor = () => game.result ? spot?.turn : game.color;
+
 // ---- Board ----
 const squares = [], pieces = new Map(); // square -> { code, el }
 for (let i = 0; i < 64; i++) {
@@ -118,8 +129,23 @@ for (let i = 0; i < 64; i++) {
   $('board').append(el);
   squares.push(el);
 }
-const currentFen = () => state ? state.fens[view] : START;
-const atEnd = () => !state || view === state.fens.length - 1;
+// The moves on screen: the game, or a side line branching off it.
+function here() {
+  if (line) return { moves: [...game.moves.slice(0, line.own.base), ...line.own.moves], sans: line.state.sans, sacs: line.state.sacs, fens: line.state.fens, at: line.at };
+  return { moves: game?.moves ?? [], sans: state?.sans ?? [], sacs: state?.sacs ?? [], fens: state?.fens ?? [START], at: view };
+}
+const keyOf = (h, at = h.at) => h.moves.slice(0, at).join(' ');
+const evalAt = (h, at = h.at) => !line || at <= line.own.base ? evals.get(at) : lineEvals.get(keyOf(h, at));
+function gradeAt(h, i) {
+  if (!review || i < 0) return null;
+  if (!line || i < line.own.base) return review.grades[i];
+  const known = new Map();
+  for (const k of [i - 1, i, i + 1]) if (k >= 0 && evalAt(h, k)) known.set(k, evalAt(h, k));
+  if (!known.has(i) || !known.has(i + 1) || (i > 0 && !known.has(i - 1))) return null;
+  return grade(i, { ...h, evals: known });
+}
+const currentFen = () => here().fens[here().at];
+const atEnd = () => !line && (!state || view === state.fens.length - 1);
 const myTurn = () => game && !game.result && state && atEnd() && !thinking && !busy && state.turn === game.color;
 
 function movePiece(p, i) {
@@ -148,14 +174,13 @@ function drawPieces() {
   for (const [i, p] of pieces) if (drag?.piece !== p) movePiece(p, i);
 }
 function drawSquares() {
-  const last = game && view > 0 ? game.moves[view - 1] : null;
+  const h = here(), last = h.moves[h.at - 1] ?? null;
   const map = shown();
   const pre = atEnd() ? premoves : [];
-  const played = review && view > 0 ? review.grades[view - 1] : null;
-  const targets = selected === null || !map.has(selected) ? [] : canPremove() ? reach(map, selected) : state.legal.filter(m => index(m) === selected).map(m => index(m.slice(2)));
+  const played = gradeAt(h, h.at - 1);
+  const targets = selected === null || !map.has(selected) ? [] : canPremove() ? reach(map, selected) : legalNow().filter(m => index(m) === selected).map(m => index(m.slice(2)));
   const turn = currentFen().split(' ')[1];
-  // The server's check flag covers the final position; SAN covers earlier ones.
-  const inCheck = state && (atEnd() ? state.check : /[+#]$/.test(state.sans[view - 1] || ''));
+  const inCheck = /[+#]$/.test(h.sans[h.at - 1] ?? '');
   squares.forEach((el, i) => {
     const [x, y] = place(i);
     el.style.left = x * 12.5 + '%';
@@ -221,26 +246,59 @@ function drawPlayers() {
   }
   if (game?.time) drawClocks();
 }
+const notable = g => g && !['excellent', 'good', 'best', 'book'].includes(g);
+function moveButton(san, g, now, go) {
+  const b = document.createElement('button');
+  b.innerHTML = `<span></span>${notable(g) ? icon(g) : ''}`;
+  b.firstChild.textContent = san;
+  if (now) b.className = 'now';
+  b.onclick = go;
+  return b;
+}
 function drawMoves() {
-  const list = $('moves');
+  const list = $('moves'), h = here();
   list.replaceChildren();
-  (state?.sans ?? []).forEach((san, i) => {
+  const sideLines = row => (game.lines ?? []).filter(l => l.base >> 1 === row).forEach(l => {
+    const li = document.createElement('li');
+    li.className = 'line';
+    l.sans.forEach((san, k) => {
+      const ply = l.base + k;
+      if (ply % 2 === 0 || k === 0) {
+        const n = document.createElement('i');
+        n.textContent = `${(ply >> 1) + 1}${ply % 2 ? '…' : '.'}`;
+        li.append(n);
+      }
+      const on = line?.own === l;
+      li.append(moveButton(san, on ? gradeAt(h, ply) : null, on && line.at === ply + 1, () => showLine(l, ply + 1)));
+    });
+    const x = document.createElement('button');
+    x.textContent = '✕';
+    x.className = 'remove';
+    x.title = 'Delete line';
+    x.setAttribute('aria-label', 'Delete line');
+    x.onclick = () => {
+      game.lines.splice(game.lines.indexOf(l), 1);
+      persist();
+      if (line?.own === l) show(l.base); else draw();
+    };
+    li.append(x);
+    list.append(li);
+  });
+  const sans = state?.sans ?? [];
+  sans.forEach((san, i) => {
     if (i % 2 === 0) {
       const li = document.createElement('li');
-      li.innerHTML = `<span>${i / 2 + 1}.</span>`;
+      li.innerHTML = `<i>${i / 2 + 1}.</i>`;
       list.append(li);
     }
-    const b = document.createElement('button');
-    const g = review?.grades[i];
-    b.innerHTML = `<span></span>${g && !['excellent', 'good', 'best', 'book'].includes(g) ? icon(g) : ''}`;
-    b.firstChild.textContent = san;
-    if (view === i + 1) b.className = 'now';
-    b.onclick = () => show(i + 1);
-    list.lastChild.append(b);
+    list.lastChild.append(moveButton(san, review?.grades[i], !line && view === i + 1, () => show(i + 1)));
+    if (i % 2 || i === sans.length - 1) sideLines(i >> 1);
   });
+  // A line after the last move of a full row starts a row of its own.
+  if (sans.length && sans.length % 2 === 0) sideLines(sans.length >> 1);
   const now = list.querySelector('.now');
-  if (now) list.scrollTop = Math.max(0, now.offsetTop - list.offsetTop - list.clientHeight / 2);
-  $('opening').textContent = state ? openingName(state.sans.slice(0, view)) : '';
+  if (now) list.scrollTop = now.offsetTop - list.clientHeight / 2;
+  $('opening').textContent = openingName(h.sans.slice(0, h.at)) || (game && !h.at ? 'Starting position' : '');
 }
 // White's point of view, as +1.3 or -0.4; M3 or -M3 for forced mates.
 function evalLabel(e) {
@@ -250,7 +308,7 @@ function evalLabel(e) {
   return v === '0.0' || v === '-0.0' ? '0.0' : e.score > 0 ? '+' + v : v;
 }
 function drawEval() {
-  const e = evals.get(view);
+  const e = evalAt(here());
   if (!e) return;
   const pct = e.mate != null ? (e.mate > 0 ? 100 : 0) : Math.min(Math.max(100 / (1 + Math.exp(-e.score / 250)), 4), 96);
   $('evalFill').style.height = pct + '%';
@@ -267,8 +325,9 @@ function badge(i, key, delay = 0) {
 }
 function drawBadges() {
   let html = '';
-  if (review && view > 0) html = badge(index(landing(view - 1)), review.grades[view - 1]);
-  else if (game?.result && state && atEnd()) {
+  const h = here(), g = gradeAt(h, h.at - 1);
+  if (g) html = badge(index(landing(h, h.at - 1)), g);
+  else if (game?.result && state && !review && atEnd()) {
     const r = game.result.score, kings = { w: 0, b: 0 };
     for (const [i, code] of parseFen(currentFen())) if (code[1] === 'k') kings[code[0]] = i;
     const lost = state.status === 'checkmate' ? 'mated' : 'flagged';
@@ -278,9 +337,9 @@ function drawBadges() {
   if (html !== lastBadge) $('badges').innerHTML = lastBadge = html;
 }
 // Castling moves may be written as the king taking its rook.
-function landing(i) {
-  const san = state.sans[i], rank = game.moves[i][1];
-  return san.startsWith('O-O-O') ? 'c' + rank : san.startsWith('O-O') ? 'g' + rank : game.moves[i].slice(2, 4);
+function landing(h, i) {
+  const san = h.sans[i], rank = h.moves[i][1];
+  return san.startsWith('O-O-O') ? 'c' + rank : san.startsWith('O-O') ? 'g' + rank : h.moves[i].slice(2, 4);
 }
 const VERDICT = {
   brilliant: 'is brilliant!', great: 'is a great move!', best: 'is the best move.', excellent: 'is excellent.', good: 'is good.',
@@ -290,11 +349,17 @@ function say(text) { speech = text; drawSpeech(); }
 function drawSpeech() {
   let html = speech;
   if (progress !== null) html = `Looking over the game…<div class="bar"><i style="width:${progress * 100}%"></i></div>`;
-  else if (review && view > 0) {
-    const g = review.grades[view - 1], best = evals.get(view - 1);
-    html = `${icon(g)} <b>${state.sans[view - 1]}</b> ${VERDICT[g]}`;
-    if (showsBest(g) && best?.san) html += ` <span class="alt">Best was <b>${best.san}</b>.</span>`;
-  } else if (review) html = 'Step through the moves to see what I think.';
+  else if (review || line) {
+    const h = here(), g = gradeAt(h, h.at - 1), best = evalAt(h, h.at - 1), next = evalAt(h);
+    if (!h.at) html = 'Step through the moves, or try your own on the board.';
+    else if (!g) html = line ? `<b>${h.sans[h.at - 1]}</b>${next ? ` gives ${evalLabel(next)}.` : '…'}` : speech;
+    else {
+      html = `${icon(g)} <span><b>${h.sans[h.at - 1]}</b> ${VERDICT[g]}`;
+      if (showsBest(g) && best?.san) html += ` <span class="alt">Best was <b>${best.san}</b>.</span>`;
+      else if (line && next?.san) html += ` <span class="alt">Next I'd play <b>${next.san}</b>.</span>`;
+      html += '</span>';
+    }
+  }
   if ($('speech').dataset.html !== html) {
     $('speech').dataset.html = $('speech').innerHTML = html;
   }
@@ -316,11 +381,16 @@ function table() {
 function drawReview() {
   $('reviewPane').hidden = !review;
   $('reviewBtn').hidden = !game?.result || !!review || progress !== null;
+  $('reviewPane').classList.toggle('compact', tab === 'moves');
+  for (const id of ['moves', 'opening']) $(id).hidden = !!review && tab === 'report';
+  $('startReview').hidden = !review || tab !== 'report';
+  $('explore').hidden = !line;
+  document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', b.dataset.tab === tab));
   if (!review) return;
   const n = game.moves.length, X = i => i / n * 100, Y = i => 100 - winChance(evals.get(i));
-  const line = Array.from({ length: n + 1 }, (_, i) => `${X(i)},${Y(i)}`).join(' ');
-  $('graph').innerHTML = `<polygon points="0,100 ${line} 100,100" fill="#f1eef6"/><path d="M0 50H100" stroke="#8d8896" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>
-    <path d="M${X(view)} 0V100" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>` +
+  const curve = Array.from({ length: n + 1 }, (_, i) => `${X(i)},${Y(i)}`).join(' ');
+  $('graph').innerHTML = `<polygon points="0,100 ${curve} 100,100" fill="#f1eef6"/><path d="M0 50H100" stroke="#8d8896" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>
+    <path d="M${X(line ? line.own.base : view)} 0V100" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>` +
     review.grades.map((g, i) => ['brilliant', 'great', 'mistake', 'miss', 'blunder'].includes(g)
       ? `<path d="M${X(i + 1)} ${Math.max(4, Math.min(96, Y(i + 1)))}h0" stroke="${GRADES[g][1]}" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` : '').join('');
   $('report').innerHTML = table();
@@ -328,6 +398,7 @@ function drawReview() {
 // Fills in missing evaluations, then grades every move.
 async function analyse() {
   if (review || progress !== null) return;
+  line = null;
   const mine = token, n = game.moves.length, seconds = new Map();
   const step = v => { progress = v; drawSpeech(); drawSummary(); };
   step(0);
@@ -340,11 +411,12 @@ async function analyse() {
     }
     // Best replies to a slip may be "great": the only move that works.
     const data = { moves: game.moves, sans: state.sans, sacs: state.sacs, evals };
+    const main = { moves: game.moves, sans: state.sans };
     const grades = game.moves.map((_, i) => grade(i, data));
     for (let i = 1; i < n; i++) {
       if (grades[i] !== 'best' || !['inaccuracy', 'mistake', 'miss', 'blunder'].includes(grades[i - 1])) continue;
       // Taking back on the same square is obvious, not great.
-      if (state.sans[i].includes('x') && landing(i) === landing(i - 1)) continue;
+      if (state.sans[i].includes('x') && landing(main, i) === landing(main, i - 1)) continue;
       const r = await api('second', { moves: game.moves.slice(0, i) });
       if (mine !== token) return;
       seconds.set(i, r.score);
@@ -429,9 +501,10 @@ function arrowPath(from, to) {
 }
 function drawMarks() {
   const all = sketch && sketch.to !== null ? [...marks, sketch] : [...marks];
-  if (review && view > 0) {
-    const best = evals.get(view - 1)?.move;
-    if (best && showsBest(review.grades[view - 1])) all.push({ from: index(best), to: index(best.slice(2)), color: 'green' });
+  const h = here(), g = gradeAt(h, h.at - 1);
+  if (g && showsBest(g)) {
+    const best = evalAt(h, h.at - 1)?.move;
+    if (best) all.push({ from: index(best), to: index(best.slice(2)), color: 'green' });
   }
   const squareArt = [], arrowArt = [];
   for (const m of all) {
@@ -463,8 +536,9 @@ function draw() {
   $('navSound').setAttribute('aria-pressed', prefs.sound);
   drawSquares(); drawPieces(); drawMarks(); drawPlayers(); drawMoves(); drawEval(); drawBadges(); drawSpeech(); drawReview();
   $('statusText').textContent = game?.result?.text ?? '';
-  document.querySelectorAll('[data-go]').forEach(b => b.disabled = !state || (['first', 'prev'].includes(b.dataset.go) ? view === 0 : atEnd()));
+  document.querySelectorAll('[data-go]').forEach(b => b.disabled = !state || (['first', 'prev'].includes(b.dataset.go) ? here().at === 0 : here().at === here().fens.length - 1));
   for (const id of ['hint', 'undo', 'resign']) $(id).disabled = !game || !!game.result;
+  if (game?.result) $('hint').disabled = !canExplore() || !spot.legal.length;
   if (!game || game.result) return;
   $('hint').disabled = !myTurn();
   $('undo').disabled = busy || thinking || game.moves.length < (game.color === 'w' ? 2 : 3);
@@ -472,11 +546,71 @@ function draw() {
 }
 function show(i) {
   if (!state) return;
+  line = null;
   view = Math.max(0, Math.min(state.fens.length - 1, i));
+  arrive();
+}
+function arrive() {
   selected = null;
   marks = [];
   draw();
   requestEval();
+  loadSpot();
+}
+// ---- Side lines ----
+// Finished games can be explored from any position.
+async function loadSpot() {
+  if (!game?.result || !state) return;
+  const mine = token, h = here(), key = keyOf(h);
+  if (spot?.key === key) return;
+  try {
+    const s = await api('state', { moves: h.moves.slice(0, h.at) });
+    if (mine !== token || keyOf(here()) !== key) return;
+    spot = { key, legal: s.legal, turn: s.turn };
+    draw();
+  } catch (e) { if (mine === token) showError(e); }
+}
+async function showLine(own, at) {
+  const mine = token, same = line?.own === own && line.state.fens.length > at ? line.state : null;
+  try {
+    const s = same ?? await api('state', { moves: [...game.moves.slice(0, own.base), ...own.moves] });
+    if (mine !== token) return;
+    line = { own, at, state: s };
+    own.sans = s.sans.slice(own.base);
+    tab = 'moves';
+    persist();
+    arrive();
+  } catch (e) { if (mine === token) showError(e); }
+}
+async function exploreMove(uci) {
+  const h = here(), played = [...h.moves.slice(0, h.at), uci], starts = moves => played.every((m, i) => m === moves[i]);
+  tab = 'moves';
+  if (starts(game.moves)) { show(played.length); return moveSound(); }
+  game.lines ??= [];
+  let own = game.lines.find(l => starts([...game.moves.slice(0, l.base), ...l.moves]));
+  if (!own && line && line.at === h.moves.length) {
+    own = line.own;
+    own.moves.push(uci);
+  } else if (!own) {
+    // Branching inside a line keeps the old one.
+    const base = line ? line.own.base : view;
+    own = { base, moves: played.slice(base), sans: [] };
+    game.lines.push(own);
+  }
+  busy = true;
+  await showLine(own, played.length);
+  busy = false;
+  if (line?.own === own) moveSound();
+  draw();
+}
+function go(where) {
+  if (review) tab = 'moves';
+  const h = here();
+  const at = { first: 0, prev: h.at - 1, next: h.at + 1, last: h.fens.length - 1 }[where];
+  if (!line) return show(at);
+  if (at <= line.own.base) return show(at);
+  line.at = Math.min(at, h.fens.length - 1);
+  arrive();
 }
 
 // ---- Sound ----
@@ -497,8 +631,8 @@ function beep(freq, time = 0.07, volume = 0.14) {
   } catch { /* sound is optional */ }
 }
 function moveSound() {
-  const san = state.sans.at(-1) ?? '';
-  if (game.result) { beep(520, .25); setTimeout(() => beep(390, .35), 140); }
+  const h = here(), san = h.sans[h.at - 1] ?? '';
+  if (game.result && !line && !review) { beep(520, .25); setTimeout(() => beep(390, .35), 140); }
   else if (/[+#]/.test(san)) beep(760, .12);
   else if (san.includes('x')) beep(230, .1, .25);
   else beep(340);
@@ -537,6 +671,7 @@ function finish() {
     $('result').className = how;
     $('versus').innerHTML = `<div>${avatar(false)}<span>You</span></div><strong>${
       game.color === 'b' && r !== '1/2-1/2' ? r.split('-').reverse().join('–') : r.replace('1/2-1/2', '½–½').replace('-', '–')}</strong><div>${avatar(true)}<span>${BOT}</span></div>`;
+    loadSpot();
     analyse();
     if (!$('result').open) $('result').showModal();
     if (how === 'won') stars();
@@ -554,13 +689,25 @@ async function evaluate(at) {
 }
 // Runs even with the bar hidden, since accuracy needs it.
 async function requestEval() {
-  if (!game || !state || evals.has(view)) return;
-  const mine = token;
+  const h = here();
+  if (!game || !state || evalAt(h)) return;
+  const mine = token, key = keyOf(h), at = h.at, side = line && at > line.own.base;
   try {
-    await evaluate(view);
-    if (mine !== token) return;
-    drawEval();
-    drawPlayers();
+    if (!side) await evaluate(at);
+    else {
+      const e = await api('eval', { moves: h.moves.slice(0, at) });
+      if (mine !== token) return;
+      // Finished positions: checkmate by whoever just moved, or a draw.
+      lineEvals.set(key, e.move != null ? e : h.sans[at - 1].endsWith('#') ? { mate: at % 2 ? 1 : -1, text: '#' } : { score: 0 });
+    }
+    if (mine !== token || keyOf(here()) !== key) return;
+    // Grades also need the position before.
+    if (side && !evalAt(here(), at - 1)) {
+      lineEvals.set(keyOf(h, at - 1), await api('eval', { moves: h.moves.slice(0, at - 1) }));
+      if (mine !== token) return;
+    }
+    if (game.result) draw();
+    else { drawEval(); drawPlayers(); }
   } catch (e) { if (mine === token) showError(e); }
 }
 async function engineMove() {
@@ -610,10 +757,11 @@ async function userMove(uci) {
     draw();
   }
 }
+const makeMove = uci => game.result ? exploreMove(uci) : userMove(uci);
 function tryMove(from, to) {
-  const options = state.legal.filter(m => m.startsWith(name(from) + name(to)));
+  const options = legalNow().filter(m => m.startsWith(name(from) + name(to)));
   if (!options.length) return false;
-  if (options.length === 1) userMove(options[0]);
+  if (options.length === 1) makeMove(options[0]);
   else choosePromotion(to, options);
   return true;
 }
@@ -629,9 +777,9 @@ function choosePromotion(to, options) {
   const close = () => { shade.remove(); box.remove(); };
   for (const k of 'qnrb') {
     const b = document.createElement('button');
-    b.innerHTML = pieceSvg(game.color + k);
+    b.innerHTML = pieceSvg(moverColor() + k);
     b.setAttribute('aria-label', { q: 'Queen', n: 'Knight', r: 'Rook', b: 'Bishop' }[k]);
-    b.onclick = () => { close(); if (myTurn()) userMove(options.find(m => m.endsWith(k))); };
+    b.onclick = () => { close(); if (canMove()) makeMove(options.find(m => m.endsWith(k))); };
     box.append(b);
   }
   shade.onclick = close;
@@ -641,7 +789,9 @@ function reset() {
   token++;
   thinking = busy = false;
   if (drag) drag.piece.el.classList.remove('drag');
-  selected = drag = sketch = review = progress = null;
+  selected = drag = sketch = review = progress = line = spot = null;
+  lineEvals.clear();
+  tab = 'moves';
   marks = [];
   premoves = [];
   if ($('result').open) $('result').close();
@@ -668,6 +818,7 @@ async function begin(g) {
     persist();
     draw();
     requestEval();
+    loadSpot();
     engineMove();
   } catch (e) {
     game = null;
@@ -702,11 +853,11 @@ $('board').addEventListener('pointerdown', e => {
     return;
   }
   if (e.button === 0 && marks.length) clearMarks();
-  if (e.button !== 0 || (!myTurn() && !canPremove()) || e.target.closest('.promo, .shade')) return;
+  if (e.button !== 0 || (!canMove() && !canPremove()) || e.target.closest('.promo, .shade')) return;
   const i = squareAt(e);
-  const piece = pieces.get(i), own = piece?.code[0] === game.color;
+  const piece = pieces.get(i), own = piece?.code[0] === moverColor();
   if (selected !== null && selected !== i && (canPremove() ? !own && addPremove(selected, i) : tryMove(selected, i))) return;
-  if (piece?.code[0] !== game.color) { selected = null; return draw(); }
+  if (!own) { selected = null; return draw(); }
   drag = { from: i, piece, over: i, wasSelected: selected === i };
   selected = i;
   $('board').setPointerCapture(e.pointerId);
@@ -743,7 +894,7 @@ function drop(e) {
   drag = null;
   d.piece.el.classList.remove('drag');
   if (to !== null && to !== d.from) {
-    if (myTurn() ? tryMove(d.from, to) : canPremove() && pieces.get(d.from)?.code[0] === game.color && addPremove(d.from, to)) return;
+    if (canMove() ? tryMove(d.from, to) : canPremove() && pieces.get(d.from)?.code[0] === game.color && addPremove(d.from, to)) return;
   }
   if (to === d.from && d.wasSelected) selected = null;
   draw();
@@ -779,14 +930,20 @@ $('rematch').onclick = () => { $('result').close(); newGame(game); };
 const openReview = async () => {
   $('result').close();
   await analyse();
-  if (review) show(1);
+  if (!review) return;
+  tab = 'report';
+  show(0);
 };
 $('review').onclick = $('reviewBtn').onclick = openReview;
+$('startReview').onclick = () => { tab = 'moves'; show(1); };
+$('backToGame').onclick = () => show(line.own.base);
+document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
 $('closeResult').onclick = () => $('result').close();
 $('newAfter').onclick = () => { $('result').close(); $('setup').showModal(); };
 $('navAbout').onclick = () => $('about').showModal();
 $('graph').onclick = e => {
   const b = $('graph').getBoundingClientRect();
+  tab = 'moves';
   show(Math.round((e.clientX - b.left) / b.width * game.moves.length));
 };
 $('resign').onclick = () => {
@@ -806,10 +963,10 @@ $('undo').onclick = async () => {
   try { if (await refresh(mine)) { persist(); draw(); requestEval(); } } catch (e) { game.moves = keep; showError(e); }
 };
 $('hint').onclick = async () => {
-  const mine = token, at = game.moves.length;
+  const mine = token, h = here(), key = keyOf(h);
   try {
-    const e = await api('eval', { moves: game.moves });
-    if (mine === token && at === game.moves.length) { marks = [...marks.filter(m => m.color !== 'hint'), { from: index(e.move), to: index(e.move.slice(2)), color: 'hint' }]; drawMarks(); }
+    const e = await api('eval', { moves: h.moves.slice(0, h.at) });
+    if (mine === token && e.move && key === keyOf(here())) { marks = [...marks.filter(m => m.color !== 'hint'), { from: index(e.move), to: index(e.move.slice(2)), color: 'hint' }]; drawMarks(); }
   } catch (e) { showError(e); }
 };
 $('pgn').onclick = async () => {
@@ -822,12 +979,11 @@ $('pgn').onclick = async () => {
   try { await navigator.clipboard.writeText(text); $('pgn').textContent = 'Copied'; } catch { $('pgn').textContent = 'Copy blocked'; }
   setTimeout(() => $('pgn').textContent = 'Copy PGN', 1500);
 };
-const steps = { first: () => 0, prev: () => view - 1, next: () => view + 1, last: () => Infinity };
-document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => show(steps[b.dataset.go]()));
+document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
 addEventListener('keydown', e => {
   if (document.querySelector('dialog[open]')) return;
-  const go = { ArrowLeft: 'prev', ArrowRight: 'next', ArrowUp: 'first', ArrowDown: 'last' }[e.key];
-  if (go && game) { e.preventDefault(); show(steps[go]()); }
+  const where = { ArrowLeft: 'prev', ArrowRight: 'next', ArrowUp: 'first', ArrowDown: 'last' }[e.key];
+  if (where && game) { e.preventDefault(); go(where); }
 });
 setInterval(() => {
   const now = performance.now(), dt = now - lastTick;
