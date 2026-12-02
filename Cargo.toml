@@ -1,0 +1,17 @@
+[package]
+name = "stardust"
+version = "0.1.0"
+edition = "2021"
+description = "A chess engine built from first principles"
+repository = "https://github.com/farilyaz/Stardust"
+
+[profile.release]
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+
+[profile.dev]
+opt-level = 2
+
+[profile.test]
+opt-level = 3
