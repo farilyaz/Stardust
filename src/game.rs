@@ -1,6 +1,5 @@
-//! Game-level helpers for the website: notation, results and playing strength.
+//! Game-level helpers for the website: notation and results.
 use crate::board::Board;
-use crate::search::{Limits, Report, Searcher};
 use crate::types::*;
 
 /// Standard algebraic notation, e.g. `Nbd7+`.
@@ -68,56 +67,9 @@ pub fn status(board: &Board, keys: &[u64]) -> &'static str {
     }
 }
 
-/// Weak levels search shallowly and misjudge moves at random; strong levels
-/// play their best within a time limit.
-enum Level {
-    Weak { depth: i32, noise: f32 },
-    Strong { ms: u64 },
-}
-
-const LEVELS: [Level; 6] = [
-    Level::Weak { depth: 1, noise: 220.0 },
-    Level::Weak { depth: 2, noise: 110.0 },
-    Level::Weak { depth: 4, noise: 45.0 },
-    Level::Strong { ms: 100 },
-    Level::Strong { ms: 700 },
-    Level::Strong { ms: 2500 },
-];
-
-pub fn play(s: &mut Searcher, board: &Board, keys: &[u64], level: usize, rng: &mut Rng) -> Report {
-    let (depth, noise) = match LEVELS[level.min(LEVELS.len() - 1)] {
-        Level::Strong { ms } => return s.search(board, keys, Limits::movetime(ms), |_| {}),
-        Level::Weak { depth, noise } => (depth, noise),
-    };
-    let mut keys = keys.to_vec();
-    keys.push(board.hash);
-    let mut best = (f32::NEG_INFINITY, Report::default());
-    for &m in board.legal_moves().iter() {
-        let mut next = *board;
-        next.make_move(m);
-        let score = match status(&next, &keys) {
-            "checkmate" => 30_000,
-            "playing" => {
-                let limits =
-                    Limits { depth: Some(depth), nodes: Some(20_000), ..Default::default() };
-                -s.search(&next, &keys, limits, |_| {}).score
-            }
-            _ => 0,
-        };
-        // Sum of uniforms: close to a normal distribution.
-        let jitter = (0..6).map(|_| rng.unit() - 0.5).sum::<f32>() * 1.41 * noise;
-        let judged = score as f32 + jitter;
-        if judged > best.0 {
-            best = (judged, Report { best: m, score, depth, ..Default::default() });
-        }
-    }
-    best.1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::eval::Evaluator;
 
     #[test]
     fn notation() {
@@ -132,16 +84,6 @@ mod tests {
         ] {
             let b = Board::from_fen(fen).unwrap();
             assert_eq!(san(&b, b.parse_uci(uci).unwrap()), want);
-        }
-    }
-
-    #[test]
-    fn every_level_plays_legal_moves() {
-        let mut s = Searcher::new(4, Evaluator::Classic);
-        let board = Board::startpos();
-        for level in 0..4 {
-            let r = play(&mut s, &board, &[], level, &mut Rng(1));
-            assert!(board.legal_moves().contains(&r.best));
         }
     }
 }

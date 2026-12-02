@@ -1,7 +1,8 @@
 //! Small local web server for playing against Stardust in a browser.
 //!
 //! The page sends the whole game with every request, so the server keeps no
-//! state. Requests are plain text: start FEN, moves in UCI, then the level.
+//! state. Requests are plain text: start FEN, moves in UCI, then the
+//! engine's remaining clock in milliseconds (0 for none).
 use crate::board::Board;
 use crate::game;
 use crate::search::{mate_in, Limits, Searcher};
@@ -9,22 +10,22 @@ use crate::types::*;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 const MAX_BODY: usize = 64 * 1024;
+/// Thinking time per move without a clock.
+const MOVE_MS: u64 = 2500;
 const MAX_MOVES: usize = 2000;
 
 struct Engine {
     searcher: Mutex<Searcher>,
-    rng: Mutex<Rng>,
 }
 
 /// Listens on this computer only.
 pub fn serve(port: u16, searcher: Searcher) -> Result<(), String> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))
         .map_err(|e| format!("cannot listen on port {port}: {e}"))?;
-    let seed = SystemTime::now().duration_since(UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64);
-    let engine = Engine { searcher: Mutex::new(searcher), rng: Mutex::new(Rng(seed)) };
+    let engine = Engine { searcher: Mutex::new(searcher) };
     println!("Stardust is ready: http://localhost:{port}");
     std::thread::scope(|scope| {
         for stream in listener.incoming().flatten() {
@@ -128,7 +129,7 @@ struct Game {
     keys: Vec<u64>,
     fens: Vec<String>,
     sans: Vec<String>,
-    level: usize,
+    clock_ms: u64,
 }
 
 impl Game {
@@ -146,8 +147,8 @@ impl Game {
             board.make_move(m);
             fens.push(board.fen());
         }
-        let level = lines.next().unwrap_or("").trim().parse().unwrap_or(5);
-        Ok(Game { board, keys, fens, sans, level })
+        let clock_ms = lines.next().unwrap_or("").trim().parse().unwrap_or(0);
+        Ok(Game { board, keys, fens, sans, clock_ms })
     }
 
     fn over(&self) -> bool {
@@ -184,9 +185,12 @@ impl Game {
         if self.over() {
             return "{\"move\":null}".into();
         }
-        let seed = engine.rng.lock().unwrap().next();
+        let ms = match self.clock_ms {
+            0 => MOVE_MS,
+            left => MOVE_MS.min(left / 30),
+        };
         let mut s = engine.searcher.lock().unwrap();
-        self.report(game::play(&mut s, &self.board, &self.keys, self.level, &mut Rng(seed)))
+        self.report(s.search(&self.board, &self.keys, Limits::movetime(ms), |_| {}))
     }
 
     fn eval(&self, engine: &Engine) -> String {

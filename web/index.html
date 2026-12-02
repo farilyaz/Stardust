@@ -3,72 +3,50 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Stardust · Play chess</title>
+  <title>Stardust</title>
   <link rel="icon" type="image/png" href="/mascot.png">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <nav>
-    <div class="brand"><img src="/mascot.png" alt=""><span>Stardust</span></div>
-    <button id="navNew" class="nav-item"><b aria-hidden="true">♟</b><span>New game</span></button>
-    <button id="navFlip" class="nav-item"><b aria-hidden="true">⇅</b><span>Flip board</span></button>
-    <button id="navEval" class="nav-item"><b aria-hidden="true">◧</b><span>Eval bar</span></button>
-    <button id="navSound" class="nav-item"><b aria-hidden="true">♪</b><span>Sound</span></button>
-    <label class="theme"><span>Board</span>
-      <select id="theme">
-        <option value="nebula">Nebula</option>
-        <option value="forest">Forest</option>
-        <option value="walnut">Walnut</option>
-        <option value="ocean">Ocean</option>
-      </select>
-    </label>
-  </nav>
   <main>
-    <section class="play">
+    <div id="evalBar" role="img" aria-label="Evaluation"><div id="evalFill"></div><span id="evalText"></span></div>
+    <section>
       <div class="player" id="topPlayer"></div>
-      <div class="board-row">
-        <div id="evalBar" role="img" aria-label="Evaluation"><div id="evalFill"></div><span id="evalText"></span></div>
-        <div id="board" aria-label="Chess board"></div>
-      </div>
+      <div id="board" aria-label="Chess board"><svg id="marks" viewBox="0 0 8 8" aria-hidden="true"></svg><svg id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg></div>
       <div class="player" id="bottomPlayer"></div>
+      <div class="tools">
+        <button id="navNew" title="New game" aria-label="New game"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
+        <button id="undo" title="Undo" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
+        <button id="hint" title="Hint" aria-label="Hint"><svg viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M8.500 15a6.500 6.500 0 1 1 7 0v0h-7z"/></svg></button>
+        <button id="navFlip" title="Flip board" aria-label="Flip board"><svg viewBox="0 0 24 24"><path d="M7 4v16M3 8l4-4 4 4M17 20V4M13 16l4 4 4-4"/></svg></button>
+        <button id="resign" title="Resign" aria-label="Resign"><svg viewBox="0 0 24 24"><path d="M5 21V4h13l-3 4.500 3 4.500H5"/></svg></button>
+        <button id="navSettings" title="Settings" aria-label="Settings"><svg viewBox="0 0 24 24"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/></svg></button>
+      </div>
     </section>
     <aside>
-      <div id="setup">
-        <h1>Play Stardust</h1>
-        <h2>Opponent</h2>
-        <div id="levels" class="levels"></div>
-        <h2>Time</h2>
-        <div id="times" class="choices"></div>
-        <h2>Play as</h2>
-        <div id="sides" class="choices"></div>
-        <button id="start" class="primary">Play</button>
-      </div>
-      <div id="game" hidden>
-        <div class="game-head"><strong id="gameTitle"></strong><span id="statusText" role="status"></span></div>
-        <ol id="moves"></ol>
-        <div class="browse">
-          <button data-go="first" aria-label="First move">⏮</button>
-          <button data-go="prev" aria-label="Previous move">◀</button>
-          <button data-go="next" aria-label="Next move">▶</button>
-          <button data-go="last" aria-label="Last move">⏭</button>
-        </div>
-        <div class="actions">
-          <button id="undo">Undo</button>
-          <button id="hint">Hint</button>
-          <button id="pgn">Copy PGN</button>
-          <button id="resign">Resign</button>
-        </div>
-        <button id="again" class="primary" hidden>New game</button>
-      </div>
+      <ol id="moves"></ol>
+      <p id="statusText" role="status"></p>
       <p id="error" role="alert" hidden></p>
     </aside>
   </main>
+  <dialog id="setup" aria-label="New game">
+    <div id="sides" class="choices" role="radiogroup" aria-label="Play as"></div>
+    <div id="times" class="choices" role="radiogroup" aria-label="Minutes per side"></div>
+    <button id="start" class="primary">Play</button>
+  </dialog>
+  <dialog id="settings" aria-label="Settings">
+    <div id="themes" class="choices" role="radiogroup" aria-label="Board theme"></div>
+    <div class="choices">
+      <button id="navEval">Eval bar</button>
+      <button id="navSound">Sound</button>
+      <button id="pgn">Copy PGN</button>
+    </div>
+  </dialog>
   <dialog id="result">
-    <img src="/mascot.png" alt="">
     <h2 id="resultTitle"></h2>
     <p id="resultText"></p>
     <button id="rematch" class="primary">Rematch</button>
-    <button id="review">Review game</button>
+    <button id="review">Review</button>
   </dialog>
   <script type="module" src="/app.js"></script>
 </body>

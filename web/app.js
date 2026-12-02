@@ -1,9 +1,10 @@
 import { pieceSvg } from '/pieces.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-const LEVELS = [['Spark', 'Just learning'], ['Comet', 'Casual'], ['Meteor', 'Steady'],
-  ['Nova', 'Quick thinker'], ['Quasar', 'Strong'], ['Supernova', 'Full strength']];
-const TIMES = [[0, 'No clock'], [3, '3 min'], [10, '10 min'], [30, '30 min']];
+// A rough guess: not measured against rated engines yet, hence the '?'.
+const BOT = 'Stardust', RATING = '2300?';
+const TIMES = [[0, '∞'], [3, '3'], [10, '10'], [30, '30']];
+const THEMES = [['nebula', 'Nebula'], ['forest', 'Forest'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
 const SIDES = [['w', 'White'], ['r', 'Random'], ['b', 'Black']];
 const $ = id => document.getElementById(id);
 const load = (key, fallback) => {
@@ -13,18 +14,20 @@ const save = (key, value) => {
   try { localStorage.setItem('stardust.' + key, JSON.stringify(value)); } catch { /* storage is optional */ }
 };
 
-const prefs = { level: 2, time: 0, side: 'w', theme: 'nebula', sound: true, eval: true, ...load('prefs', {}) };
-let game = null;      // { moves, color, level, time, clocks, result }
+const prefs = { time: 0, side: 'w', theme: 'nebula', sound: true, eval: true, ...load('prefs', {}) };
+let game = null;      // { moves, color, side, time, clocks, result }
 let state = null;     // latest server view of the game
 let view = 0;         // position being shown
 let flipped = false;
-let selected = null, drag = null, hint = null;
+let selected = null, drag = null;
+let marks = [], sketch = null; // planning arrows; from === to marks a square
 let thinking = false, busy = false, token = 0, lastTick = 0;
 const evals = new Map();
 
 // ---- Server ----
 async function api(path, g) {
-  const res = await fetch('/api/' + path, { method: 'POST', body: `${START}\n${g.moves.join(' ')}\n${g.level}` });
+  const clock = g.time ? Math.max(1, Math.round(g.clocks[g.color === 'w' ? 'b' : 'w'])) : 0;
+  const res = await fetch('/api/' + path, { method: 'POST', body: `${START}\n${g.moves.join(' ')}\n${clock}` });
   const data = await res.json();
   if (!res.ok) throw new Error(data.error);
   return data;
@@ -101,7 +104,6 @@ function drawSquares() {
     if ((x + y) % 2) cls.push('dark');
     if (last && (index(last) === i || index(last.slice(2)) === i)) cls.push('last');
     if (selected === i) cls.push('sel');
-    if (hint && atEnd() && (index(hint) === i || index(hint.slice(2)) === i)) cls.push('hint');
     if (inCheck && map.get(i) === turn + 'k') cls.push('check');
     if (targets.includes(i)) cls.push(map.has(i) ? 'ring' : 'dot');
     if (drag?.over === i) cls.push('over');
@@ -142,10 +144,9 @@ function drawPlayers() {
   const bottom = flipped ? 'b' : 'w', mine = game?.color ?? 'w';
   for (const [id, c] of [['topPlayer', bottom === 'w' ? 'b' : 'w'], ['bottomPlayer', bottom]]) {
     const bot = c !== mine;
-    const title = bot ? `Stardust · ${LEVELS[game?.level ?? prefs.level][0]}` : 'You';
-    $(id).innerHTML = `<div class="avatar">${bot ? '<img src="/mascot.png" alt="">' : '♟'}</div>
-      <div class="who">${title}${bot && thinking ? '<span class="thinking">thinking…</span>' : ''}${material(c)}</div>
-      ${game?.time ? `<div class="clock" data-c="${c}"></div>` : ''}`;
+    const who = bot ? `${BOT} <small title="Rough estimate, not measured yet">(${RATING})</small>` : 'You';
+    $(id).innerHTML = `<span class="who${bot && thinking ? ' thinking' : ''}">${who}</span>${material(c)}
+      ${game?.time ? `<span class="clock" data-c="${c}"></span>` : ''}`;
   }
   if (game?.time) drawClocks();
 }
@@ -166,36 +167,82 @@ function drawMoves() {
   });
   list.querySelector('.now')?.scrollIntoView({ block: 'nearest' });
 }
+// White's point of view, as +1.3 or -0.4; M3 or -M3 for forced mates.
+function evalLabel(e) {
+  if (e.text) return e.text;
+  if (e.mate != null) return (e.mate < 0 ? '-M' : '+M') + Math.abs(e.mate);
+  const v = (e.score / 100).toFixed(1);
+  return v === '0.0' || v === '-0.0' ? '0.0' : e.score > 0 ? '+' + v : v;
+}
 function drawEval() {
   const e = evals.get(view);
   if (!e) return;
-  const pct = e.mate != null ? (e.mate > 0 ? 100 : 0) : 100 / (1 + Math.exp(-e.score / 250));
-  $('evalFill').style.height = Math.min(Math.max(pct, 3), e.mate > 0 ? 100 : 97) + '%';
-  $('evalText').textContent = e.text ?? (e.mate != null ? 'M' + Math.abs(e.mate) : (Math.abs(e.score) / 100).toFixed(1));
-  $('evalText').className = pct < 50 ? 'losing' : '';
+  const pct = e.mate != null ? (e.mate > 0 ? 100 : 0) : Math.min(Math.max(100 / (1 + Math.exp(-e.score / 250)), 4), 96);
+  $('evalFill').style.height = pct + '%';
+  $('evalText').textContent = evalLabel(e);
+  $('evalText').classList.toggle('losing', pct < 50);
 }
+
+// ---- Arrows ----
+const COLORS = { orange: '#f5a524', green: '#6cbf4b', blue: '#4ba3e3', red: '#e5534b', hint: '#22c3c9' };
+const center = i => place(i).map(v => v + .5);
+function arrowPath(from, to) {
+  const a = center(from), b = center(to), dx = b[0] - a[0], dy = b[1] - a[1];
+  const pts = [a];
+  // Knight moves bend: the long leg first, like the piece moves.
+  if (Math.abs(dx * dy) === 2) pts.push(Math.abs(dx) > Math.abs(dy) ? [b[0], a[1]] : [a[0], b[1]]);
+  pts.push(b);
+  const toward = (p, q, d) => { const l = Math.hypot(q[0] - p[0], q[1] - p[1]); return [p[0] + (q[0] - p[0]) / l * d, p[1] + (q[1] - p[1]) / l * d]; };
+  const prev = pts[pts.length - 2], neck = toward(b, prev, .36);
+  const u = toward([0, 0], [b[0] - prev[0], b[1] - prev[1]], 1);
+  pts[0] = toward(a, pts[1], .3);
+  pts[pts.length - 1] = neck;
+  const head = [b, [neck[0] - u[1] * .24, neck[1] + u[0] * .24], [neck[0] + u[1] * .24, neck[1] - u[0] * .24]];
+  return [pts.join(' '), head.join(' ')];
+}
+function drawMarks() {
+  const all = sketch && sketch.to !== null ? [...marks, sketch] : marks;
+  const squareArt = [], arrowArt = [];
+  for (const m of all) {
+    const c = COLORS[m.color];
+    if (m.from === m.to) {
+      const [x, y] = place(m.from);
+      if (m !== sketch) squareArt.push(`<rect x="${x}" y="${y}" width="1" height="1" fill="${c}" opacity=".7"/>`);
+      continue;
+    }
+    const [line, head] = arrowPath(m.from, m.to);
+    arrowArt.push(`<g opacity=".82"><polyline points="${line}" fill="none" stroke="${c}" stroke-width=".17" stroke-linejoin="round"/><polygon points="${head}" fill="${c}"/></g>`);
+  }
+  $('marks').innerHTML = squareArt.join('');
+  $('arrows').innerHTML = arrowArt.join('');
+}
+function addMark(m) {
+  const same = marks.findIndex(o => o.from === m.from && o.to === m.to);
+  const old = same >= 0 ? marks.splice(same, 1)[0] : null;
+  // Drawing the same mark again erases it; another colour replaces it.
+  if (old?.color !== m.color) marks.push(m);
+}
+function clearMarks() { marks = []; drawMarks(); }
+
 function draw() {
   document.documentElement.dataset.theme = prefs.theme;
   document.body.classList.toggle('flipped', flipped);
   document.body.classList.toggle('no-eval', !prefs.eval);
   $('navEval').setAttribute('aria-pressed', prefs.eval);
   $('navSound').setAttribute('aria-pressed', prefs.sound);
-  $('theme').value = prefs.theme;
-  $('setup').hidden = !!game;
-  $('game').hidden = !game;
-  drawSquares(); drawPieces(); drawPlayers(); drawMoves(); drawEval();
-  if (!game) return;
-  $('gameTitle').textContent = `vs ${LEVELS[game.level][0]}`;
-  $('statusText').textContent = game.result ? game.result.text : thinking ? 'Stardust is thinking' : 'Your move';
-  for (const id of ['undo', 'hint', 'resign', 'pgn']) $(id).hidden = !!game.result && id !== 'pgn';
+  drawSquares(); drawPieces(); drawMarks(); drawPlayers(); drawMoves(); drawEval();
+  $('statusText').textContent = game?.result?.text ?? '';
+  for (const id of ['hint', 'undo', 'resign']) $(id).disabled = !game || !!game.result;
+  if (!game || game.result) return;
   $('hint').disabled = !myTurn();
   $('undo').disabled = busy || thinking || game.moves.length < (game.color === 'w' ? 2 : 3);
-  $('again').hidden = !game.result;
+  $('resign').disabled = !game.moves.length;
 }
 function show(i) {
   if (!state) return;
   view = Math.max(0, Math.min(state.fens.length - 1, i));
   selected = null;
+  marks = [];
   draw();
   requestEval();
 }
@@ -232,7 +279,7 @@ async function refresh(mine) {
   if (mine !== token) return false;
   state = s;
   view = s.fens.length - 1;
-  selected = hint = null;
+  selected = null;
   if (s.status !== 'playing' && !game.result) {
     const text = { stalemate: 'Draw by stalemate', material: 'Draw by insufficient material', fifty: 'Draw by the fifty-move rule', repetition: 'Draw by repetition' }[s.status];
     if (text) game.result = { score: '1/2-1/2', text };
@@ -260,7 +307,7 @@ async function requestEval() {
     return drawEval();
   }
   try {
-    const e = await api('eval', { moves: game.moves.slice(0, at), level: 5 });
+    const e = await api('eval', { moves: game.moves.slice(0, at) });
     if (mine !== token || e.move == null) return;
     evals.set(at, e);
     drawEval();
@@ -341,7 +388,8 @@ function choosePromotion(to, options) {
 function reset() {
   token++;
   thinking = busy = false;
-  selected = drag = hint = null;
+  selected = drag = sketch = null;
+  marks = [];
   evals.clear();
   $('evalFill').style.height = '50%';
   $('evalText').textContent = '';
@@ -370,17 +418,8 @@ async function begin(g) {
 }
 function newGame(opts) {
   const color = opts.side === 'r' ? (Math.random() < .5 ? 'w' : 'b') : opts.side;
-  begin({ moves: [], color, side: opts.side, level: opts.level, time: opts.time, clocks: { w: opts.time * 60000, b: opts.time * 60000 }, result: null });
+  begin({ moves: [], color, side: opts.side, time: opts.time, clocks: { w: opts.time * 60000, b: opts.time * 60000 }, result: null });
 }
-function toSetup() {
-  reset();
-  game = state = null;
-  view = 0;
-  flipped = false;
-  persist();
-  draw();
-}
-
 // ---- Board input ----
 function squareAt(e) {
   const r = $('board').getBoundingClientRect();
@@ -392,7 +431,17 @@ function dragTo(e) {
   const r = $('board').getBoundingClientRect(), s = r.width / 8;
   drag.piece.el.style.transform = `translate(${e.clientX - r.left - s / 2}px, ${e.clientY - r.top - s / 2}px)`;
 }
+$('board').addEventListener('contextmenu', e => e.preventDefault());
 $('board').addEventListener('pointerdown', e => {
+  if (e.button === 2) {
+    if (drag) return cancelDrag();
+    const i = squareAt(e);
+    const color = e.shiftKey && e.altKey ? 'red' : e.shiftKey ? 'green' : e.altKey ? 'blue' : 'orange';
+    sketch = { from: i, to: i, color };
+    $('board').setPointerCapture(e.pointerId);
+    return;
+  }
+  if (e.button === 0 && marks.length) clearMarks();
   if (e.button !== 0 || !myTurn() || e.target.closest('.promo, .shade')) return;
   const i = squareAt(e);
   if (selected !== null && selected !== i && tryMove(selected, i)) return;
@@ -406,12 +455,29 @@ $('board').addEventListener('pointerdown', e => {
   drawSquares();
 });
 $('board').addEventListener('pointermove', e => {
+  if (sketch) {
+    const to = squareAt(e);
+    if (to !== sketch.to) { sketch.to = to; drawMarks(); }
+    return;
+  }
   if (!drag) return;
   dragTo(e);
   const over = squareAt(e);
   if (over !== drag.over) { drag.over = over; drawSquares(); }
 });
+function cancelDrag() {
+  drag.piece.el.classList.remove('drag');
+  drag = selected = null;
+  draw();
+}
 function drop(e) {
+  if (sketch && (e.type !== 'pointerup' || e.button === 2)) {
+    const m = sketch;
+    sketch = null;
+    // A plain right-click marks a square, in red unless a modifier is held.
+    if (e.type === 'pointerup' && m.to !== null) addMark(m.from === m.to && m.color === 'orange' ? { ...m, color: 'red' } : m);
+    return drawMarks();
+  }
   if (!drag) return;
   const d = drag, to = e.type === 'pointerup' ? squareAt(e) : null;
   drag = null;
@@ -424,11 +490,10 @@ $('board').addEventListener('pointerup', drop);
 $('board').addEventListener('pointercancel', drop);
 
 // ---- Controls ----
-function options(id, items, key, label) {
-  $(id).setAttribute('role', 'radiogroup');
-  const paint = () => $(id).replaceChildren(...items.map((item, i) => {
-    const value = key === 'level' ? i : item[0], b = document.createElement('button');
-    b.innerHTML = label(item);
+function options(id, items, key) {
+  const paint = () => $(id).replaceChildren(...items.map(([value, label]) => {
+    const b = document.createElement('button');
+    b.textContent = label;
     b.setAttribute('role', 'radio');
     b.setAttribute('aria-checked', prefs[key] === value);
     b.onclick = () => { prefs[key] = value; save('prefs', prefs); paint(); draw(); };
@@ -436,16 +501,18 @@ function options(id, items, key, label) {
   }));
   paint();
 }
-options('levels', LEVELS, 'level', ([n, d]) => `<b>${n}</b><small>${d}</small>`);
-options('times', TIMES, 'time', ([, n]) => n);
-options('sides', SIDES, 'side', ([, n]) => n);
+options('times', TIMES, 'time');
+options('sides', SIDES, 'side');
+options('themes', THEMES, 'theme');
 const toggle = key => { prefs[key] = !prefs[key]; save('prefs', prefs); draw(); requestEval(); };
-$('start').onclick = () => newGame(prefs);
-$('navNew').onclick = $('again').onclick = toSetup;
+$('start').onclick = () => { $('setup').close(); newGame(prefs); };
+$('navNew').onclick = () => $('setup').showModal();
+$('navSettings').onclick = () => $('settings').showModal();
+// Clicking outside a dialog closes it.
+document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e => { if (e.target === d) d.close(); }));
 $('navFlip').onclick = () => { flipped = !flipped; draw(); };
 $('navEval').onclick = () => toggle('eval');
 $('navSound').onclick = () => toggle('sound');
-$('theme').onchange = e => { prefs.theme = e.target.value; save('prefs', prefs); draw(); };
 $('rematch').onclick = () => { $('result').close(); newGame(game); };
 $('review').onclick = () => $('result').close();
 $('resign').onclick = () => {
@@ -466,12 +533,12 @@ $('undo').onclick = async () => {
 $('hint').onclick = async () => {
   const mine = token, at = game.moves.length;
   try {
-    const e = await api('eval', { moves: game.moves, level: 5 });
-    if (mine === token && at === game.moves.length) { hint = e.move; draw(); }
+    const e = await api('eval', { moves: game.moves });
+    if (mine === token && at === game.moves.length) { marks = [...marks.filter(m => m.color !== 'hint'), { from: index(e.move), to: index(e.move.slice(2)), color: 'hint' }]; drawMarks(); }
   } catch (e) { showError(e); }
 };
 $('pgn').onclick = async () => {
-  const me = 'You', bot = `Stardust (${LEVELS[game.level][0]})`, w = game.color === 'w';
+  const me = 'You', bot = BOT, w = game.color === 'w';
   const score = game.result?.score ?? '*';
   const date = new Date().toISOString().slice(0, 10).replaceAll('-', '.');
   const tags = { Event: 'Casual game', Site: 'Stardust', Date: date, Round: '-', White: w ? me : bot, Black: w ? bot : me, Result: score };
@@ -483,7 +550,7 @@ $('pgn').onclick = async () => {
 const steps = { first: () => 0, prev: () => view - 1, next: () => view + 1, last: () => Infinity };
 document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => show(steps[b.dataset.go]()));
 addEventListener('keydown', e => {
-  if (e.target.matches('select') || $('result').open) return;
+  if (document.querySelector('dialog[open]')) return;
   const go = { ArrowLeft: 'prev', ArrowRight: 'next', ArrowUp: 'first', ArrowDown: 'last' }[e.key];
   if (go && game) { e.preventDefault(); show(steps[go]()); }
 });
@@ -506,3 +573,4 @@ addEventListener('pagehide', () => { if (game) persist(); });
 draw();
 const saved = load('game', null);
 if (saved?.moves) begin(saved);
+else newGame(prefs);

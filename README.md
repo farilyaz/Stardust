@@ -24,7 +24,7 @@ With [Rust](https://rustup.rs) installed:
 cargo run --release -- serve
 ```
 
-Then open <http://localhost:8080>. There are six opponent levels, optional clocks, hints, an evaluation bar and PGN export. For a chess GUI, build with `cargo build --release` and add `target/release/stardust` as a UCI engine.
+Then open <http://localhost:8080>. Right-drag draws planning arrows (Shift and Alt change colour) and right-click marks squares. For a chess GUI, build with `cargo build --release` and add `target/release/stardust` as a UCI engine.
 
 ## How it works
 
