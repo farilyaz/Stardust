@@ -113,7 +113,8 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         ("GET", "/mascot.png" | "/favicon.ico") => {
             ok("image/png", &include_bytes!("../web/mascot.png")[..])
         }
-        ("POST", "/api/state" | "/api/go" | "/api/eval" | "/api/second") => match Game::parse(body) {
+        ("POST", "/api/state" | "/api/go" | "/api/eval" | "/api/second") => match Game::parse(body)
+        {
             Err(e) => fail("400 Bad Request", &e),
             Ok(g) => ok(
                 "application/json",

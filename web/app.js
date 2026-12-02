@@ -1,4 +1,5 @@
 import { pieceSvg } from '/pieces.js';
+import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from '/review.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // A rough guess: not measured against rated engines yet, hence the '?'.
@@ -23,6 +24,10 @@ let selected = null, drag = null;
 let marks = [], sketch = null; // planning arrows; from === to marks a square
 let thinking = false, busy = false, token = 0, lastTick = 0;
 const evals = new Map();
+let premoves = [];    // { from, to }, played in order on your turns
+let review = null;    // { grades, seconds } once the game has been analysed
+let progress = null;  // 0 to 1 while analysing
+let speech = '';
 
 // ---- Server ----
 async function api(path, g) {
@@ -53,6 +58,59 @@ function parseFen(fen) {
   return map;
 }
 
+// ---- Premoves ----
+const ownTurn = () => state.turn === game.color;
+const canPremove = () => game && !game.result && state && atEnd() && !busy && !ownTurn();
+// The position on screen: the real one with any premoves played on top.
+function shown() {
+  const map = parseFen(currentFen());
+  if (atEnd()) for (const { from, to } of premoves) {
+    const code = map.get(from);
+    if (!code) continue;
+    map.delete(from);
+    map.set(to, code[1] === 'p' && (to < 8 || to > 55) ? code[0] + 'q' : code);
+    if (code[1] === 'k' && Math.abs(to - from) === 2) {
+      const rook = to > from ? to + 1 : to - 2;
+      map.set((from + to) / 2, code[0] + 'r');
+      map.delete(rook);
+    }
+  }
+  return map;
+}
+// Every square the piece could reach if the board changed, as premoves allow.
+function reach(map, from) {
+  const code = map.get(from), out = [], x = from % 8, y = from >> 3;
+  for (let to = 0; to < 64; to++) {
+    const dx = to % 8 - x, dy = (to >> 3) - y, ax = Math.abs(dx), ay = Math.abs(dy);
+    if (!ax && !ay) continue;
+    const line = !ax || !ay, diagonal = ax === ay, up = code[0] === 'w' ? 1 : -1, home = code[0] === 'w' ? 0 : 7;
+    const ok = {
+      p: dy === up && ax <= 1 || !dx && dy === 2 * up && y === home + up,
+      n: ax * ay === 2,
+      b: diagonal, r: line, q: line || diagonal,
+      k: Math.max(ax, ay) === 1 || from === home * 8 + 4 && !dy && ax === 2 && map.get(dx > 0 ? to + 1 : to - 2) === code[0] + 'r',
+    }[code[1]];
+    if (ok) out.push(to);
+  }
+  return out;
+}
+function addPremove(from, to) {
+  if (!reach(shown(), from).includes(to)) return false;
+  premoves.push({ from, to });
+  selected = null;
+  beep(300, .05, .08);
+  draw();
+  return true;
+}
+function runPremove() {
+  if (!premoves.length || !myTurn()) return;
+  const { from, to } = premoves.shift();
+  const options = state.legal.filter(m => m.startsWith(name(from) + name(to)));
+  if (options.length) return userMove(options.find(m => m.endsWith('q') && m.length === 5) ?? options[0]);
+  premoves = [];
+  draw();
+}
+
 // ---- Board ----
 const squares = [], pieces = new Map(); // square -> { code, el }
 for (let i = 0; i < 64; i++) {
@@ -69,7 +127,7 @@ function movePiece(p, i) {
   p.el.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
 }
 function drawPieces() {
-  const want = parseFen(currentFen());
+  const want = shown();
   const loose = [];
   for (const [i, p] of [...pieces]) if (want.get(i) !== p.code) { loose.push([i, p]); pieces.delete(i); }
   for (const [i, code] of want) {
@@ -91,8 +149,10 @@ function drawPieces() {
 }
 function drawSquares() {
   const last = game && view > 0 ? game.moves[view - 1] : null;
-  const map = parseFen(currentFen());
-  const targets = selected === null ? [] : state.legal.filter(m => index(m) === selected).map(m => index(m.slice(2)));
+  const map = shown();
+  const pre = atEnd() ? premoves : [];
+  const played = review && view > 0 ? review.grades[view - 1] : null;
+  const targets = selected === null || !map.has(selected) ? [] : canPremove() ? reach(map, selected) : state.legal.filter(m => index(m) === selected).map(m => index(m.slice(2)));
   const turn = currentFen().split(' ')[1];
   // The server's check flag covers the final position; SAN covers earlier ones.
   const inCheck = state && (atEnd() ? state.check : /[+#]$/.test(state.sans[view - 1] || ''));
@@ -103,11 +163,13 @@ function drawSquares() {
     const cls = ['sq'];
     if ((x + y) % 2) cls.push('dark');
     if (last && (index(last) === i || index(last.slice(2)) === i)) cls.push('last');
+    if (pre.some(p => p.from === i || p.to === i)) cls.push('pre');
     if (selected === i) cls.push('sel');
     if (inCheck && map.get(i) === turn + 'k') cls.push('check');
     if (targets.includes(i)) cls.push(map.has(i) ? 'ring' : 'dot');
     if (drag?.over === i) cls.push('over');
     el.className = cls.join(' ');
+    el.style.setProperty('--mark', played && !['book', 'excellent', 'good', 'best'].includes(played) ? GRADES[played][1] + '99' : '');
     el.innerHTML = (x === 0 ? `<i class="coord rank">${1 + (i >> 3)}</i>` : '') +
       (y === 7 ? `<i class="coord file">${'abcdefgh'[i % 8]}</i>` : '');
   });
@@ -140,12 +202,21 @@ function drawClocks() {
     el.classList.toggle('low', game.clocks[c] < 20000);
   }
 }
+const stats = c => {
+  const moves = game.moves.filter((_, i) => (i % 2 ? 'b' : 'w') === c).length;
+  const acc = accuracy(evals, game.moves.length, c);
+  return { acc, rating: ratingFor(acc, moves) };
+};
+const avatar = bot => `<img class="pfp" src="${bot ? '/mascot.png' : '/player.jpg'}" alt="">`;
 function drawPlayers() {
   const bottom = flipped ? 'b' : 'w', mine = game?.color ?? 'w';
   for (const [id, c] of [['topPlayer', bottom === 'w' ? 'b' : 'w'], ['bottomPlayer', bottom]]) {
-    const bot = c !== mine;
-    const who = bot ? `${BOT} <small title="Rough estimate, not measured yet">(${RATING})</small>` : 'You';
-    $(id).innerHTML = `<span class="who${bot && thinking ? ' thinking' : ''}">${who}</span>${material(c)}
+    const bot = c !== mine, s = game ? stats(c) : {};
+    const rating = bot ? RATING : game?.result && s.rating ? s.rating + '?' : '';
+    const tip = bot ? 'Rough estimate, not measured yet' : 'Estimated from this game only';
+    $(id).innerHTML = `${avatar(bot)}<div class="id"><span class="who${bot && thinking ? ' thinking' : ''}">${bot ? BOT : 'You'}
+      ${rating ? `<small title="${tip}">(${rating})</small>` : ''}</span>${material(c)}</div>
+      ${s.acc != null ? `<span class="acc" title="Accuracy so far, judged by Stardust">${s.acc.toFixed(1)}%</span>` : ''}
       ${game?.time ? `<span class="clock" data-c="${c}"></span>` : ''}`;
   }
   if (game?.time) drawClocks();
@@ -160,12 +231,16 @@ function drawMoves() {
       list.append(li);
     }
     const b = document.createElement('button');
-    b.textContent = san;
+    const g = review?.grades[i];
+    b.innerHTML = `<span></span>${g && !['excellent', 'good', 'best', 'book'].includes(g) ? icon(g) : ''}`;
+    b.firstChild.textContent = san;
     if (view === i + 1) b.className = 'now';
     b.onclick = () => show(i + 1);
     list.lastChild.append(b);
   });
-  list.querySelector('.now')?.scrollIntoView({ block: 'nearest' });
+  const now = list.querySelector('.now');
+  if (now) list.scrollTop = Math.max(0, now.offsetTop - list.offsetTop - list.clientHeight / 2);
+  $('opening').textContent = state ? openingName(state.sans.slice(0, view)) : '';
 }
 // White's point of view, as +1.3 or -0.4; M3 or -M3 for forced mates.
 function evalLabel(e) {
@@ -181,6 +256,158 @@ function drawEval() {
   $('evalFill').style.height = pct + '%';
   $('evalText').textContent = evalLabel(e);
   $('evalText').classList.toggle('losing', pct < 50);
+}
+
+// ---- Badges, coach and review panel ----
+let lastBadge = '';
+function badge(i, key, delay = 0) {
+  const [x, y] = place(i);
+  // Kept inside the board at its top and right edges.
+  return `<div class="badge" style="left:${Math.min((x + 1) * 12.5, 97.6)}%;top:${Math.max(y * 12.5, 2.4)}%;animation-delay:${delay}ms">${icon(key)}</div>`;
+}
+function drawBadges() {
+  let html = '';
+  if (review && view > 0) html = badge(index(landing(view - 1)), review.grades[view - 1]);
+  else if (game?.result && state && atEnd()) {
+    const r = game.result.score, kings = { w: 0, b: 0 };
+    for (const [i, code] of parseFen(currentFen())) if (code[1] === 'k') kings[code[0]] = i;
+    const lost = state.status === 'checkmate' ? 'mated' : 'flagged';
+    for (const c of 'wb') html += badge(kings[c], r === '1/2-1/2' ? 'drawn' : (r === '1-0') === (c === 'w') ? 'winner' : lost, 150);
+  }
+  // Redrawing the same badge would replay its animation.
+  if (html !== lastBadge) $('badges').innerHTML = lastBadge = html;
+}
+// Castling moves may be written as the king taking its rook.
+function landing(i) {
+  const san = state.sans[i], rank = game.moves[i][1];
+  return san.startsWith('O-O-O') ? 'c' + rank : san.startsWith('O-O') ? 'g' + rank : game.moves[i].slice(2, 4);
+}
+const VERDICT = {
+  brilliant: 'is brilliant!', great: 'is a great move!', best: 'is the best move.', excellent: 'is excellent.', good: 'is good.',
+  book: 'is a book move.', inaccuracy: 'is an inaccuracy.', mistake: 'is a mistake.', miss: 'misses a chance.', blunder: 'is a blunder.',
+};
+function say(text) { speech = text; drawSpeech(); }
+function drawSpeech() {
+  let html = speech;
+  if (progress !== null) html = `Looking over the game…<div class="bar"><i style="width:${progress * 100}%"></i></div>`;
+  else if (review && view > 0) {
+    const g = review.grades[view - 1], best = evals.get(view - 1);
+    html = `${icon(g)} <b>${state.sans[view - 1]}</b> ${VERDICT[g]}`;
+    if (showsBest(g) && best?.san) html += ` <span class="alt">Best was <b>${best.san}</b>.</span>`;
+  } else if (review) html = 'Step through the moves to see what I think.';
+  if ($('speech').dataset.html !== html) {
+    $('speech').dataset.html = $('speech').innerHTML = html;
+  }
+}
+const showsBest = g => !['brilliant', 'great', 'best', 'book'].includes(g);
+function table() {
+  const [left, right] = ['w', 'b'].map(c => ({ c, ...stats(c), bot: c !== game.color }));
+  const cell = p => `<td>${avatar(p.bot)}</td>`;
+  const rating = p => p.bot ? `<span title="Rough estimate, not measured yet">${RATING}</span>` : p.rating ?? '–';
+  let html = `<table><tr><th></th>${cell(left)}<td></td>${cell(right)}</tr>
+    <tr><th>Accuracy</th><td><b class="pill">${left.acc?.toFixed(1) ?? '–'}</b></td><td></td><td><b class="pill">${right.acc?.toFixed(1) ?? '–'}</b></td></tr>
+    <tr><th title="Estimated; one game says little">Est. rating</th><td>${rating(left)}</td><td></td><td>${rating(right)}</td></tr>`;
+  for (const [key, [label, color]] of Object.entries(GRADES)) {
+    const n = k => review.grades.filter((g, i) => g === key && i % 2 === k).length;
+    html += `<tr style="--c:${color}"><th>${label}</th><td class="n">${n(0)}</td><td>${icon(key)}</td><td class="n">${n(1)}</td></tr>`;
+  }
+  return html + '</table>';
+}
+function drawReview() {
+  $('reviewPane').hidden = !review;
+  $('reviewBtn').hidden = !game?.result || !!review || progress !== null;
+  if (!review) return;
+  const n = game.moves.length, X = i => i / n * 100, Y = i => 100 - winChance(evals.get(i));
+  const line = Array.from({ length: n + 1 }, (_, i) => `${X(i)},${Y(i)}`).join(' ');
+  $('graph').innerHTML = `<polygon points="0,100 ${line} 100,100" fill="#f1eef6"/><path d="M0 50H100" stroke="#8d8896" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>
+    <path d="M${X(view)} 0V100" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>` +
+    review.grades.map((g, i) => ['brilliant', 'great', 'mistake', 'miss', 'blunder'].includes(g)
+      ? `<path d="M${X(i + 1)} ${Math.max(4, Math.min(96, Y(i + 1)))}h0" stroke="${GRADES[g][1]}" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` : '').join('');
+  $('report').innerHTML = table();
+}
+// Fills in missing evaluations, then grades every move.
+async function analyse() {
+  if (review || progress !== null) return;
+  const mine = token, n = game.moves.length, seconds = new Map();
+  const step = v => { progress = v; drawSpeech(); drawSummary(); };
+  step(0);
+  drawReview();
+  try {
+    for (let i = 0; i <= n; i++) {
+      await evaluate(i);
+      if (mine !== token) return;
+      step((i + 1) / (n + 1) * .85);
+    }
+    // Best replies to a slip may be "great": the only move that works.
+    const data = { moves: game.moves, sans: state.sans, sacs: state.sacs, evals };
+    const grades = game.moves.map((_, i) => grade(i, data));
+    for (let i = 1; i < n; i++) {
+      if (grades[i] !== 'best' || !['inaccuracy', 'mistake', 'miss', 'blunder'].includes(grades[i - 1])) continue;
+      // Taking back on the same square is obvious, not great.
+      if (state.sans[i].includes('x') && landing(i) === landing(i - 1)) continue;
+      const r = await api('second', { moves: game.moves.slice(0, i) });
+      if (mine !== token) return;
+      seconds.set(i, r.score);
+      step(.85 + i / n * .15);
+    }
+    review = { grades: game.moves.map((_, i) => grade(i, { ...data, seconds })) };
+    showError(null);
+  } catch (e) {
+    if (mine !== token) return;
+    showError(e);
+  }
+  progress = null;
+  draw();
+  drawSummary();
+}
+function drawSummary() {
+  $('review').disabled = progress !== null;
+  if (progress !== null) {
+    $('summary').innerHTML = `<div class="bar"><i style="width:${progress * 100}%"></i></div>`;
+    return;
+  }
+  if (!review) { $('summary').innerHTML = '<p>The analysis failed.</p>'; return; }
+  const me = stats(game.color), bot = stats(game.color === 'w' ? 'b' : 'w'), k = game.color === 'w' ? 0 : 1;
+  const count = key => review.grades.filter((g, i) => g === key && i % 2 === k).length;
+  $('summary').innerHTML = `<div class="tiles in">
+      <div><b>${me.acc?.toFixed(1) ?? '–'}</b><span>Your accuracy</span></div>
+      <div><b>${me.rating ? me.rating + '?' : '–'}</b><span>${me.rating ? 'Est. rating' : 'Too short to rate'}</span></div>
+      <div><b>${bot.acc?.toFixed(1) ?? '–'}</b><span>Stardust</span></div>
+    </div><div class="counts in">${['brilliant', 'great', 'best', 'mistake', 'miss', 'blunder'].map(g =>
+      `<div title="${GRADES[g][0]}">${icon(g)}<b>${count(g)}</b></div>`).join('')}</div>`;
+}
+const LINES = {
+  start: ['Good luck. You will need it.', 'A fresh board. Let’s see what you’ve got.', 'Your move, if you dare.'],
+  check: ['Check.', 'Mind your king.'],
+  capture: ['I’ll take that.', 'Thanks for the piece.'],
+  taken: ['Hey, I was using that!', 'You’ll pay for that one.'],
+  ahead: ['I like my position here.', 'This is going nicely for me.'],
+  behind: ['Hmm. That’s awkward.', 'You’re better here. Don’t get used to it.'],
+  won: ['Good game! Want to see where it turned?'],
+  lost: ['Well played. I have some learning to do.'],
+  draw: ['A fair result. Again?'],
+};
+const pick = key => say(LINES[key][Math.floor(Math.random() * LINES[key].length)]);
+function react() {
+  const san = state.sans.at(-1) ?? '', bots = state.turn === game.color;
+  const e = evals.get(view - 1), lead = e?.mate != null ? e.mate * 1000 : e?.score ?? 0, mine = game.color === 'w' ? -lead : lead;
+  if (game.result) return;
+  if (bots && san.includes('+')) pick('check');
+  else if (san.includes('x') && Math.random() < .5) pick(bots ? 'capture' : 'taken');
+  else if (bots && mine > 250 && Math.random() < .3) pick('ahead');
+  else if (bots && mine < -200 && Math.random() < .3) pick('behind');
+}
+function stars() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const box = document.createElement('div');
+  box.className = 'burst';
+  for (let i = 0; i < 46; i++) {
+    const a = Math.random() * Math.PI * 2, d = 120 + Math.random() * 340;
+    box.innerHTML += `<i style="--x:${Math.cos(a) * d}px;--y:${Math.sin(a) * d}px;--r:${Math.random() * 540}deg;--s:${8 + Math.random() * 14}px;animation-delay:${Math.random() * 200}ms;background:${['#c4a7ff', '#8b5cf6', '#fff', '#ffd64a'][i % 4]}"></i>`;
+  }
+  // Dialogs sit in the top layer, so the stars go inside it.
+  $('result').append(box);
+  setTimeout(() => box.remove(), 2200);
 }
 
 // ---- Arrows ----
@@ -201,7 +428,11 @@ function arrowPath(from, to) {
   return [pts.join(' '), head.join(' ')];
 }
 function drawMarks() {
-  const all = sketch && sketch.to !== null ? [...marks, sketch] : marks;
+  const all = sketch && sketch.to !== null ? [...marks, sketch] : [...marks];
+  if (review && view > 0) {
+    const best = evals.get(view - 1)?.move;
+    if (best && showsBest(review.grades[view - 1])) all.push({ from: index(best), to: index(best.slice(2)), color: 'green' });
+  }
   const squareArt = [], arrowArt = [];
   for (const m of all) {
     const c = COLORS[m.color];
@@ -230,8 +461,9 @@ function draw() {
   document.body.classList.toggle('no-eval', !prefs.eval);
   $('navEval').setAttribute('aria-pressed', prefs.eval);
   $('navSound').setAttribute('aria-pressed', prefs.sound);
-  drawSquares(); drawPieces(); drawMarks(); drawPlayers(); drawMoves(); drawEval();
+  drawSquares(); drawPieces(); drawMarks(); drawPlayers(); drawMoves(); drawEval(); drawBadges(); drawSpeech(); drawReview();
   $('statusText').textContent = game?.result?.text ?? '';
+  document.querySelectorAll('[data-go]').forEach(b => b.disabled = !state || (['first', 'prev'].includes(b.dataset.go) ? view === 0 : atEnd()));
   for (const id of ['hint', 'undo', 'resign']) $(id).disabled = !game || !!game.result;
   if (!game || game.result) return;
   $('hint').disabled = !myTurn();
@@ -273,13 +505,13 @@ function moveSound() {
 }
 
 // ---- Game flow ----
-const persist = () => save('game', game);
+const persist = () => save('game', { ...game, evals: Object.fromEntries(evals) });
 async function refresh(mine) {
   const s = await api('state', game);
   if (mine !== token) return false;
   state = s;
   view = s.fens.length - 1;
-  selected = null;
+  selected = drag ? drag.from : null;
   if (s.status !== 'playing' && !game.result) {
     const text = { stalemate: 'Draw by stalemate', material: 'Draw by insufficient material', fifty: 'Draw by the fifty-move rule', repetition: 'Draw by repetition' }[s.status];
     if (text) game.result = { score: '1/2-1/2', text };
@@ -292,26 +524,44 @@ function win(color, how) {
 }
 function finish() {
   persist();
+  premoves = [];
   draw();
-  const r = game.result.score;
-  $('resultTitle').textContent = r === '1/2-1/2' ? 'Draw' : (r === '1-0') === (game.color === 'w') ? 'You won!' : 'Stardust won';
-  $('resultText').textContent = game.result.text;
-  if (!$('result').open) $('result').showModal();
+  const r = game.result.score, mine = token;
+  const how = r === '1/2-1/2' ? 'draw' : (r === '1-0') === (game.color === 'w') ? 'won' : 'lost';
+  pick({ draw: 'draw', won: 'lost', lost: 'won' }[how]);
+  // A moment to see the final position before the result covers it.
+  setTimeout(() => {
+    if (mine !== token) return;
+    $('resultTitle').textContent = { draw: 'Draw', won: 'You won!', lost: 'Stardust won' }[how];
+    $('resultText').textContent = game.result.text;
+    $('result').className = how;
+    $('versus').innerHTML = `<div>${avatar(false)}<span>You</span></div><strong>${
+      game.color === 'b' && r !== '1/2-1/2' ? r.split('-').reverse().join('–') : r.replace('1/2-1/2', '½–½').replace('-', '–')}</strong><div>${avatar(true)}<span>${BOT}</span></div>`;
+    analyse();
+    if (!$('result').open) $('result').showModal();
+    if (how === 'won') stars();
+  }, 1100);
 }
-async function requestEval() {
-  if (!prefs.eval || !game || !state || evals.has(view)) return;
-  const at = view, mine = token;
+async function evaluate(at) {
+  if (evals.has(at)) return;
   // Finished positions have an exact result instead of an estimate.
-  if (atEnd() && state.status !== 'playing') {
+  if (at === game.moves.length && state.status !== 'playing') {
     evals.set(at, state.status === 'checkmate' ? { mate: state.turn === 'w' ? -1 : 1, text: '#' } : { score: 0 });
-    return drawEval();
+    return;
   }
+  const mine = token, e = await api('eval', { moves: game.moves.slice(0, at) });
+  if (mine === token && e.move != null) evals.set(at, e);
+}
+// Runs even with the bar hidden, since accuracy needs it.
+async function requestEval() {
+  if (!game || !state || evals.has(view)) return;
+  const mine = token;
   try {
-    const e = await api('eval', { moves: game.moves.slice(0, at) });
-    if (mine !== token || e.move == null) return;
-    evals.set(at, e);
+    await evaluate(view);
+    if (mine !== token) return;
     drawEval();
-  } catch (e) { showError(e); }
+    drawPlayers();
+  } catch (e) { if (mine === token) showError(e); }
 }
 async function engineMove() {
   const mine = token;
@@ -338,7 +588,9 @@ function afterMove() {
   draw();
   moveSound();
   requestEval();
-  if (game.result) setTimeout(finish, 500);
+  react();
+  if (game.result) finish();
+  else runPremove();
 }
 async function userMove(uci) {
   const mine = token;
@@ -388,8 +640,11 @@ function choosePromotion(to, options) {
 function reset() {
   token++;
   thinking = busy = false;
-  selected = drag = sketch = null;
+  if (drag) drag.piece.el.classList.remove('drag');
+  selected = drag = sketch = review = progress = null;
   marks = [];
+  premoves = [];
+  if ($('result').open) $('result').close();
   evals.clear();
   $('evalFill').style.height = '50%';
   $('evalText').textContent = '';
@@ -397,11 +652,15 @@ function reset() {
 }
 async function begin(g) {
   reset();
-  game = g;
+  const { evals: known, ...rest } = g;
+  game = rest;
+  for (const [k, e] of Object.entries(known ?? {})) if (+k <= game.moves.length) evals.set(+k, e);
   state = null;
   view = 0;
   flipped = game.color === 'b';
   lastTick = performance.now();
+  if (game.result) say('Want to see how that game went?');
+  else pick('start');
   const mine = token;
   try {
     if (!await refresh(mine)) return;
@@ -435,6 +694,7 @@ $('board').addEventListener('contextmenu', e => e.preventDefault());
 $('board').addEventListener('pointerdown', e => {
   if (e.button === 2) {
     if (drag) return cancelDrag();
+    if (premoves.length) { premoves = []; selected = null; return draw(); }
     const i = squareAt(e);
     const color = e.shiftKey && e.altKey ? 'red' : e.shiftKey ? 'green' : e.altKey ? 'blue' : 'orange';
     sketch = { from: i, to: i, color };
@@ -442,10 +702,10 @@ $('board').addEventListener('pointerdown', e => {
     return;
   }
   if (e.button === 0 && marks.length) clearMarks();
-  if (e.button !== 0 || !myTurn() || e.target.closest('.promo, .shade')) return;
+  if (e.button !== 0 || (!myTurn() && !canPremove()) || e.target.closest('.promo, .shade')) return;
   const i = squareAt(e);
-  if (selected !== null && selected !== i && tryMove(selected, i)) return;
-  const piece = pieces.get(i);
+  const piece = pieces.get(i), own = piece?.code[0] === game.color;
+  if (selected !== null && selected !== i && (canPremove() ? !own && addPremove(selected, i) : tryMove(selected, i))) return;
   if (piece?.code[0] !== game.color) { selected = null; return draw(); }
   drag = { from: i, piece, over: i, wasSelected: selected === i };
   selected = i;
@@ -482,7 +742,9 @@ function drop(e) {
   const d = drag, to = e.type === 'pointerup' ? squareAt(e) : null;
   drag = null;
   d.piece.el.classList.remove('drag');
-  if (to !== null && to !== d.from && myTurn() && tryMove(d.from, to)) return;
+  if (to !== null && to !== d.from) {
+    if (myTurn() ? tryMove(d.from, to) : canPremove() && pieces.get(d.from)?.code[0] === game.color && addPremove(d.from, to)) return;
+  }
   if (to === d.from && d.wasSelected) selected = null;
   draw();
 }
@@ -514,7 +776,19 @@ $('navFlip').onclick = () => { flipped = !flipped; draw(); };
 $('navEval').onclick = () => toggle('eval');
 $('navSound').onclick = () => toggle('sound');
 $('rematch').onclick = () => { $('result').close(); newGame(game); };
-$('review').onclick = () => $('result').close();
+const openReview = async () => {
+  $('result').close();
+  await analyse();
+  if (review) show(1);
+};
+$('review').onclick = $('reviewBtn').onclick = openReview;
+$('closeResult').onclick = () => $('result').close();
+$('newAfter').onclick = () => { $('result').close(); $('setup').showModal(); };
+$('navAbout').onclick = () => $('about').showModal();
+$('graph').onclick = e => {
+  const b = $('graph').getBoundingClientRect();
+  show(Math.round((e.clientX - b.left) / b.width * game.moves.length));
+};
 $('resign').onclick = () => {
   token++;
   thinking = busy = false;
@@ -524,6 +798,7 @@ $('resign').onclick = () => {
 $('undo').onclick = async () => {
   if (busy || thinking) return;
   const mine = ++token;
+  premoves = [];
   const keep = game.moves;
   // Back to the previous position where it was your turn.
   game.moves = keep.slice(0, keep.length - (state.turn === game.color ? 2 : 1));
