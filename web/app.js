@@ -3,7 +3,7 @@ import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // A rough guess: not measured against rated engines yet, hence the '?'.
-const BOT = 'Stardust', RATING = '2300?';
+const BOT = 'Stardust', RATING = '~2900';
 // Minutes and seconds added per move.
 const TIMES = [
   ['Bullet', 'bullet', [[1, 0], [1, 1], [2, 1]]],
@@ -252,7 +252,7 @@ function drawPlayers() {
   for (const [id, c] of [['topPlayer', bottom === 'w' ? 'b' : 'w'], ['bottomPlayer', bottom]]) {
     const bot = c !== mine, s = game ? stats(c) : {};
     const rating = bot ? RATING : game?.result && s.rating ? s.rating + '?' : '';
-    const tip = bot ? 'Rough estimate, not measured yet' : 'Estimated from this game only';
+    const tip = bot ? 'Measured on one core at 0.2 s a move against Stockfish limited to set levels; approximate' : 'Estimated from this game only';
     $(id).innerHTML = `${avatar(bot)}<div class="id"><span class="who${bot && thinking ? ' thinking' : ''}">${bot ? BOT : 'You'}
       ${rating ? `<small title="${tip}">(${rating})</small>` : ''}</span>${material(c)}</div>
       ${game?.time ? `<span class="clock" data-c="${c}"></span>` : ''}`;
@@ -381,7 +381,7 @@ const showsBest = g => !['brilliant', 'great', 'best', 'book'].includes(g);
 function table() {
   const [left, right] = ['w', 'b'].map(c => ({ c, ...stats(c), bot: c !== game.color }));
   const cell = p => `<td>${avatar(p.bot)}</td>`;
-  const rating = p => p.bot ? `<span title="Rough estimate, not measured yet">${RATING}</span>` : p.rating ?? '–';
+  const rating = p => p.bot ? `<span title="Measured on one core at 0.2 s a move against Stockfish limited to set levels; approximate">${RATING}</span>` : p.rating ?? '–';
   let html = `<table><tr><th></th>${cell(left)}<td></td>${cell(right)}</tr>
     <tr><th>Accuracy</th><td><b class="pill">${left.acc?.toFixed(1) ?? '–'}</b></td><td></td><td><b class="pill">${right.acc?.toFixed(1) ?? '–'}</b></td></tr>
     <tr><th title="Estimated; one game says little">Est. rating</th><td>${rating(left)}</td><td></td><td>${rating(right)}</td></tr>`;

@@ -14,7 +14,7 @@ Stardust is a chess engine designed, written and tuned by one person. Every part
 
 The long-term target is to compete with the strongest engines in the world, including Stockfish, Reckless and Leela Chess Zero.
 
-Stardust is in early development and has no measured playing strength yet. Strength claims will be published only alongside reproducible test results.
+Stardust is in early development. Its measured strength is below, with the settings needed to repeat each test.
 
 ## Play
 
@@ -29,11 +29,29 @@ Then open <http://localhost:8080>. Right-drag draws planning arrows (Shift and A
 ## How it works
 
 - **Board:** bitboards, magic sliders and fully legal move generation, checked against published perft counts. Standard chess and Chess960.
-- **Evaluation:** hand-written by default, or an NNUE network via the `EvalFile` option. Both return a score *and an uncertainty*. Pruning margins widen when the score is less certain.
-- **Search:** alpha-beta (principal variation search) with a transposition table, quiescence and the usual pruning.
-- **Search controller:** the experiment at the heart of Stardust. Instead of a fixed formula, a tiny network (`ControllerFile` option) can decide how deeply to search late moves. It learns from logged cases where a full-depth search did or did not change the decision.
+- **Evaluation:** an NNUE network trained on Stardust's own games, built into the program. `EvalFile` loads another one, or `classic` for the hand-written evaluation. Both return a score *and an uncertainty*. Pruning margins widen when the score is less certain.
+- **Search:** alpha-beta (principal variation search) with a transposition table, quiescence, the usual pruning and multiple threads (`Threads` option).
+- **Search controller:** the experiment at the heart of Stardust. Instead of a fixed formula, a tiny network (`ControllerFile` option) can decide how deeply to search late moves. It corrects the usual formula, learning from logged cases where a full-depth search did or did not change the decision. It is off by default because it has not yet made the engine stronger.
 
-No trained weights are included yet, so the engine currently uses the hand-written evaluation and reduction formula.
+## Strength
+
+Measured on an Apple M2. All matches are paired games of fixed length, and margins are 95%.
+
+| Match | Settings | Games | Elo |
+|---|---|---|---|
+| Network vs hand-written evaluation | 50 ms/move | 300 | +360 ± 50 |
+| 4 threads vs 1 | 100 ms/move | 120 | +195 ± 50 |
+| Search controller vs none | 50 ms/move | 1200 | −11 ± 15 |
+| vs Stockfish 19 limited to 2400 | 200 ms/move | 100 | +531 ± 228 |
+| vs Stockfish 19 limited to 2700 | 200 ms/move | 100 | +258 ± 77 |
+| vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −96 ± 51 |
+| vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −241 ± 62 |
+
+The Stockfish results put Stardust near **2900 on Stockfish's `UCI_Elo` scale**, on one thread. This is approximate: that scale was not set at such fast time controls and is not a human or rating-list rating. Full-strength Stockfish is far stronger. Stockfish is only an opponent; nothing in Stardust is trained on its games or evaluations.
+
+## Arena
+
+The Arena tab of the website plays live matches between Stardust and other engines on your computer. It finds Stockfish and several others when installed, and `serve --engines path,path` adds more.
 
 ## Training and testing
 
@@ -45,7 +63,11 @@ stardust train-nnue --data p.txt --out n.nnue --hidden 128 --epochs 10
 stardust match --pairs 1000 --movetime 50 --a-controller c.ctrl
 ```
 
-`match` plays paired games at equal time and stops when SPRT reaches a verdict.
+`match` plays paired games at equal time and stops when SPRT reaches a verdict. Equal `--elo0` and `--elo1` play every game instead. `versus` does the same between any two UCI programs:
+
+```bash
+stardust versus --a target/release/stardust --b stockfish --b-options Threads=1,UCI_LimitStrength=true,UCI_Elo=3000 --movetime 200 --pairs 50 --threads 4 --elo0 0 --elo1 0
+```
 
 ## Roadmap
 
@@ -54,9 +76,10 @@ stardust match --pairs 1000 --movetime 50 --a-controller c.ctrl
 - [x] UCI support
 - [x] Data generation, trainers and SPRT testing
 - [x] Website for playing against the engine
-- [ ] Trained NNUE network
+- [x] Trained NNUE network
+- [x] Arena for matches against other engines
 - [ ] Search controller that beats the hand-written formula at equal time
-- [ ] Multi-threaded search
+- [x] Multi-threaded search
 - [ ] Benchmarks against established engines under fixed hardware and time controls
 
 ## Contributing
