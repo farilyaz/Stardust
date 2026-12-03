@@ -1,7 +1,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/stardust-logo-white.png">
-    <img src="assets/stardust-logo-black.png" alt="Stardust's logo, a spiral galaxy" width="220">
+    <img src="assets/stardust-logo-black.png" alt="Stardust's logo, a spiral galaxy" width="200">
   </picture>
 </p>
 
@@ -9,46 +9,44 @@
 
 <p align="center">A chess engine built from first principles, aiming for the top of the rating lists.</p>
 
+<p align="center"><b><a href="https://stardust-rust.vercel.app">Play it in your browser</a></b></p>
+
 ---
 
-## About
+Stardust is designed, written and tuned by one person, in Rust with no libraries: move generation, search, neural network, training and website. The long-term target is to compete with Stockfish, Reckless and Leela Chess Zero. It isn't there yet. [Measured results](#strength) are below.
 
-Stardust is a chess engine designed, written and tuned by one person. Every part of it is built from the ground up: move generation, search, evaluation and time management. The goal is to understand what makes engines strong, not only to copy what already works.
+## Latest
 
-The long-term target is to compete with the strongest engines in the world, including Stockfish, Reckless and Leela Chess Zero.
-
-Stardust is in early development. Its measured strength is below, with the settings needed to repeat each test.
+- **Neural network evaluation,** trained only on Stardust's own games and built in: +360 ± 50 Elo over the hand-written evaluation.
+- **Plays in the browser.** The engine compiles to WebAssembly and runs on the visitor's computer.
+- **Arena:** live matches against Stockfish and other engines on your computer.
+- **Multi-threaded search:** 4 threads gain +195 ± 50 Elo over 1.
+- **Learned pruning** is still an experiment. Several designs have matched the usual formula, and none has beaten it.
+- **New website:** game review with accuracy and move grades, side lines, premoves, time controls and board themes.
 
 ## Play
 
-With [Rust](https://rustup.rs) installed:
+Online at [stardust-rust.vercel.app](https://stardust-rust.vercel.app), or at full strength and with the Arena on your computer, with [Rust](https://rustup.rs) installed:
 
 ```bash
 cargo run --release -- serve
 ```
 
-Then open <http://localhost:8080>. Right-drag draws planning arrows (Shift and Alt change colour) and right-click marks squares. Moves made on Stardust's turn become premoves (right-click cancels them). Finished games get an accuracy score and a move-by-move review, judged by Stardust itself, and any position can be explored in side lines that leave the game intact. For a chess GUI, build with `cargo build --release` and add `target/release/stardust` as a UCI engine.
+Then open <http://localhost:8080>.
 
-## Website
+- **Planning:** right-drag draws arrows (Shift and Alt change colour) and right-click marks squares.
+- **Premoves:** move during Stardust's turn. Right-click cancels.
+- **Review:** finished games get an accuracy score and a grade for every move, judged by Stardust. Any position can be explored without changing the game.
+- **Arena:** finds Stockfish and several others when installed. `serve --engines path,path` adds more.
 
-`web/` also works as a static site, with the engine compiled to WebAssembly and running in each visitor's browser (one thread, somewhat weaker than the native program). The Arena needs the local server and is hidden there. `vercel.json` sets it up for Vercel: import the repository and deploy, with no build settings to change.
-
-After changing the engine or its network, rebuild `web/stardust.wasm` and commit it:
-
-```bash
-rustup target add wasm32-unknown-unknown
-```
-
-```bash
-./wasm/build.sh
-```
+For a chess GUI, build with `cargo build --release` and add `target/release/stardust` as a UCI engine.
 
 ## How it works
 
 - **Board:** bitboards, magic sliders and fully legal move generation, checked against published perft counts. Standard chess and Chess960.
-- **Evaluation:** an NNUE network trained on Stardust's own games, built into the program. `EvalFile` loads another one, or `classic` for the hand-written evaluation. Both return a score *and an uncertainty*. Pruning margins widen when the score is less certain.
-- **Search:** alpha-beta (principal variation search) with a transposition table, quiescence, the usual pruning and multiple threads (`Threads` option).
-- **Search controller:** the experiment at the heart of Stardust. Instead of a fixed formula, a tiny network (`ControllerFile` option) can decide how deeply to search late moves. It adjusts the usual formula, trained on reductions that were tried against a full search: how much work each saved, and what it missed. The trained weights are in `nets/stardust.ctrl`. It is off by default because it has not yet made the engine stronger.
+- **Evaluation:** an NNUE network that returns a score *and an uncertainty*. Pruning margins widen when the score is less certain. `EvalFile` loads another network, or `classic` for the hand-written evaluation.
+- **Search:** alpha-beta (principal variation search) with a shared transposition table, quiescence, the usual pruning, singular extensions and several threads (`Threads` option).
+- **Search controller:** the experiment at the heart of Stardust. A tiny network decides how deeply to search late moves, trained on reductions that were tried against a full search: how much work each saved, and what it missed. The weights are in `nets/stardust.ctrl`, loaded with `ControllerFile`. It is off by default because it has not yet made the engine stronger.
 
 ## Strength
 
@@ -67,10 +65,6 @@ Measured on an Apple M2. All matches are paired games of fixed length, and margi
 
 The Stockfish results put Stardust near **2900 on Stockfish's `UCI_Elo` scale**, on one thread. This is approximate: that scale was not set at such fast time controls and is not a human or rating-list rating. Full-strength Stockfish is far stronger. The controller rows are the best of several settings tried (the second was a fresh test of a setting picked by an earlier one), and none showed a gain outside the margin. Stockfish is only an opponent; nothing in Stardust is trained on its games or evaluations.
 
-## Arena
-
-The Arena tab of the website plays live matches between Stardust and other engines on your computer. It finds Stockfish and several others when installed, and `serve --engines path,path` adds more.
-
 ## Training and testing
 
 ```bash
@@ -87,18 +81,32 @@ stardust match --pairs 1000 --movetime 50 --a-controller c.ctrl
 stardust versus --a target/release/stardust --b stockfish --b-options Threads=1,UCI_LimitStrength=true,UCI_Elo=3000 --movetime 200 --pairs 50 --threads 4 --elo0 0 --elo1 0
 ```
 
+## Hosting the website
+
+`web/` is a static site, and `vercel.json` sets it up for Vercel with no build settings to change. The browser engine uses one thread and is somewhat weaker than the native program. The Arena starts other programs, so it stays with the local server.
+
+After changing the engine or its network, rebuild `web/stardust.wasm` and commit it:
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+./wasm/build.sh
+```
+
 ## Roadmap
 
-- [x] Legal move generation covering the full rules of chess
-- [x] Position evaluation and search
-- [x] UCI support
+- [x] Legal move generation, search and UCI support
 - [x] Data generation, trainers and SPRT testing
-- [x] Website for playing against the engine
 - [x] Trained NNUE network
-- [x] Arena for matches against other engines
-- [ ] Search controller that beats the hand-written formula at equal time
 - [x] Multi-threaded search
-- [ ] Benchmarks against established engines under fixed hardware and time controls
+- [x] Website, online and local, with game review
+- [x] Arena for matches against other engines
+- [x] First measurements against limited Stockfish
+- [ ] Search controller that beats the hand-written formula at equal time
+- [ ] Search controller that sees the board
+- [ ] Benchmarks at longer time controls
 
 ## Contributing
 

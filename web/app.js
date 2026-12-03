@@ -361,6 +361,12 @@ const VERDICT = {
   brilliant: 'is brilliant!', great: 'is a great move!', best: 'is the best move.', excellent: 'is excellent.', good: 'is good.',
   book: 'is a book move.', inaccuracy: 'is an inaccuracy.', mistake: 'is a mistake.', miss: 'misses a chance.', blunder: 'is a blunder.',
 };
+// The ghost gives a little shake whenever it has something new to say.
+function wobble() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const at = (x, r, s = 1) => ({ transform: `translateX(${x}px) rotate(${r}deg) scale(${s})` });
+  $('ghost').animate([at(0, 0), at(-4, -9, 1.06), at(4, 8, 1.08), at(-3, -6, 1.05), at(2, 4, 1.02), at(0, 0)], { duration: 520, easing: 'ease-out' });
+}
 function say(text) { speech = text; drawSpeech(); }
 function drawSpeech() {
   let html = speech;
@@ -378,6 +384,7 @@ function drawSpeech() {
   }
   if ($('speech').dataset.html !== html) {
     $('speech').dataset.html = $('speech').innerHTML = html;
+    if (progress === null) wobble();
   }
 }
 const showsBest = g => !['brilliant', 'great', 'best', 'book'].includes(g);
@@ -390,6 +397,7 @@ function table() {
     <tr><th title="Estimated; one game says little">Est. rating</th><td>${rating(left)}</td><td></td><td>${rating(right)}</td></tr>`;
   for (const [key, [label, color]] of Object.entries(GRADES)) {
     const n = k => review.grades.filter((g, i) => g === key && i % 2 === k).length;
+    if (!n(0) && !n(1)) continue;
     html += `<tr style="--c:${color}"><th>${label}</th><td class="n">${n(0)}</td><td>${icon(key)}</td><td class="n">${n(1)}</td></tr>`;
   }
   return html + '</table>';
@@ -398,6 +406,7 @@ function drawReview() {
   $('reviewPane').hidden = !review;
   $('reviewBtn').hidden = !game?.result || !!review || progress !== null;
   $('reviewPane').classList.toggle('compact', tab === 'moves');
+  $('play').classList.toggle('reporting', !!review && tab === 'report');
   for (const id of ['moves', 'opening']) $(id).hidden = !!review && tab === 'report';
   $('startReview').hidden = !review || tab !== 'report';
   $('explore').hidden = !line;
@@ -455,14 +464,11 @@ function drawSummary() {
     return;
   }
   if (!review) { $('summary').innerHTML = '<p>The analysis failed.</p>'; return; }
-  const me = stats(game.color), bot = stats(game.color === 'w' ? 'b' : 'w'), k = game.color === 'w' ? 0 : 1;
-  const count = key => review.grades.filter((g, i) => g === key && i % 2 === k).length;
+  const me = stats(game.color);
   $('summary').innerHTML = `<div class="tiles in">
-      <div><b>${me.acc?.toFixed(1) ?? '–'}</b><span>Your accuracy</span></div>
+      <div><b>${me.acc?.toFixed(1) ?? '–'}</b><span>Accuracy</span></div>
       <div><b>${me.rating ? me.rating + '?' : '–'}</b><span>${me.rating ? 'Est. rating' : 'Too short to rate'}</span></div>
-      <div><b>${bot.acc?.toFixed(1) ?? '–'}</b><span>Stardust</span></div>
-    </div><div class="counts in">${['brilliant', 'great', 'best', 'mistake', 'miss', 'blunder'].map(g =>
-      `<div title="${GRADES[g][0]}">${icon(g)}<b>${count(g)}</b></div>`).join('')}</div>`;
+    </div>`;
 }
 const LINES = {
   start: ['Good luck. You will need it.', 'A fresh board. Let’s see what you’ve got.', 'Your move, if you dare.'],
