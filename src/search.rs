@@ -1,5 +1,6 @@
 //! Iterative-deepening principal variation search.
 use crate::board::Board;
+use crate::clock::Instant;
 use crate::controller::{self, Context, Controller, Sample};
 use crate::eval::{Eval, Evaluator, MAX_EVAL};
 use crate::nnue::Accumulator;
@@ -7,7 +8,7 @@ use crate::tt::{Bound, Table};
 use crate::types::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const MAX_PLY: usize = 128;
 pub const INF: i32 = 32_001;
@@ -194,6 +195,9 @@ impl Searcher {
         info: impl FnMut(&Report),
     ) -> Report {
         self.tt.new_search();
+        if self.helpers.is_empty() {
+            return self.run(board, history, limits, info);
+        }
         let mut helpers = std::mem::take(&mut self.helpers);
         let done = Arc::new(AtomicBool::new(false));
         let report = std::thread::scope(|scope| {

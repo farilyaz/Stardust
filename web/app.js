@@ -1,8 +1,10 @@
+import { ask } from '/ask.js';
+import { LOCAL } from '/host.js';
 import { pieceSvg } from '/pieces.js';
 import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from '/review.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
-// A rough guess: not measured against rated engines yet, hence the '?'.
+// Measured natively, see the README. In a browser it is somewhat weaker.
 const BOT = 'Stardust', RATING = '~2900';
 // Minutes and seconds added per move.
 const TIMES = [
@@ -48,17 +50,16 @@ let line = null;      // { own, at, state }
 let spot = null;      // { key, legal, turn } of the position, once the game is over
 const lineEvals = new Map();
 
-// ---- Server ----
+// ---- Engine ----
 async function api(path, g) {
   const clock = g.time ? Math.max(1, Math.round(g.clocks[g.color === 'w' ? 'b' : 'w'])) : 0;
-  const res = await fetch('/api/' + path, { method: 'POST', body: `${START}\n${g.moves.join(' ')}\n${clock}` });
-  const data = await res.json();
-  if (!res.ok) throw new Error(data.error);
-  return data;
+  return ask(path, `${START}\n${g.moves.join(' ')}\n${clock}`);
 }
 function showError(e) {
   $('error').hidden = !e;
-  if (e) $('error').textContent = `Could not reach Stardust (${e.message}). Is the server still running?`;
+  if (e) $('error').textContent = LOCAL
+    ? `Could not reach Stardust (${e.message}). Is the server still running?`
+    : `Stardust could not answer (${e.message}). Reload the page to try again.`;
 }
 
 // ---- Geometry ----
@@ -252,7 +253,7 @@ function drawPlayers() {
   for (const [id, c] of [['topPlayer', bottom === 'w' ? 'b' : 'w'], ['bottomPlayer', bottom]]) {
     const bot = c !== mine, s = game ? stats(c) : {};
     const rating = bot ? RATING : game?.result && s.rating ? s.rating + '?' : '';
-    const tip = bot ? 'Measured on one core at 0.2 s a move against Stockfish limited to set levels; approximate' : 'Estimated from this game only';
+    const tip = bot ? 'Measured on one core at 0.2 s a move against Stockfish limited to set levels; approximate, and lower in a browser' : 'Estimated from this game only';
     $(id).innerHTML = `${avatar(bot)}<div class="id"><span class="who${bot && thinking ? ' thinking' : ''}">${bot ? BOT : 'You'}
       ${rating ? `<small title="${tip}">(${rating})</small>` : ''}</span>${material(c)}</div>
       ${game?.time ? `<span class="clock" data-c="${c}"></span>` : ''}`;
@@ -381,7 +382,7 @@ const showsBest = g => !['brilliant', 'great', 'best', 'book'].includes(g);
 function table() {
   const [left, right] = ['w', 'b'].map(c => ({ c, ...stats(c), bot: c !== game.color }));
   const cell = p => `<td>${avatar(p.bot)}</td>`;
-  const rating = p => p.bot ? `<span title="Measured on one core at 0.2 s a move against Stockfish limited to set levels; approximate">${RATING}</span>` : p.rating ?? '–';
+  const rating = p => p.bot ? `<span title="Measured on one core at 0.2 s a move against Stockfish limited to set levels; approximate, and lower in a browser">${RATING}</span>` : p.rating ?? '–';
   let html = `<table><tr><th></th>${cell(left)}<td></td>${cell(right)}</tr>
     <tr><th>Accuracy</th><td><b class="pill">${left.acc?.toFixed(1) ?? '–'}</b></td><td></td><td><b class="pill">${right.acc?.toFixed(1) ?? '–'}</b></td></tr>
     <tr><th title="Estimated; one game says little">Est. rating</th><td>${rating(left)}</td><td></td><td>${rating(right)}</td></tr>`;

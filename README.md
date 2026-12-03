@@ -26,6 +26,20 @@ cargo run --release -- serve
 
 Then open <http://localhost:8080>. Right-drag draws planning arrows (Shift and Alt change colour) and right-click marks squares. Moves made on Stardust's turn become premoves (right-click cancels them). Finished games get an accuracy score and a move-by-move review, judged by Stardust itself, and any position can be explored in side lines that leave the game intact. For a chess GUI, build with `cargo build --release` and add `target/release/stardust` as a UCI engine.
 
+## Website
+
+`web/` also works as a static site, with the engine compiled to WebAssembly and running in each visitor's browser (one thread, somewhat weaker than the native program). The Arena needs the local server and is hidden there. `vercel.json` sets it up for Vercel: import the repository and deploy, with no build settings to change.
+
+After changing the engine or its network, rebuild `web/stardust.wasm` and commit it:
+
+```bash
+rustup target add wasm32-unknown-unknown
+```
+
+```bash
+./wasm/build.sh
+```
+
 ## How it works
 
 - **Board:** bitboards, magic sliders and fully legal move generation, checked against published perft counts. Standard chess and Chess960.

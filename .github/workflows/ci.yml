@@ -14,3 +14,4 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - run: rustup target add wasm32-unknown-unknown && ./wasm/build.sh

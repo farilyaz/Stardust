@@ -538,7 +538,7 @@ impl Arena {
 
     /// The live match as JSON. Engine names come from this computer.
     pub fn state(&self) -> String {
-        use crate::server::quote;
+        use crate::play::quote;
         let l = self.live.lock().unwrap();
         let score = |s: &Option<Score>| match s {
             Some(Score::Cp(c)) => format!("{{\"score\":{c},\"mate\":null}}"),

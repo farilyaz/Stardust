@@ -1,4 +1,5 @@
 // The Arena tab: Stardust against other engines, live.
+import { LOCAL } from '/host.js';
 import { pieceSvg } from '/pieces.js';
 import { winChance } from '/review.js';
 
@@ -214,6 +215,8 @@ addEventListener('keydown', e => {
 
 // ---- Tabs ----
 function route() {
+  $('tabArena').hidden = !LOCAL;
+  if (!LOCAL && location.hash === '#arena') history.replaceState(null, '', '#play');
   const on = location.hash === '#arena';
   $('play').hidden = on;
   $('arena').hidden = !on;
