@@ -170,7 +170,7 @@ async function draw() {
   if (now) list.scrollTop = now.offsetTop - list.clientHeight / 2;
   // The bar follows the live game only; its score comes from the engines.
   const e = watched < 0 ? data.score : null;
-  $('arenaFill').style.height = (e ? Math.max(2, Math.min(98, winChance(e))) : 50) + '%';
+  $('arenaFill').style.setProperty('--fill', (e ? Math.max(2, Math.min(98, winChance(e))) : 50) + '%');
   const label = !e ? '' : e.mate != null ? (e.mate < 0 ? '-M' : '+M') + Math.abs(e.mate) : (e.score > 0 ? '+' : '') + (e.score / 100).toFixed(1);
   $('arenaEval').textContent = label;
   $('arenaEval').classList.toggle('losing', !!e && winChance(e) < 50);
@@ -220,7 +220,6 @@ function route() {
   const on = location.hash === '#arena';
   $('play').hidden = on;
   $('arena').hidden = !on;
-  $('tabPlay').toggleAttribute('aria-current', !on);
   $('tabArena').toggleAttribute('aria-current', on);
   if (on) poll();
 }

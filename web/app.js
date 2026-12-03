@@ -327,7 +327,7 @@ function drawEval() {
   const e = evalAt(here());
   if (!e) return;
   const pct = e.mate != null ? (e.mate > 0 ? 100 : 0) : Math.min(Math.max(100 / (1 + Math.exp(-e.score / 250)), 4), 96);
-  $('evalFill').style.height = pct + '%';
+  $('evalFill').style.setProperty('--fill', pct + '%');
   $('evalText').textContent = evalLabel(e);
   $('evalText').classList.toggle('losing', pct < 50);
 }
@@ -365,7 +365,7 @@ const VERDICT = {
 function wobble() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const at = (x, r, s = 1) => ({ transform: `translateX(${x}px) rotate(${r}deg) scale(${s})` });
-  $('ghost').animate([at(0, 0), at(-4, -9, 1.06), at(4, 8, 1.08), at(-3, -6, 1.05), at(2, 4, 1.02), at(0, 0)], { duration: 520, easing: 'ease-out' });
+  $('ghost')?.animate([at(0, 0), at(-4, -9, 1.06), at(4, 8, 1.08), at(-3, -6, 1.05), at(2, 4, 1.02), at(0, 0)], { duration: 520, easing: 'ease-out' });
 }
 function say(text) { speech = text; drawSpeech(); }
 function drawSpeech() {
@@ -825,7 +825,7 @@ function reset() {
   premoves = [];
   if ($('result').open) $('result').close();
   evals.clear();
-  $('evalFill').style.height = '50%';
+  $('evalFill').style.setProperty('--fill', '50%');
   $('evalText').textContent = '';
   document.querySelectorAll('.promo, .shade').forEach(e => e.remove());
 }
@@ -1056,6 +1056,8 @@ setInterval(() => {
     finish();
   } else drawClocks();
 }, 100);
+// Safari ignores the page's request not to zoom.
+for (const type of ['gesturestart', 'gesturechange']) addEventListener(type, e => e.preventDefault(), { passive: false });
 addEventListener('pagehide', () => { if (game) persist(); });
 
 draw();

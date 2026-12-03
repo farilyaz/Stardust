@@ -130,6 +130,9 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
             ok("image/png", &include_bytes!("../web/favicon.png")[..])
         }
         ("GET", "/ask.js") => ok("text/javascript; charset=utf-8", include_str!("../web/ask.js")),
+        ("GET", "/site.webmanifest") => {
+            ok("application/manifest+json", include_str!("../web/site.webmanifest"))
+        }
         ("GET", "/host.js") => ok("text/javascript; charset=utf-8", "export const LOCAL = true;\n"),
         ("POST", "/api/state" | "/api/go" | "/api/eval" | "/api/second") => {
             match answer(&path["/api/".len()..], body, &engine.searcher) {

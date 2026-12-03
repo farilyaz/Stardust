@@ -14,7 +14,8 @@
 [hidden] { display: none !important; }
 html { background: var(--bg); }
 body { margin: 0; min-height: 100vh; color: var(--text); font: 15px/1.4 system-ui, sans-serif; isolation: isolate; user-select: none; -webkit-user-select: none; }
-img { -webkit-user-drag: none; }
+img { -webkit-user-drag: none; } button, a, body { touch-action: manipulation; }
+.unseen { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; font-size: 1px; }
 body::before { content: ""; position: fixed; inset: 0; z-index: -1; opacity: .7; background:
   radial-gradient(1.5px 1.5px at 40px 60px, #fff8, transparent), radial-gradient(1px 1px at 180px 140px, #fff7, transparent),
   radial-gradient(1px 1px at 260px 30px, #fff5, transparent), radial-gradient(1.5px 1.5px at 310px 230px, #fff6, transparent),
@@ -53,7 +54,7 @@ main { width: max-content; margin: 12px auto; display: grid; grid-template-colum
 .clock.active { background: #fff; color: #1c1c1b; } .clock.low.active { background: #b23330; color: #fff; }
 
 .evalBar { width: var(--bar); height: var(--size); margin-top: var(--strip); background: #353533; border-radius: 4px; overflow: hidden; position: relative; }
-.evalFill { position: absolute; inset: auto 0 0 0; height: 50%; background: #fff; transition: height .6s ease; }
+.evalFill { position: absolute; inset: auto 0 0 0; height: var(--fill, 50%); background: #fff; transition: height .6s ease, width .6s ease; }
 .flipped #evalFill { inset: 0 0 auto 0; }
 .evalText { position: absolute; left: 0; right: 0; bottom: 8px; text-align: center; font-size: 12px; line-height: 1; font-weight: 700; letter-spacing: -.3px; color: #353533; }
 .evalText.losing, .flipped #evalText { bottom: auto; top: 8px; }
@@ -184,13 +185,32 @@ input[type=range] { grid-column: 1 / -1; width: 100%; margin: 0; accent-color: v
 @keyframes pop { from { transform: scale(0); } } @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
 @media (max-width: 1080px) { :root { --side: 320px; } .moves li { grid-template-columns: 40px 1fr 1fr; } #report { padding: 8px 16px; } }
+/* Phones and narrow tablets: the board from edge to edge, controls at the bottom. */
 @media (max-width: 820px) {
-  :root { --bar: 28px; --header: 56px; --size: min(calc(100vw - var(--bar) - 24px), calc(100vh - 200px)); }
-  .inner { width: 100%; padding: 0 12px; } .brand { font-size: 20px; gap: 8px; } .brand img { width: 36px; height: 36px; } nav { gap: 0; } nav a, nav button { padding: 0 10px; } nav a { margin-right: -10px; }
-  main { grid-template-columns: var(--bar) var(--size); column-gap: 8px; margin: 4px auto 16px; }
-  aside { grid-column: 1 / -1; width: 100%; height: auto; margin-top: 8px; } .clock { min-width: 96px; font-size: 21px; } .who { white-space: nowrap; }
-  .moves { flex: none; max-height: 240px; } .nav { padding: 8px 12px; } .evalText { font-size: 11px; }
+  :root { --header: 52px; --strip: 52px; --tools: 64px; --size: min(100vw, calc(100dvh - var(--header) - 2 * var(--strip) - var(--tools) - 72px - env(safe-area-inset-bottom))); }
+  .inner { width: 100%; padding: 0 12px; } .brand { font-size: 20px; gap: 8px; } .brand img { width: 32px; height: 32px; } .left { gap: 0; } nav { gap: 0; } nav a, nav button { padding: 0 10px; } nav a { margin-right: -10px; } nav a span { display: none; }
+  main { width: 100%; min-height: calc(100dvh - var(--header)); margin: 0; padding-bottom: calc(var(--tools) + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; }
+  section { margin: auto 0; } .player { padding: 0 8px; width: var(--size); } .board { border-radius: 0; }
+  .evalBar { width: 100%; height: 8px; margin: 0; border-radius: 0; flex: none; } .evalText { display: none; } .no-eval #evalBar { display: none; }
+  .evalFill, .flipped #evalFill { inset: 0 auto 0 0; height: 100%; width: var(--fill, 50%); } .flipped #evalFill { inset: 0 0 0 auto; }
+  .pfp { width: 36px; height: 36px; } .clock { min-width: 92px; height: 36px; font-size: 21px; } .who { white-space: nowrap; }
+  aside { width: 100%; height: auto; border-radius: 0; background: none; overflow: visible; flex: none; }
+  #play .coach, #play .moves, #opening { display: none !important; }
+  #reviewPane { background: var(--panel); } #graph { width: 100%; margin: 0; border-radius: 0; height: 44px; } .tabs { margin: 0; } #report { overflow: visible; padding: 12px 20px; }
+  #statusText { padding: 0 16px 4px; } #reviewBtn, #startReview { margin: 4px 12px; height: 48px; }
+  .nav { padding: 4px 12px 12px; } .nav button { height: 48px; }
+  .tools { position: fixed; z-index: 20; inset: auto 0 0 0; height: calc(var(--tools) + env(safe-area-inset-bottom)); padding: 2px 4px env(safe-area-inset-bottom); border-top: 1px solid var(--raised); }
+  .tools button { height: 58px; font-size: 11px; }
+  #arena { padding-bottom: 12px; } #arena aside { background: var(--panel); } #arenaSetup { overflow: visible; } #arenaMatch .moves { max-height: 180px; }
+}
+/* Phones on their side: the board beside the controls. */
+@media (max-width: 960px) and (max-height: 500px) and (orientation: landscape) {
+  :root { --header: 0px; --strip: 40px; --tools: 0px; --size: calc(100dvh - 2 * var(--strip) - 8px); }
+  header { display: none; } main { display: grid; width: 100%; min-height: 0; margin: 0; padding: 0 0 0 env(safe-area-inset-left); grid-template-columns: var(--size) 1fr; column-gap: 12px; align-items: end; }
+  section { margin: 0; } .player { padding: 0; } .evalBar { display: none; } .pfp { width: 30px; height: 30px; } .clock { height: 32px; min-width: 84px; font-size: 18px; }
+  aside { width: 100%; height: 100dvh; justify-content: flex-end; overflow-y: auto; background: none; } #play .coach, #play .moves, #opening { display: none !important; }
+  .tools { position: static; height: auto; grid-template-columns: repeat(3, 1fr); border: 0; padding: 4px 12px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::backdrop { transition: none !important; animation: none !important; } }
 .pfp.logo { object-fit: contain; background: none; }
-@media (max-width: 480px) { nav span { display: none; } .tab { padding: 0 10px; } }
+@media (max-width: 480px) { .tab { padding: 0 10px; } }
