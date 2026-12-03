@@ -47,8 +47,16 @@ impl UciEngine {
             e.send(&format!("setoption name {name} value {value}"))?;
         }
         e.send("isready")?;
-        e.wait_for("readyok", patience)?;
-        Ok(e)
+        // A network that failed to load must not pass for another one.
+        let replies = e.wait_for("readyok", patience)?;
+        let failed = replies.iter().find(|l| {
+            let l = l.to_lowercase();
+            l.contains("string error") || l.contains("no such option")
+        });
+        match failed {
+            Some(line) => Err(format!("{}: {line}", path.display())),
+            None => Ok(e),
+        }
     }
 
     fn send(&mut self, line: &str) -> Result<(), String> {
@@ -285,6 +293,9 @@ pub fn versus(a: &Spec, b: &Spec, o: &VersusOptions) -> Result<Tally, String> {
                             *r = if a_white { white } else { 1.0 - white };
                         }
                         let mut t = tally.lock().unwrap();
+                        if done.load(Ordering::Relaxed) {
+                            break; // the verdict is already in
+                        }
                         t.add(results);
                         let (elo, err) = t.elo();
                         let llr = t.llr(o.elo0, o.elo1);

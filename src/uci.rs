@@ -140,7 +140,7 @@ impl Uci {
         };
         s.tt.clear();
         if let Err(e) = result {
-            say(&format!("info string {e}"));
+            say(&format!("info string error: {e}"));
         }
     }
 

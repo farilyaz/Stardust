@@ -250,7 +250,8 @@ impl Tally {
     /// Log-likelihood ratio of elo1 against elo0 (normal approximation).
     pub fn llr(&self, elo0: f64, elo1: f64) -> f64 {
         let (n, mean, var) = self.stats();
-        if n < 8.0 || var == 0.0 {
+        // A few pairs say too little about the variance to stop on.
+        if n < 30.0 || var == 0.0 {
             return 0.0;
         }
         let (s0, s1) = (expected(elo0), expected(elo1));
