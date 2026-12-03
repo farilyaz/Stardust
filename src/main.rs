@@ -4,6 +4,7 @@ use stardust::controller::Controller;
 use stardust::eval::Evaluator;
 use stardust::movegen::perft;
 use stardust::nnue::Network;
+use stardust::pruning::Pruning;
 use stardust::search::{Limits, Searcher};
 use stardust::selfplay::{self, DataOptions, MatchOptions, Player, Tally};
 use stardust::train;
@@ -20,6 +21,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   gen-positions       NNUE data: --out --games --nodes --threads --seed --net
   gen-decisions       controller data: as above, plus --rate
   train-nnue          --data --out --hidden --epochs --threads
+  learn-pruning       as gen-positions, plus --rate; --games counts pairs
   train-controller    --data --out --epochs --threads --penalty
                       (--net classic is the hand-written evaluation)
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
@@ -127,6 +129,11 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         "gen-decisions" => {
             let rate = o.get("rate", 64usize)?.max(1);
             selfplay::generate_decisions(&data("decisions.bin")?, rate).map_err(|e| e.to_string())
+        }
+        "learn-pruning" => {
+            let rate = o.get("rate", 0.008)?;
+            selfplay::learn_pruning(&data("stardust.prune")?, Pruning::builtin(), rate)
+                .map_err(|e| e.to_string())
         }
         "train-nnue" => train::train_nnue(
             &o.text("data", "positions.txt"),
