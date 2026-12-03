@@ -130,6 +130,7 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
             ok("text/javascript; charset=utf-8", include_str!("../web/review.js"))
         }
         ("GET", "/player.jpg") => ok("image/jpeg", &include_bytes!("../web/player.jpg")[..]),
+        ("GET", "/stockfish.png") => ok("image/png", &include_bytes!("../web/stockfish.png")[..]),
         ("GET", "/mascot.png" | "/favicon.ico") => {
             ok("image/png", &include_bytes!("../web/mascot.png")[..])
         }

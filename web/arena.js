@@ -67,6 +67,12 @@ function radio(id, items, key, note) {
   $(id).replaceChildren(...items.map(([value, label, title]) => {
     const b = document.createElement('button');
     b.textContent = label;
+    if (String(value).startsWith('stockfish')) {
+      const img = document.createElement('img');
+      img.src = '/stockfish.png';
+      img.alt = '';
+      b.prepend(img);
+    }
     if (title) b.title = title;
     b.setAttribute('role', 'radio');
     b.setAttribute('aria-checked', chosen[key] === value);
@@ -85,6 +91,8 @@ const current = () => watched >= 0 ? data.games[watched] : { start: data.start, 
 function strip(id, stardust, points) {
   $(id).innerHTML = stardust
     ? '<img class="pfp" src="/mascot.png" alt=""><div class="id"><span class="who">Stardust</span></div>'
+    : data.opponent?.startsWith('Stockfish')
+    ? '<img class="pfp logo" src="/stockfish.png" alt=""><div class="id"><span class="who"></span></div>'
     : '<span class="pfp engine" aria-hidden="true"><svg class="ico" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></svg></span><div class="id"><span class="who"></span></div>';
   if (!stardust) $(id).querySelector('.who').textContent = data.opponent || 'Opponent';
   const score = document.createElement('span');

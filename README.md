@@ -93,4 +93,4 @@ You are welcome to:
 - **Open an issue** to report a bug or share an observation
 - **Star** the project to follow its progress
 
-The chess pieces on the website are the Cburnett set by Colin M. L. Burnett, used under the BSD license ([details](assets/PIECES-LICENSE.txt)).
+The chess pieces on the website are the Cburnett set by Colin M. L. Burnett, used under the BSD license ([details](assets/PIECES-LICENSE.txt)). The Stockfish icon belongs to the [Stockfish project](https://stockfishchess.org) and marks that engine in the Arena; Stardust is not affiliated with it.
