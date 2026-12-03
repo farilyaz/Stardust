@@ -199,15 +199,32 @@ pub fn train_controller(
 
 // ---- NNUE ----
 
-/// At most 32 pieces, as feature indices seen by the side to move and by the
-/// opponent.
+/// Kept small, because millions of them are in memory at once.
 struct Position {
-    features: [[u16; 32]; 2],
-    pieces: u8,
+    /// Squares and then pieces in that order, two to a byte, as features of
+    /// the side to move.
+    squares: u64,
+    pieces: [u8; 16],
+    /// Turns its squares into the opponent's.
+    flip: u8,
     bucket: u8,
     /// Search score in network units, and game result, for the side to move.
     score: f32,
     result: f32,
+}
+
+impl Position {
+    /// Features seen by the side to move and by the opponent, and how many.
+    fn features(&self) -> ([[u16; 32]; 2], usize) {
+        let (mut out, mut n) = ([[0; 32]; 2], 0);
+        for sq in Squares(self.squares) {
+            let piece = (self.pieces[n / 2] >> (4 * (n % 2)) & 15) as usize;
+            out[0][n] = (piece * 64 + sq.idx()) as u16;
+            out[1][n] = ((piece + 6) % 12 * 64 + (sq.idx() ^ self.flip as usize)) as u16;
+            n += 1;
+        }
+        (out, n)
+    }
 }
 
 fn parse_position(line: &str) -> Option<Position> {
@@ -219,18 +236,28 @@ fn parse_position(line: &str) -> Option<Position> {
         score = -score;
         result = 1.0 - result;
     }
-    let view = |v: Color| {
-        let (mut out, mirror) = ([0; 32], mirrored(&board, v));
-        for (slot, sq) in out.iter_mut().zip(Squares(board.occ())) {
-            let (c, k) = board.piece_at(sq).expect("square is occupied");
-            *slot = feature(v, mirror, c, k, sq) as u16;
-        }
-        out
+    let seen = |v: Color, c: Color, k: Kind, sq: Square| feature(v, mirrored(&board, v), c, k, sq);
+    let (mut list, mut flip) = (Vec::with_capacity(32), 0);
+    for sq in Squares(board.occ()) {
+        let (c, k) = board.piece_at(sq)?;
+        let own = seen(board.stm, c, k, sq);
+        flip = (own ^ seen(!board.stm, c, k, sq)) % 64;
+        list.push((own % 64, own / 64));
+    }
+    list.sort_unstable();
+    let mut p = Position {
+        squares: 0,
+        pieces: [0; 16],
+        flip: flip as u8,
+        bucket: bucket(&board) as u8,
+        score: score / SCALE as f32,
+        result,
     };
-    let features = [view(board.stm), view(!board.stm)];
-    let pieces = board.occ().count_ones() as u8;
-    let bucket = bucket(&board) as u8;
-    Some(Position { features, pieces, bucket, score: score / SCALE as f32, result })
+    for (n, (sq, piece)) in list.into_iter().take(32).enumerate() {
+        p.squares |= 1 << sq;
+        p.pieces[n / 2] |= (piece as u8) << (4 * (n % 2));
+    }
+    Some(p)
 }
 
 /// Weights in one vector: features, feature biases, then for each bucket the
@@ -249,7 +276,8 @@ impl FloatNet {
         let h = self.h;
         let bias = FEATURES * h;
         let out = bias + h + p.bucket as usize * (4 * h + 2);
-        let feats = p.features.each_ref().map(|f| &f[..p.pieces as usize]);
+        let (feats, count) = p.features();
+        let feats = feats.each_ref().map(|f| &f[..count]);
         let mut acc = vec![0.0; 2 * h];
         for (half, feats) in acc.chunks_exact_mut(h).zip(feats) {
             half.copy_from_slice(&self.w[bias..bias + h]);
@@ -410,6 +438,31 @@ mod tests {
         let mut g = vec![0.0; FloatNet::size(h)];
         net.gradient(&p, &mut g);
         assert!(g[i].abs() < 0.02);
+    }
+
+    #[test]
+    fn small_positions_keep_their_features() {
+        for fen in [
+            "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+            "1k6/8/8/8/8/8/5p2/6K1 w - - 0 1",
+        ] {
+            let board = Board::from_fen(fen).unwrap();
+            let (found, n) = parse_position(&format!("{fen}|0|0")).unwrap().features();
+            for (view, found) in [board.stm, !board.stm].into_iter().zip(found) {
+                let mirror = mirrored(&board, view);
+                let mut want: Vec<u16> = Squares(board.occ())
+                    .map(|sq| {
+                        let (c, k) = board.piece_at(sq).unwrap();
+                        feature(view, mirror, c, k, sq) as u16
+                    })
+                    .collect();
+                let mut found = found[..n].to_vec();
+                want.sort_unstable();
+                found.sort_unstable();
+                assert_eq!(found, want, "{fen}");
+            }
+        }
     }
 
     #[test]
