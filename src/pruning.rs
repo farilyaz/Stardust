@@ -1,0 +1,129 @@
+//! Learned pruning: how much to reduce late moves and when to skip them.
+//!
+//! The weights change the hand-written rules, which all zeros leave alone.
+//! They are learned from game results, in `selfplay::learn_pruning`.
+use crate::controller::Context;
+
+pub const WEIGHTS: usize = 26;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Pruning(pub [f32; WEIGHTS]);
+
+impl Pruning {
+    pub const RULES: Pruning = Pruning([0.0; WEIGHTS]);
+
+    pub fn builtin() -> Self {
+        Self::parse(include_str!("../nets/stardust.prune")).expect("built-in pruning weights")
+    }
+
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let w: Vec<f32> = text.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        // Far outside anything learned, the limits below could overflow.
+        match <[f32; WEIGHTS]>::try_from(w) {
+            Ok(w) if w.iter().all(|x| x.abs() <= 100.0) => Ok(Pruning(w)),
+            _ => Err("invalid pruning weights".into()),
+        }
+    }
+
+    pub fn load(path: &str) -> Result<Self, String> {
+        Self::parse(&std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?)
+    }
+
+    pub fn text(&self) -> String {
+        self.0.map(|w| format!("{w:.3}")).join(" ") + "\n"
+    }
+
+    /// How many plies to reduce a late move, before limiting to the depth.
+    pub fn reduction(&self, c: &Context) -> i32 {
+        let w = &self.0;
+        let when = |b: bool, i: usize| if b { 0.2 * w[i] } else { 0.0 };
+        let change = 0.15 * w[0]
+            + 0.03 * w[1] * (c.depth as f32).ln() * (c.index as f32 + 1.0).ln()
+            + when(c.cut_node, 2)
+            + when(c.pv, 3)
+            + when(c.improving, 4)
+            + when(c.killer, 5)
+            + when(c.gives_check || c.in_check, 6)
+            + 0.15 * w[7] * c.history as f32 / 10_000.0
+            + 0.2 * w[8] * (c.margin as f32 / 400.0).clamp(-2.0, 2.0)
+            + 0.2 * w[9] * c.uncertainty as f32 / 200.0
+            + when(c.tt_capture, 10)
+            + when(!c.quiet, 11)
+            + when(!c.tt_move, 12);
+        (c.baseline() + change) as i32
+    }
+
+    /// Quiet moves after this many are skipped.
+    pub fn move_count(&self, depth: i32, improving: bool) -> i32 {
+        let w = &self.0;
+        let count = 3.0 + 0.6 * w[14] + (depth * depth) as f32 * (1.0 + 0.15 * w[15]);
+        (count / if improving { 1.0 } else { 2.0 }) as i32
+    }
+
+    /// Quiet moves are skipped if the score is this far below alpha.
+    pub fn futility(&self, depth: i32, uncertainty: i32) -> i32 {
+        let w = &self.0;
+        let margin = 90.0 + 15.0 * w[16] + (90.0 + 12.0 * w[17]) * depth as f32;
+        (margin + uncertainty as f32 * (1.0 + 0.3 * w[18])) as i32
+    }
+
+    /// Quiet moves with a worse history than this are skipped.
+    pub fn history(&self, depth: i32) -> i32 {
+        (-5000.0 + 700.0 * self.0[19]) as i32 * depth
+    }
+
+    /// Moves that lose more material than this are skipped.
+    pub fn exchange(&self, depth: i32, quiet: bool) -> i32 {
+        let limit = if quiet { -50.0 + 8.0 * self.0[20] } else { -90.0 + 12.0 * self.0[13] };
+        limit as i32 * depth
+    }
+
+    /// A position this far above beta is not searched.
+    pub fn winning(&self, depth: i32, uncertainty: i32) -> i32 {
+        let w = &self.0;
+        let margin = (75.0 + 9.0 * w[21]) * depth as f32;
+        (margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
+    }
+
+    /// A position this far below alpha only has its captures searched.
+    pub fn losing(&self, depth: i32, uncertainty: i32) -> i32 {
+        (220.0 + 25.0 * self.0[23]) as i32 * depth + uncertainty
+    }
+
+    /// Reduction after passing the move.
+    pub fn null(&self, depth: i32) -> i32 {
+        (3.0 + 0.3 * self.0[24] + depth as f32 * (0.25 + 0.04 * self.0[25])) as i32
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn zeros_are_the_rules() {
+        let p = Pruning::RULES;
+        for depth in 1..12 {
+            assert_eq!(p.move_count(depth, true), 3 + depth * depth);
+            assert_eq!(p.move_count(depth, false), (3 + depth * depth) / 2);
+            assert_eq!(p.futility(depth, 30), 120 + 90 * depth);
+            assert_eq!(p.history(depth), -5000 * depth);
+            assert_eq!(p.exchange(depth, true), -50 * depth);
+            assert_eq!(p.exchange(depth, false), -90 * depth);
+            assert_eq!(p.winning(depth, 31), 75 * depth + 15);
+            assert_eq!(p.losing(depth, 30), 220 * depth + 30);
+            assert_eq!(p.null(depth), 3 + depth / 4);
+            let c = Context { depth, index: 9, quiet: true, tt_move: true, ..Default::default() };
+            assert_eq!(p.reduction(&c), c.baseline() as i32);
+        }
+    }
+
+    #[test]
+    fn weights_survive_saving() {
+        let p = Pruning(std::array::from_fn(|i| i as f32 / 8.0));
+        assert_eq!(Pruning::parse(&p.text()), Ok(p));
+        assert!(Pruning::parse("1 2 3").is_err());
+        assert!(Pruning::parse(&"NaN ".repeat(WEIGHTS)).is_err());
+        Pruning::builtin();
+    }
+}

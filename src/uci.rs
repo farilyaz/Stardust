@@ -3,6 +3,7 @@ use crate::board::Board;
 use crate::controller::Controller;
 use crate::eval::Evaluator;
 use crate::nnue::Network;
+use crate::pruning::Pruning;
 use crate::search::{mate_in, Limits, Report, Searcher};
 use crate::types::Color;
 use std::io::{BufRead, Write};
@@ -71,6 +72,7 @@ pub fn run() {
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
                 say("option name ControllerFile type string default <empty>");
+                say("option name PruningFile type string default <empty>");
                 say("uciok");
             }
             "isready" => say("readyok"),
@@ -131,6 +133,12 @@ impl Uci {
                 Ok(())
             }
             "evalfile" => Network::load(value).map(|n| s.evaluator = Evaluator::Nnue(Arc::new(n))),
+            "pruningfile" => match value {
+                _ if unset => Ok(Pruning::builtin()),
+                "rules" => Ok(Pruning::RULES),
+                path => Pruning::load(path),
+            }
+            .map(|p| s.pruning = p),
             "controllerfile" if unset => {
                 s.controller = None;
                 Ok(())

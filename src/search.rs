@@ -4,6 +4,7 @@ use crate::clock::Instant;
 use crate::controller::{self, Context, Controller, Sample};
 use crate::eval::{Eval, Evaluator, MAX_EVAL};
 use crate::nnue::Accumulator;
+use crate::pruning::Pruning;
 use crate::tt::{Bound, Table};
 use crate::types::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -73,6 +74,7 @@ pub struct Searcher {
     helpers: Vec<Searcher>,
     pub evaluator: Evaluator,
     pub controller: Option<Arc<Controller>>,
+    pub pruning: Pruning,
     pub recorder: Option<Recorder>,
     pub stop: Arc<AtomicBool>,
     history: Box<[[[i32; 64]; 64]; 2]>,
@@ -134,6 +136,7 @@ impl Searcher {
             helpers: Vec::new(),
             evaluator,
             controller: None,
+            pruning: Pruning::builtin(),
             recorder: None,
             stop: Arc::new(AtomicBool::new(false)),
             history: Box::new([[[0; 64]; 64]; 2]),
@@ -204,6 +207,7 @@ impl Searcher {
             for h in &mut helpers {
                 h.evaluator = self.evaluator.clone();
                 h.controller = self.controller.clone();
+                h.pruning = self.pruning;
                 h.stop = done.clone();
                 let depth = limits.depth;
                 scope.spawn(move || {
@@ -459,11 +463,11 @@ impl Searcher {
 
         if !pv_node && !in_check && !is_mate(beta) && excluded.is_none() {
             // Margins widen with uncertainty: prune only when the score is trustworthy.
-            let margin = 75 * (depth - improving as i32) + eval.uncertainty / 2;
+            let margin = self.pruning.winning(depth - improving as i32, eval.uncertainty);
             if depth <= 7 && eval.score - margin >= beta {
                 return eval.score;
             }
-            if depth <= 3 && eval.score + 220 * depth + eval.uncertainty < alpha {
+            if depth <= 3 && eval.score + self.pruning.losing(depth, eval.uncertainty) < alpha {
                 let s = self.quiesce(board, alpha, beta, ply);
                 if s <= alpha {
                     return s;
@@ -476,7 +480,7 @@ impl Searcher {
                 && ply > 0
                 && board.has_pieces(board.stm)
             {
-                let r = 3 + depth / 4 + ((eval.score - beta) / 200).min(3);
+                let r = self.pruning.null(depth) + ((eval.score - beta) / 200).min(3);
                 let mut next = *board;
                 next.make_null();
                 self.places[ply] = NO_PLACE;
@@ -520,21 +524,21 @@ impl Searcher {
 
             if ply > 0 && best > -MATE_BOUND && !in_check && !gives_check {
                 if quiet {
-                    let count = (3 + depth * depth) / if improving { 1 } else { 2 };
+                    let count = self.pruning.move_count(depth, improving);
                     if depth <= 6 && index as i32 > count {
                         continue;
                     }
                     if depth <= 6
                         && !pv_node
-                        && eval.score + 90 + 90 * depth + eval.uncertainty <= alpha
+                        && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha
                     {
                         continue;
                     }
                 }
-                if quiet && depth <= 4 && history < -5000 * depth {
+                if quiet && depth <= 4 && history < self.pruning.history(depth) {
                     continue;
                 }
-                let limit = if quiet { -50 * depth } else { -90 * depth };
+                let limit = self.pruning.exchange(depth, quiet);
                 if depth <= 6 && !board.see_ge(m, limit) {
                     continue;
                 }
@@ -598,7 +602,7 @@ impl Searcher {
                     self.record(&ctx, &next, alpha, new_depth, ply);
                     r = match &self.controller {
                         Some(c) if depth >= controller::MIN_DEPTH => c.reduction(&ctx),
-                        _ => ctx.baseline() as i32,
+                        _ => self.pruning.reduction(&ctx),
                     }
                     .clamp(0, new_depth - 1);
                 }
