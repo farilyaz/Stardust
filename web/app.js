@@ -361,11 +361,11 @@ const VERDICT = {
   brilliant: 'is brilliant!', great: 'is a great move!', best: 'is the best move.', excellent: 'is excellent.', good: 'is good.',
   book: 'is a book move.', inaccuracy: 'is an inaccuracy.', mistake: 'is a mistake.', miss: 'misses a chance.', blunder: 'is a blunder.',
 };
-// The ghost gives a little shake whenever it has something new to say.
+// The mascot gives a little shake whenever it has something new to say.
 function wobble() {
   if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
   const at = (x, r, s = 1) => ({ transform: `translateX(${x}px) rotate(${r}deg) scale(${s})` });
-  $('ghost')?.animate([at(0, 0), at(-4, -9, 1.06), at(4, 8, 1.08), at(-3, -6, 1.05), at(2, 4, 1.02), at(0, 0)], { duration: 520, easing: 'ease-out' });
+  $('mascot')?.animate([at(0, 0), at(-4, -9, 1.06), at(4, 8, 1.08), at(-3, -6, 1.05), at(2, 4, 1.02), at(0, 0)], { duration: 520, easing: 'ease-out' });
 }
 function say(text) { speech = text; drawSpeech(); }
 function drawSpeech() {
