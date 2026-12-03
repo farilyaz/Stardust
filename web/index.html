@@ -4,12 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Stardust</title>
-  <link rel="icon" type="image/png" href="/mascot.png">
+  <link rel="icon" type="image/png" href="/icon-light.png" media="(prefers-color-scheme: light)">
+  <link rel="icon" type="image/png" href="/icon-dark.png" media="(prefers-color-scheme: dark)">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header><div class="inner">
-    <div class="left"><a class="brand" href="#play"><img src="/mascot.png" alt="">Stardust</a>
+    <div class="left"><a class="brand" href="#play"><img src="/logo.png" alt="">Stardust</a>
     <a class="tab" id="tabPlay" href="#play">Play</a>
     <a class="tab" id="tabArena" href="#arena">Arena</a></div>
     <nav>
@@ -25,7 +26,7 @@
       <div class="player" id="bottomPlayer"></div>
     </section>
     <aside>
-      <div class="coach"><img src="/mascot.png" alt="Stardust"><div id="speech" aria-live="polite"></div></div>
+      <div class="coach"><img src="/logo.png" alt="Stardust"><div id="speech" aria-live="polite"></div></div>
       <div id="reviewPane" hidden>
         <svg id="graph" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evaluation graph"></svg>
         <div class="tabs" role="tablist">
@@ -117,7 +118,7 @@
   </dialog>
   <dialog id="about" aria-label="About Stardust" tabindex="-1" autofocus>
     <button class="close" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-    <img src="/mascot.png" alt="" class="hero">
+    <img src="/logo.png" alt="" class="hero">
     <h2>About Stardust</h2>
     <p>I made Stardust to be better than Stockfish, Reckless, Leela and all the others. That's the goal, and it isn't there yet.</p>
     <p>It's written from scratch in Rust, with no libraries. Instead of copying how the top engines search, I'm teaching it to decide for itself which moves deserve a deeper look.</p>

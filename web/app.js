@@ -247,7 +247,7 @@ const stats = c => {
   const acc = accuracy(evals, game.moves.length, c);
   return { acc, rating: ratingFor(acc, moves) };
 };
-const avatar = bot => `<img class="pfp" src="${bot ? '/mascot.png' : '/player.jpg'}" alt="">`;
+const avatar = bot => `<img class="pfp" src="${bot ? '/logo.png' : '/player.jpg'}" alt="">`;
 function drawPlayers() {
   const bottom = flipped ? 'b' : 'w', mine = game?.color ?? 'w';
   for (const [id, c] of [['topPlayer', bottom === 'w' ? 'b' : 'w'], ['bottomPlayer', bottom]]) {

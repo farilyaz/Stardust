@@ -123,8 +123,10 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         }
         ("GET", "/player.jpg") => ok("image/jpeg", &include_bytes!("../web/player.jpg")[..]),
         ("GET", "/stockfish.png") => ok("image/png", &include_bytes!("../web/stockfish.png")[..]),
-        ("GET", "/mascot.png" | "/favicon.ico") => {
-            ok("image/png", &include_bytes!("../web/mascot.png")[..])
+        ("GET", "/logo.png") => ok("image/png", &include_bytes!("../web/logo.png")[..]),
+        ("GET", "/icon-light.png") => ok("image/png", &include_bytes!("../web/icon-light.png")[..]),
+        ("GET", "/icon-dark.png" | "/favicon.ico") => {
+            ok("image/png", &include_bytes!("../web/icon-dark.png")[..])
         }
         ("GET", "/ask.js") => ok("text/javascript; charset=utf-8", include_str!("../web/ask.js")),
         ("GET", "/host.js") => ok("text/javascript; charset=utf-8", "export const LOCAL = true;\n"),

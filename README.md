@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="assets/stardust-mascot.png" alt="Stardust's purple star mascot wearing a chess crown" width="220">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/stardust-logo-white.png">
+    <img src="assets/stardust-logo-black.png" alt="Stardust's logo, a spiral galaxy" width="220">
+  </picture>
 </p>
 
 <h1 align="center">Stardust</h1>
