@@ -54,14 +54,15 @@ Measured on an Apple M2. All matches are paired games of fixed length, and margi
 
 | Match | Settings | Games | Elo |
 |---|---|---|---|
-| Network vs hand-written evaluation | 50 ms/move | 300 | +360 ± 50 |
+| Current network vs the previous one | 50 ms/move | 400 | +55 ± 27 |
+| Previous network vs hand-written evaluation | 50 ms/move | 300 | +360 ± 50 |
 | 4 threads vs 1 | 100 ms/move | 120 | +195 ± 50 |
 | Search controller vs formula | 50 ms/move | 800 | +4 ± 17 |
 | Earlier controller design vs formula | 50 ms/move | 1600 | −2 ± 12 |
-| vs Stockfish 19 limited to 2400 | 200 ms/move | 100 | +531 ± 228 |
-| vs Stockfish 19 limited to 2700 | 200 ms/move | 100 | +258 ± 77 |
-| vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −96 ± 51 |
-| vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −241 ± 62 |
+| Previous network vs Stockfish 19 limited to 2400 | 200 ms/move | 100 | +531 ± 228 |
+| Previous network vs Stockfish 19 limited to 2700 | 200 ms/move | 100 | +258 ± 77 |
+| Previous network vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −96 ± 51 |
+| Previous network vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −241 ± 62 |
 
 The Stockfish results put Stardust near **2900 on Stockfish's `UCI_Elo` scale**, on one thread. This is approximate: that scale was not set at such fast time controls and is not a human or rating-list rating. Full-strength Stockfish is far stronger. The controller rows are the best of several settings tried (the second was a fresh test of a setting picked by an earlier one), and none showed a gain outside the margin. Stockfish is only an opponent; nothing in Stardust is trained on its games or evaluations.
 
