@@ -20,7 +20,7 @@ const ICON = {
   custom: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>',
 };
 const svg = key => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[key]}</svg>`;
-const THEMES = [['nebula', 'Nebula'], ['forest', 'Green'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
+const THEMES = [['news', 'News'], ['forest', 'Green'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
 const SIDES = [['w', 'White'], ['r', 'Random'], ['b', 'Black']];
 const $ = id => document.getElementById(id);
 const load = (key, fallback) => {
@@ -30,7 +30,9 @@ const save = (key, value) => {
   try { localStorage.setItem('stardust.' + key, JSON.stringify(value)); } catch { /* storage is optional */ }
 };
 
-const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'nebula', sound: true, eval: true, ...load('prefs', {}) };
+const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'news', sound: true, eval: true, ...load('prefs', {}) };
+// Themes that no longer exist fall back on the first one.
+if (!THEMES.some(([id]) => id === prefs.theme)) prefs.theme = THEMES[0][0];
 let game = null;      // { moves, color, side, time, clocks, result }
 let state = null;     // latest server view of the game
 let view = 0;         // position being shown
@@ -247,7 +249,7 @@ const stats = c => {
   const acc = accuracy(evals, game.moves.length, c);
   return { acc, rating: ratingFor(acc, moves) };
 };
-const avatar = bot => `<img class="pfp" src="${bot ? '/logo.png' : '/player.jpg'}" alt="">`;
+const avatar = bot => `<img class="pfp" src="${bot ? '/avatar.png' : '/player.jpg'}" alt="">`;
 function drawPlayers() {
   const bottom = flipped ? 'b' : 'w', mine = game?.color ?? 'w';
   for (const [id, c] of [['topPlayer', bottom === 'w' ? 'b' : 'w'], ['bottomPlayer', bottom]]) {
@@ -403,8 +405,8 @@ function drawReview() {
   if (!review) return;
   const n = game.moves.length, X = i => i / n * 100, Y = i => 100 - winChance(evals.get(i));
   const curve = Array.from({ length: n + 1 }, (_, i) => `${X(i)},${Y(i)}`).join(' ');
-  $('graph').innerHTML = `<polygon points="0,100 ${curve} 100,100" fill="#f1eef6"/><path d="M0 50H100" stroke="#8d8896" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>
-    <path d="M${X(line ? line.own.base : view)} 0V100" stroke="var(--accent)" stroke-width="2" vector-effect="non-scaling-stroke"/>` +
+  $('graph').innerHTML = `<polygon points="0,100 ${curve} 100,100" fill="#e9e5da"/><path d="M0 50H100" stroke="#8d8896" stroke-width="1" vector-effect="non-scaling-stroke" opacity=".6"/>
+    <path d="M${X(line ? line.own.base : view)} 0V100" stroke="#c8453b" stroke-width="2" vector-effect="non-scaling-stroke"/>` +
     review.grades.map((g, i) => ['brilliant', 'great', 'mistake', 'miss', 'blunder'].includes(g)
       ? `<path d="M${X(i + 1)} ${Math.max(4, Math.min(96, Y(i + 1)))}h0" stroke="${GRADES[g][1]}" stroke-width="7" stroke-linecap="round" vector-effect="non-scaling-stroke"/>` : '').join('');
   $('report').innerHTML = table();
@@ -489,7 +491,7 @@ function stars() {
   box.className = 'burst';
   for (let i = 0; i < 46; i++) {
     const a = Math.random() * Math.PI * 2, d = 120 + Math.random() * 340;
-    box.innerHTML += `<i style="--x:${Math.cos(a) * d}px;--y:${Math.sin(a) * d}px;--r:${Math.random() * 540}deg;--s:${8 + Math.random() * 14}px;animation-delay:${Math.random() * 200}ms;background:${['#c4a7ff', '#8b5cf6', '#fff', '#ffd64a'][i % 4]}"></i>`;
+    box.innerHTML += `<i style="--x:${Math.cos(a) * d}px;--y:${Math.sin(a) * d}px;--r:${Math.random() * 540}deg;--s:${8 + Math.random() * 14}px;animation-delay:${Math.random() * 200}ms;background:${['#fff', '#e9e5da', '#a8a49a', '#6f6c66'][i % 4]}"></i>`;
   }
   // Dialogs sit in the top layer, so the stars go inside it.
   $('result').append(box);
