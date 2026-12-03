@@ -363,7 +363,7 @@ impl Searcher {
 
     fn follow_slot(&self, ply: usize, back: usize, place: usize) -> Option<usize> {
         let before = *self.places.get(ply.checked_sub(back)?)?;
-        (before != NO_PLACE).then_some(((back - 1) * PLACES + before) * PLACES + place)
+        (before != NO_PLACE).then(|| ((back - 1) * PLACES + before) * PLACES + place)
     }
 
     /// Everything known about how well a quiet move has done.
