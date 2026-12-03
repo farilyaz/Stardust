@@ -20,7 +20,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   gen-positions       NNUE data: --out --games --nodes --threads --seed --net
   gen-decisions       controller data: as above, plus --rate
   train-nnue          --data --out --hidden --epochs --threads
-  train-controller    --data --out --epochs --threads
+  train-controller    --data --out --epochs --threads --penalty
                       (--net classic is the hand-written evaluation)
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
                       --a-net --a-controller --b-net --b-controller
@@ -140,6 +140,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             &o.text("out", "stardust.ctrl"),
             o.get("epochs", 10)?,
             threads,
+            o.get("penalty", 1000.0)?,
         ),
         "versus" => {
             let spec = |name: &str| {

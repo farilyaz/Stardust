@@ -1,7 +1,7 @@
 //! Trainers. Plain CPU code with hand-written gradients, so the whole engine
 //! builds and trains with nothing but a Rust toolchain.
 use crate::board::Board;
-use crate::controller::{Controller, HIDDEN, INPUTS};
+use crate::controller::{Controller, HIDDEN, INPUTS, OPTIONS, OUTPUTS};
 use crate::nnue::{bucket, feature, mirrored, Network, BUCKETS, FEATURES, QA, QB, SCALE};
 use crate::selfplay::SAMPLE_BYTES;
 use crate::types::*;
@@ -77,86 +77,122 @@ fn read(path: &str) -> Result<Vec<u8>, String> {
 
 // ---- Controller ----
 
-/// Features, label and the slot of the usual log-odds.
-type Decision = ([f32; INPUTS], f32, usize);
+/// Features, the option tried, the work it took, the pawns it missed and how
+/// much the work counts. Saving half of a large search beats half of a tiny one.
+type Trial = ([f32; INPUTS], usize, f32, f32, f32);
 
-fn controller_gradient(c: &Controller, (x, y, _): &Decision, g: &mut [f32]) -> f32 {
-    let z = c.logit(x);
-    let d = sigmoid(z) - y;
-    let (bias, out) = (INPUTS * HIDDEN, INPUTS * HIDDEN + HIDDEN);
-    g[out + HIDDEN] += d;
-    for h in 0..HIDDEN {
-        let row = h * INPUTS;
-        let a: f32 = (0..INPUTS).map(|i| c.w[row + i] * x[i]).sum::<f32>() + c.w[bias + h];
-        if a > 0.0 {
-            g[out + h] += d * a;
-            let back = d * c.w[out + h];
-            g[bias + h] += back;
-            for i in 0..INPUTS {
-                g[row + i] += back * x[i];
+/// Misses are rare, so their loss would otherwise hardly count.
+const RISK_LOSS: f32 = 20.0;
+
+fn controller_gradient(c: &Controller, trial: &Trial, g: &mut [f32]) -> f32 {
+    let (x, option, work, missed, weight) = trial;
+    let hidden = c.hidden(x);
+    let (w, z) = (c.output(&hidden, 2 * option), c.output(&hidden, 2 * option + 1));
+    let risk = missed.min(1.0);
+    let bias = INPUTS * HIDDEN;
+    for (i, d) in
+        [(2 * option, weight * (w - work)), (2 * option + 1, RISK_LOSS * (sigmoid(z) - risk))]
+    {
+        let out = bias + HIDDEN + i * (HIDDEN + 1);
+        g[out + HIDDEN] += d;
+        for (h, &a) in hidden.iter().enumerate() {
+            if a > 0.0 {
+                g[out + h] += d * a;
+                let back = d * c.w[out + h];
+                g[bias + h] += back;
+                for i in 0..INPUTS {
+                    g[h * INPUTS + i] += back * x[i];
+                }
             }
         }
     }
-    z.max(0.0) - z * y + (-z.abs()).exp().ln_1p()
+    let log_loss = z.max(0.0) - z * risk + (-z.abs()).exp().ln_1p();
+    weight * (w - work) * (w - work) / 2.0 + RISK_LOSS * log_loss
 }
 
+/// `penalty` is how many full searches it is worth to avoid missing a pawn.
 pub fn train_controller(
     data: &str,
     output: &str,
     epochs: usize,
     threads: usize,
+    penalty: f32,
 ) -> Result<(), String> {
     let bytes = read(data)?;
-    let mut rows: Vec<Decision> = bytes
-        .chunks_exact(SAMPLE_BYTES)
-        .map(|row| {
-            let mut v = row.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
-            let x = std::array::from_fn(|_| v.next().unwrap());
-            let slot = v.next().unwrap() as usize;
-            (x, v.next().unwrap(), slot)
-        })
-        .collect();
+    let mut rows: Vec<Trial> = Vec::with_capacity(bytes.len() / SAMPLE_BYTES);
+    let mut tally = [[0.0f64; 4]; OPTIONS.len()];
+    for row in bytes.chunks_exact(SAMPLE_BYTES) {
+        let mut v = row.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap()));
+        let x = std::array::from_fn(|_| v.next().unwrap());
+        let option = v.next().unwrap() as usize;
+        let (work, missed) = (v.next().unwrap(), v.next().unwrap());
+        let t = tally.get_mut(option).ok_or("bad sample")?;
+        let hit = f64::from(missed > 0.0);
+        for (t, x) in t.iter_mut().zip([1.0, work as f64, hit, missed as f64]) {
+            *t += x;
+        }
+        let size = v.next().unwrap().min(5000.0);
+        rows.push((x, option, work, missed, size));
+    }
     if rows.len() < 100 {
         return Err("not enough samples".into());
+    }
+    let mean = rows.iter().map(|r| r.4 as f64).sum::<f64>() / rows.len() as f64;
+    rows.iter_mut().for_each(|r| r.4 /= mean as f32);
+    println!("{} samples, {mean:.0} nodes each", rows.len());
+    for (change, [n, work, hits, missed]) in OPTIONS.iter().zip(tally) {
+        println!(
+            "reduction {change:+}: work {:.3}, misses {:.3}%, pawns missed {:.5}",
+            work / n,
+            100.0 * hits / n,
+            missed / n
+        );
     }
     let mut rng = Rng(1);
     // Split by game order, so one game never lands on both sides.
     let held_out = rows.len() / 10;
     let (test, train) = rows.split_at_mut(held_out);
-    let rate = train.iter().map(|r| r.1).sum::<f32>() / train.len() as f32;
-    let entropy = -(rate * rate.ln() + (1.0 - rate) * (1.0 - rate).ln());
-    println!("{} samples, {:.2}% change the decision", train.len() + test.len(), rate * 100.0);
-    println!("loss to beat (constant guess): {entropy:.4}");
-
     let n = Controller::weight_count();
     let mut w: Vec<f32> = (0..n).map(|_| (rng.unit() - 0.5) * 0.5).collect();
-    w[n - 1] = (rate / (1.0 - rate)).ln();
+    for i in (1..OUTPUTS).step_by(2) {
+        w[INPUTS * HIDDEN + HIDDEN + i * (HIDDEN + 1) + HIDDEN] = -5.0;
+    }
+    w.push(penalty);
     let mut c = Controller { w };
     let mut adam = Adam::new(n);
     for epoch in 1..=epochs {
         shuffle(train, &mut rng);
-        let lr = 0.003 * (1.0 - 0.9 * (epoch - 1) as f32 / epochs as f32);
-        for batch in train.chunks(512) {
+        let lr = 0.002 * (1.0 - 0.95 * (epoch - 1) as f32 / epochs as f32);
+        for batch in train.chunks(1024) {
             let (g, _) = batch_gradient(batch, n, 1, |s, g| controller_gradient(&c, s, g));
-            adam.step(&mut c.w, &g, lr);
+            adam.step(&mut c.w[..n], &g, lr);
         }
         let (_, loss) = batch_gradient(test, n, threads, |s, g| controller_gradient(&c, s, g));
         println!("epoch {epoch}: held-out loss {loss:.4}");
     }
-    // The average log-odds for each depth and move count. Rare slots fall back
-    // on the overall average.
-    let size = Controller::table_size();
-    let (mut sum, mut count) = (vec![0.0f64; size], vec![0.0f64; size]);
-    let mut all = 0.0f64;
-    for (x, _, slot) in train.iter() {
-        let z = c.logit(x) as f64;
-        let i = slot.checked_sub(n).filter(|&i| i < size).ok_or("bad sample")?;
-        sum[i] += z;
-        count[i] += 1.0;
-        all += z;
+    // On held-out trials of the option it would pick, the cost it would pay,
+    // and what always following the formula pays.
+    let (mut chosen, mut usual) = ([(0.0f64, 0usize); OPTIONS.len()], (0.0f64, 0usize));
+    for (x, option, work, missed, weight) in test.iter() {
+        let y = weight * work + penalty * missed.min(1.0);
+        let hidden = c.hidden(x);
+        let cost = |o| c.cost(&hidden, o);
+        let best = (1..OPTIONS.len()).fold(0, |b, o| if cost(o) < cost(b) { o } else { b });
+        if best == *option {
+            chosen[best] = (chosen[best].0 + y as f64, chosen[best].1 + 1);
+        }
+        if *option == 0 {
+            usual = (usual.0 + y as f64, usual.1 + 1);
+        }
     }
-    let all = all / train.len() as f64;
-    c.w.extend((0..size).map(|i| ((sum[i] + all * 50.0) / (count[i] + 50.0)) as f32));
+    let sum: f64 = chosen.iter().map(|c| c.0).sum();
+    let count: usize = chosen.iter().map(|c| c.1).sum();
+    println!(
+        "held-out cost {:.4} (formula {:.4}); picks {:?}",
+        sum / count.max(1) as f64,
+        usual.0 / usual.1.max(1) as f64,
+        chosen.map(|c| c.1)
+    );
     let c = Controller::new(c.w)?;
     std::fs::write(output, c.to_bytes()).map_err(|e| format!("{output}: {e}"))
 }
@@ -352,7 +388,7 @@ mod tests {
     fn controller_gradient_is_correct() {
         let mut rng = Rng(5);
         let w: Vec<f32> = (0..Controller::weight_count()).map(|_| rng.unit() - 0.5).collect();
-        let sample = (std::array::from_fn(|_| rng.unit()), 1.0, 0);
+        let sample = (std::array::from_fn(|_| rng.unit()), 2, 1.0, 0.4, 1.5);
         check(&w, |w, g| controller_gradient(&Controller { w: w.to_vec() }, &sample, g), 1);
     }
 

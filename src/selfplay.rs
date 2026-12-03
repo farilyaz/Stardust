@@ -162,8 +162,8 @@ pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
     )
 }
 
-/// Writes controller samples: the features, the slot of the usual log-odds,
-/// then the label, as f32.
+/// Writes controller samples: the features, the option tried, the work it took
+/// what it missed and the size of the full search, as f32.
 pub fn generate_decisions(o: &DataOptions, rate: usize) -> std::io::Result<()> {
     data_games(
         o,
@@ -174,8 +174,8 @@ pub fn generate_decisions(o: &DataOptions, rate: usize) -> std::io::Result<()> {
         },
         |out, s, _, _| {
             let samples = std::mem::take(&mut s.recorder.as_mut().expect("recorder").samples);
-            for Sample { features, slot, changed } in &samples {
-                for x in features.iter().chain([&(*slot as f32), &f32::from(*changed)]) {
+            for Sample { features, option, work, missed, size } in &samples {
+                for x in features.iter().chain([&(*option as f32), work, missed, size]) {
                     out.write_all(&x.to_le_bytes())?;
                 }
             }
@@ -186,7 +186,7 @@ pub fn generate_decisions(o: &DataOptions, rate: usize) -> std::io::Result<()> {
     )
 }
 
-pub const SAMPLE_BYTES: usize = (INPUTS + 2) * 4;
+pub const SAMPLE_BYTES: usize = (INPUTS + 4) * 4;
 
 pub struct Player {
     pub evaluator: Evaluator,

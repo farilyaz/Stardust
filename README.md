@@ -31,7 +31,7 @@ Then open <http://localhost:8080>. Right-drag draws planning arrows (Shift and A
 - **Board:** bitboards, magic sliders and fully legal move generation, checked against published perft counts. Standard chess and Chess960.
 - **Evaluation:** an NNUE network trained on Stardust's own games, built into the program. `EvalFile` loads another one, or `classic` for the hand-written evaluation. Both return a score *and an uncertainty*. Pruning margins widen when the score is less certain.
 - **Search:** alpha-beta (principal variation search) with a transposition table, quiescence, the usual pruning and multiple threads (`Threads` option).
-- **Search controller:** the experiment at the heart of Stardust. Instead of a fixed formula, a tiny network (`ControllerFile` option) can decide how deeply to search late moves. It corrects the usual formula, learning from logged cases where a full-depth search did or did not change the decision. It is off by default because it has not yet made the engine stronger.
+- **Search controller:** the experiment at the heart of Stardust. Instead of a fixed formula, a tiny network (`ControllerFile` option) can decide how deeply to search late moves. It adjusts the usual formula, trained on reductions that were tried against a full search: how much work each saved, and what it missed. The trained weights are in `nets/stardust.ctrl`. It is off by default because it has not yet made the engine stronger.
 
 ## Strength
 
@@ -41,13 +41,14 @@ Measured on an Apple M2. All matches are paired games of fixed length, and margi
 |---|---|---|---|
 | Network vs hand-written evaluation | 50 ms/move | 300 | +360 ± 50 |
 | 4 threads vs 1 | 100 ms/move | 120 | +195 ± 50 |
-| Search controller vs none | 50 ms/move | 1200 | −11 ± 15 |
+| Search controller vs formula | 50 ms/move | 800 | +4 ± 17 |
+| Earlier controller design vs formula | 50 ms/move | 1600 | −2 ± 12 |
 | vs Stockfish 19 limited to 2400 | 200 ms/move | 100 | +531 ± 228 |
 | vs Stockfish 19 limited to 2700 | 200 ms/move | 100 | +258 ± 77 |
 | vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −96 ± 51 |
 | vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −241 ± 62 |
 
-The Stockfish results put Stardust near **2900 on Stockfish's `UCI_Elo` scale**, on one thread. This is approximate: that scale was not set at such fast time controls and is not a human or rating-list rating. Full-strength Stockfish is far stronger. Stockfish is only an opponent; nothing in Stardust is trained on its games or evaluations.
+The Stockfish results put Stardust near **2900 on Stockfish's `UCI_Elo` scale**, on one thread. This is approximate: that scale was not set at such fast time controls and is not a human or rating-list rating. Full-strength Stockfish is far stronger. The controller rows are the best of several settings tried (the second was a fresh test of a setting picked by an earlier one), and none showed a gain outside the margin. Stockfish is only an opponent; nothing in Stardust is trained on its games or evaluations.
 
 ## Arena
 

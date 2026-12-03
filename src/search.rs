@@ -1,6 +1,6 @@
 //! Iterative-deepening principal variation search.
 use crate::board::Board;
-use crate::controller::{self, Context, Controller, Decision, Sample};
+use crate::controller::{self, Context, Controller, Sample};
 use crate::eval::{Eval, Evaluator, MAX_EVAL};
 use crate::nnue::Accumulator;
 use crate::tt::{Bound, Table};
@@ -592,19 +592,11 @@ impl Searcher {
                         uncertainty: eval.uncertainty,
                     };
                     self.record(&ctx, &next, alpha, new_depth, ply);
-                    let decision = match &self.controller {
-                        Some(c) if depth >= controller::MIN_DEPTH => c.decide(&ctx),
-                        _ => Decision::Reduce(ctx.baseline() as i32),
-                    };
-                    r = match decision {
-                        Decision::Reduce(r) => r.clamp(0, new_depth - 1),
-                        Decision::Skip if ply > 0 && best > -MATE_BOUND => {
-                            self.keys.pop();
-                            index += 1;
-                            continue;
-                        }
-                        Decision::Skip => new_depth - 1,
-                    };
+                    r = match &self.controller {
+                        Some(c) if depth >= controller::MIN_DEPTH => c.reduction(&ctx),
+                        _ => ctx.baseline() as i32,
+                    }
+                    .clamp(0, new_depth - 1);
                 }
                 s = -self.negamax(&next, -alpha - 1, -alpha, new_depth - r, ply + 1, true);
                 if s > alpha && r > 0 {
@@ -670,6 +662,8 @@ impl Searcher {
     }
 
     /// Occasionally searches a move to full depth to learn what it was worth.
+    /// Tries one reduction, picked at random, then the full search. Trying
+    /// several would let each profit from what the last left in the table.
     fn record(&mut self, ctx: &Context, next: &Board, alpha: i32, depth: i32, ply: usize) {
         if self.shadow || ctx.depth < controller::MIN_DEPTH || is_mate(alpha) {
             return;
@@ -678,14 +672,33 @@ impl Searcher {
         if rec.rng.below(rec.rate) != 0 {
             return;
         }
+        let option = rec.rng.below(controller::OPTIONS.len());
+        let r = (ctx.baseline() as i32 + controller::OPTIONS[option]).clamp(0, depth - 1);
         self.shadow = true;
-        let s = -self.negamax(next, -alpha - 1, -alpha, depth, ply + 1, !ctx.cut_node);
-        self.shadow = false;
-        if !self.aborted {
-            let sample =
-                Sample { features: ctx.features(), slot: ctx.usual_slot(), changed: s > alpha };
-            self.recorder.as_mut().expect("recorder is set").samples.push(sample);
+        let start = self.nodes;
+        let mut reduced = None;
+        if r > 0 {
+            reduced = Some(-self.negamax(next, -alpha - 1, -alpha, depth - r, ply + 1, true));
         }
+        let middle = self.nodes;
+        // The search that follows a reduction, or that replaces one.
+        let cut = if r > 0 { !ctx.cut_node } else { true };
+        let s = -self.negamax(next, -alpha - 1, -alpha, depth, ply + 1, cut);
+        self.shadow = false;
+        if self.aborted {
+            return;
+        }
+        let full = (self.nodes - middle).max(1) as f32;
+        let tried = (middle - start) as f32 / full;
+        let (work, missed) = match reduced {
+            None => (1.0, 0.0),
+            Some(x) if x > alpha => (1.0 + tried, 0.0),
+            Some(_) if s > alpha => (tried, ((s - alpha) as f32 / 100.0).min(3.0)),
+            Some(_) => (tried, 0.0),
+        };
+        let work = work.min(4.0);
+        let sample = Sample { features: ctx.features(), option, work, missed, size: full };
+        self.recorder.as_mut().expect("recorder is set").samples.push(sample);
     }
 
     fn reward(&mut self, board: &Board, ply: usize, m: Move, tried: &[Move], depth: i32) {
