@@ -20,7 +20,7 @@ const ICON = {
   custom: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>',
 };
 const svg = key => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[key]}</svg>`;
-const THEMES = [['news', 'News'], ['forest', 'Green'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
+const THEMES = [['dither', 'Grain'], ['phosphor', 'Phosphor'], ['onebit', '1-bit'], ['news', 'News'], ['forest', 'Green'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
 const SIDES = [['w', 'White'], ['r', 'Random'], ['b', 'Black']];
 const $ = id => document.getElementById(id);
 const load = (key, fallback) => {
@@ -30,7 +30,7 @@ const save = (key, value) => {
   try { localStorage.setItem('stardust.' + key, JSON.stringify(value)); } catch { /* storage is optional */ }
 };
 
-const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'news', sound: true, eval: true, ...load('prefs', {}) };
+const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'dither', sound: true, eval: true, ...load('prefs', {}) };
 // Themes that no longer exist fall back on the first one.
 if (!THEMES.some(([id]) => id === prefs.theme)) prefs.theme = THEMES[0][0];
 let game = null;      // { moves, color, side, time, clocks, result }
