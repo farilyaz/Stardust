@@ -77,7 +77,12 @@ pub struct Searcher {
     pub pruning: Pruning,
     pub recorder: Option<Recorder>,
     pub stop: Arc<AtomicBool>,
+    /// Set while thinking on the opponent's time: time limits wait until it clears.
+    pub ponder: Arc<AtomicBool>,
+    pondering: bool,
     history: Box<[[[i32; 64]; 64]; 2]>,
+    /// How well captures have done, by moving piece, target square and victim.
+    captures: Vec<i16>,
     /// How well a move follows the one played one or two plies earlier.
     follow: Vec<i16>,
     /// How far static scores have been off, by pawn structure.
@@ -139,7 +144,10 @@ impl Searcher {
             pruning: Pruning::builtin(),
             recorder: None,
             stop: Arc::new(AtomicBool::new(false)),
+            ponder: Arc::new(AtomicBool::new(false)),
+            pondering: false,
             history: Box::new([[[0; 64]; 64]; 2]),
+            captures: vec![0; PLACES * 6],
             follow: vec![0; 2 * PLACES * PLACES],
             correction: vec![[0; 2]; CORRECTION_SIZE],
             killers: [[Move::NONE; 2]; MAX_PLY + 2],
@@ -169,6 +177,7 @@ impl Searcher {
 
     fn clear_history(&mut self) {
         *self.history = [[[0; 64]; 64]; 2];
+        self.captures.fill(0);
         self.follow.fill(0);
         self.correction.fill([0; 2]);
     }
@@ -230,6 +239,7 @@ impl Searcher {
         mut info: impl FnMut(&Report),
     ) -> Report {
         self.start = Instant::now();
+        self.pondering = self.ponder.load(Ordering::Relaxed);
         self.limits = limits;
         self.nodes = 0;
         self.seldepth = 0;
@@ -248,6 +258,7 @@ impl Searcher {
         let Some(&first) = board.legal_moves().first() else { return report };
         report.best = first;
         let max_depth = self.limits.depth.unwrap_or(100).clamp(1, 100);
+        let (mut stable, mut best_before, mut last_score) = (0usize, Move::NONE, 0);
         for depth in 1..=max_depth {
             self.root_depth = depth;
             let score = self.aspiration(board, depth, report.score);
@@ -268,7 +279,20 @@ impl Searcher {
                 break;
             }
             info(&report);
-            if self.limits.soft.is_some_and(|t| report.time >= t * 3 / 5) {
+            // With a clock, spend less when the best move keeps its place and
+            // more when it changes or the score drops.
+            let (clock, soft) = (self.limits.soft != self.limits.hard, self.limits.soft);
+            stable = if Some(best_before) == report.pv.first().copied() { stable + 1 } else { 0 };
+            best_before = report.best;
+            let mut scale = 1.0;
+            if clock && depth >= 6 {
+                scale = [1.6, 1.25, 1.0, 0.85, 0.75][stable.min(4)];
+                scale *= 1.0 + ((last_score - report.score) as f64 / 100.0).clamp(0.0, 0.6);
+            }
+            last_score = report.score;
+            self.check_ponder();
+            let elapsed = self.start.elapsed().as_secs_f64();
+            if !self.pondering && soft.is_some_and(|t| elapsed >= t.as_secs_f64() * 0.6 * scale) {
                 break;
             }
             if is_mate(score) && MATE - score.abs() <= depth / 2 && self.limits.depth.is_none() {
@@ -314,10 +338,21 @@ impl Searcher {
             return;
         }
         let out_of_nodes = self.limits.nodes.is_some_and(|n| self.nodes >= n);
+        if self.nodes & 1023 == 0 {
+            self.check_ponder();
+        }
         let out_of_time = self.nodes & 1023 == 0
             && (self.stop.load(Ordering::Relaxed)
-                || self.limits.hard.is_some_and(|t| self.start.elapsed() >= t));
+                || !self.pondering && self.limits.hard.is_some_and(|t| self.start.elapsed() >= t));
         self.aborted = out_of_nodes || out_of_time;
+    }
+
+    /// When the opponent plays the expected move, the clock starts now.
+    fn check_ponder(&mut self) {
+        if self.pondering && !self.ponder.load(Ordering::Relaxed) {
+            self.pondering = false;
+            self.start = Instant::now();
+        }
     }
 
     fn is_draw(&self, board: &Board) -> bool {
@@ -499,6 +534,43 @@ impl Searcher {
                 }
             }
         }
+        // ProbCut: a capture that clears beta by a wide margin in a shallow
+        // search very likely clears it in a full one.
+        let probcut = beta + 200;
+        if !pv_node
+            && !in_check
+            && depth >= 5
+            && excluded.is_none()
+            && !is_mate(beta)
+            && !entry.is_some_and(|e| {
+                e.depth as i32 >= depth - 3 && (from_tt(e.score as i32, ply)) < probcut
+            })
+        {
+            let noisy = board.noisy_moves();
+            let killers = [Move::NONE; 2];
+            let mut picker = Picker::new(&noisy, |m| self.order(board, m, tt_move, &killers, ply));
+            while let Some(m) = picker.next() {
+                if !board.see_ge(m, probcut - eval.score) {
+                    continue;
+                }
+                let mut next = *board;
+                next.make_move(m);
+                self.places[ply] = Self::place(board, m);
+                self.enter(&next, ply);
+                let mut s = -self.quiesce(&next, -probcut, -probcut + 1, ply + 1);
+                if s >= probcut {
+                    s = -self.negamax(&next, -probcut, -probcut + 1, depth - 4, ply + 1, !cut_node);
+                }
+                self.keys.pop();
+                if self.aborted {
+                    return 0;
+                }
+                if s >= probcut {
+                    self.tt.put(board.hash, m, to_tt(s, ply), depth - 3, Bound::Lower);
+                    return s;
+                }
+            }
+        }
         if tt_move.is_none() && depth >= 5 && excluded.is_none() {
             depth -= 1;
         }
@@ -512,6 +584,7 @@ impl Searcher {
         let original_alpha = alpha;
         let (mut best, mut best_move) = (-INF, Move::NONE);
         let (mut tried, mut n_tried) = ([Move::NONE; 64], 0);
+        let (mut tried_captures, mut n_captures) = ([Move::NONE; 32], 0);
         let mut index = 0;
 
         while let Some(m) = picker.next() {
@@ -639,6 +712,8 @@ impl Searcher {
                         if quiet {
                             self.reward(board, ply, m, &tried[..n_tried], depth);
                         }
+                        let good = (!quiet).then_some(m);
+                        self.reward_captures(board, good, &tried_captures[..n_captures], depth);
                         break;
                     }
                 }
@@ -646,6 +721,9 @@ impl Searcher {
             if quiet && n_tried < tried.len() {
                 tried[n_tried] = m;
                 n_tried += 1;
+            } else if !quiet && n_captures < tried_captures.len() {
+                tried_captures[n_captures] = m;
+                n_captures += 1;
             }
         }
 
@@ -713,6 +791,17 @@ impl Searcher {
         self.recorder.as_mut().expect("recorder is set").samples.push(sample);
     }
 
+    /// Rewards the capture that caused a cutoff, if any, and penalises the
+    /// captures tried before it.
+    fn reward_captures(&mut self, board: &Board, good: Option<Move>, bad: &[Move], depth: i32) {
+        let bonus = self.pruning.bonus(depth);
+        for (m, delta) in bad.iter().map(|&m| (m, -bonus)).chain(good.map(|m| (m, bonus))) {
+            let h = &mut self.captures[Self::capture_slot(board, m)];
+            let v = *h as i32;
+            *h = (v + delta - v * bonus / HISTORY_MAX) as i16;
+        }
+    }
+
     fn reward(&mut self, board: &Board, ply: usize, m: Move, tried: &[Move], depth: i32) {
         if self.killers[ply][0] != m {
             // The null-move marker must survive until its search returns.
@@ -738,6 +827,11 @@ impl Searcher {
         }
     }
 
+    fn capture_slot(board: &Board, m: Move) -> usize {
+        let victim = if m.is_castle() { None } else { board.kind_at(m.to()) };
+        Self::place(board, m) * 6 + victim.map_or(0, |k| k.idx())
+    }
+
     fn order(&self, board: &Board, m: Move, tt_move: Move, killers: &[Move; 2], ply: usize) -> i32 {
         if m == tt_move {
             return 1 << 30;
@@ -748,7 +842,8 @@ impl Searcher {
             let attacker = board.kind_at(m.from()).map_or(0, |k| k.idx() as i32);
             let promo = m.promotion().map_or(0, |k| k.idx() as i32 * 10);
             let base = if board.see_ge(m, 0) { 1 << 20 } else { -(1 << 20) };
-            return base + victim * 16 + promo - attacker;
+            let learned = self.captures[Self::capture_slot(board, m)] as i32 / 16;
+            return base + victim * 2048 + promo * 128 + learned - attacker;
         }
         if m == killers[0] {
             return 100_001;
