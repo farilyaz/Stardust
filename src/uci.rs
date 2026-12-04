@@ -47,6 +47,7 @@ struct Uci {
     chess960: bool,
     searcher: Arc<Mutex<Searcher>>,
     stop: Arc<AtomicBool>,
+    ponder: Arc<AtomicBool>,
     worker: Option<JoinHandle<()>>,
 }
 
@@ -57,6 +58,7 @@ pub fn run() {
         keys: Vec::new(),
         chess960: false,
         stop: searcher.stop.clone(),
+        ponder: searcher.ponder.clone(),
         searcher: Arc::new(Mutex::new(searcher)),
         worker: None,
     };
@@ -69,6 +71,7 @@ pub fn run() {
                 say("id author farilyaz");
                 say("option name Hash type spin default 64 min 1 max 65536");
                 say("option name Threads type spin default 1 min 1 max 256");
+                say("option name Ponder type check default false");
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
                 say("option name ControllerFile type string default <empty>");
@@ -89,6 +92,8 @@ pub fn run() {
             }
             "go" => uci.go(&words[1..]),
             "stop" => uci.halt(),
+            // The expected move was played: keep searching, on our own clock now.
+            "ponderhit" => uci.ponder.store(false, Ordering::Relaxed),
             "d" => say(&uci.board.fen()),
             "quit" => break,
             _ => {}
@@ -120,6 +125,8 @@ impl Uci {
                 .parse()
                 .map_err(|_| "bad thread count".to_string())
                 .map(|n: usize| s.set_threads(n.clamp(1, 256))),
+            // The GUI decides when to ponder; nothing to change here.
+            "ponder" => Ok(()),
             "uci_chess960" => {
                 self.chess960 = value == "true";
                 Ok(())
@@ -191,16 +198,23 @@ impl Uci {
         limits.depth = get("depth").map(|d| d.min(100) as i32);
         limits.nodes = get("nodes");
         let infinite = words.contains(&"infinite");
+        let ponder = self.ponder.clone();
+        ponder.store(words.contains(&"ponder"), Ordering::Relaxed);
         let (board, keys) = (self.board, self.keys.clone());
         let (searcher, stop) = (self.searcher.clone(), self.stop.clone());
         stop.store(false, Ordering::Relaxed);
         self.worker = Some(std::thread::spawn(move || {
             let mut s = searcher.lock().unwrap();
             let r = s.search(&board, &keys, limits, |r| say(&info_line(r, board.chess960)));
-            while infinite && !stop.load(Ordering::Relaxed) {
+            // A finished search waits for stop, or for ponderhit when pondering.
+            while (infinite || ponder.load(Ordering::Relaxed)) && !stop.load(Ordering::Relaxed) {
                 std::thread::sleep(Duration::from_millis(2));
             }
-            say(&format!("bestmove {}", r.best.uci(board.chess960)));
+            let reply = match r.pv.get(1) {
+                Some(m) => format!(" ponder {}", m.uci(board.chess960)),
+                None => String::new(),
+            };
+            say(&format!("bestmove {}{reply}", r.best.uci(board.chess960)));
         }));
     }
 }
