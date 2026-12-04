@@ -11,7 +11,7 @@ Alpha-beta engines spend most of their time deciding which moves not to look at 
 - [x] Learned decision models for reductions and skips, tested at equal time (no gain)
 - [x] Pruning weights learned from game results (+43 ± 20, shipped)
 - [x] Learn twelve more search settings the same way (+91 ± 20, shipped)
-- [ ] Repeat the key matches at 1000 ms per move, and re-measure against Stockfish
+- [ ] Repeat the key matches at 1000 ms per move
 - [ ] Measured search trees for real positions, to replace the illustration in Figure 1
 - [ ] Targeted verification of the leading root move, as proposed in section 6
 
@@ -93,7 +93,7 @@ Twelve more limits were then made learnable: the aspiration window and how fast 
 
 The largest single change is in quiescence search, the captures-only search at the end of each line: it now keeps captures that need up to about 465 centipawns to reach alpha, where the hand-written rule gave up at 180. It also shortens moves with a good history less. The 38 weights are the default.
 
-Before the twelve new settings, against Stockfish 19 limited by `UCI_Elo` at 200 ms per move and one thread, Stardust scored +246 ± 82 against the 2700 setting, −115 ± 54 against 3000 and −182 ± 51 against 3190, near 2900 on that scale. Those 100-game samples were too noisy to show the +43 directly; the new settings have not been measured against Stockfish yet.
+Before the twelve new settings, against Stockfish 19 limited by `UCI_Elo` at 200 ms per move and one thread, Stardust scored +246 ± 82 against the 2700 setting, −115 ± 54 against 3000 and −182 ± 51 against 3190, near 2900 on that scale. Those 100-game samples were too noisy to show the +43 directly; with all 38 settings it scored −49 ± 52 against the 3000 setting and −196 ± 60 against 3190, near 2950.
 
 The first 26 weights are readable. Their largest changes shorten late moves more in improving positions and at principal variation nodes, which partly undoes two hand-written exceptions; they shrink the futility margin's growth with depth, so hopeless quiet moves are skipped sooner; and they allow more quiet moves before the move-count limit applies.
 
