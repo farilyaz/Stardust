@@ -2,6 +2,7 @@
 import { LOCAL } from '/host.js';
 import { pieceSvg } from '/pieces.js';
 import { winChance } from '/review.js';
+import { dust, party, sounds, squash, vanish } from '/fx.js';
 
 const $ = id => document.getElementById(id);
 const TIMES = [[100, '0.1 s'], [500, '0.5 s'], [1000, '1 s'], [3000, '3 s']];
@@ -57,9 +58,14 @@ function drawBoard(fen, last) {
       }
       pieces.set(i, p);
     }
-    p.el.style.transform = `translate(${i % 8 * 100}%, ${(7 - (i >> 3)) * 100}%)`;
+    const x = i % 8, y = 7 - (i >> 3);
+    p.el.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
+    // A piece that changed square lands with a bump once it gets there.
+    if (p.at !== undefined && p.at !== i) setTimeout(() => { if (p.at === i && p.el.isConnected) { squash(p.el); dust($('arenaBoard'), x, y); } }, 170);
+    p.at = i;
   }
-  loose.forEach(p => p.el.remove());
+  // Captured pieces dissolve; a jump across a game just clears the board.
+  loose.forEach(p => loose.length <= 2 ? vanish(p.el) : p.el.remove());
   squares.forEach((el, i) => el.classList.toggle('last', !!last && (index(last) === i || index(last.slice(2)) === i)));
 }
 
@@ -148,6 +154,7 @@ async function draw() {
     if (states.size > 60) states.delete(states.keys().next().value);
   }
   const s = states.get(key), at = ply === null ? n : Math.min(ply, n);
+  react(watched < 0 ? s : null);
   drawBoard(s.fens[at], g.moves.split(' ')[at - 1]);
   shownKey = key;
   const black = g.start.split(' ')[1] === 'b' ? 1 : 0, first = +g.start.split(' ')[5] || 1;
@@ -174,6 +181,58 @@ async function draw() {
   const label = !e ? '' : e.mate != null ? (e.mate < 0 ? '-M' : '+M') + Math.abs(e.mate) : (e.score > 0 ? '+' : '') + (e.score / 100).toFixed(1);
   $('arenaEval').textContent = label;
   $('arenaEval').classList.toggle('losing', !!e && winChance(e) < 50);
+}
+// ---- Commentary and sound ----
+const soundOn = () => { try { return JSON.parse(localStorage.getItem('stardust.prefs'))?.sound ?? true; } catch { return true; } };
+const play = name => { if (soundOn()) try { sounds[name](); } catch { /* sound is optional */ } };
+const pickOne = list => list[Math.random() * list.length | 0];
+const QUIPS = {
+  idle: ['Pick someone for me to fight.', 'Who am I playing today?', 'Line them up. I’m ready.'],
+  start: ['Here we go!', 'Gloves on.', 'Watch this.'],
+  check: ['Check!', 'Mind your king.'],
+  capture: ['Nom.', 'I’ll take that.', 'Thanks for the piece.'],
+  taken: ['Hey! I needed that.', 'Rude.'],
+  won: ['Got one!', 'That’s a point for me.', 'Too easy. Well, not really.'],
+  lost: ['Ow. That one hurt.', 'I’ll get you next game.', 'Okay, that was good.'],
+  drawn: ['Fine, we’ll share it.', 'Even. For now.'],
+};
+let said = '', seen = null;
+function say(text) { if (text !== said) { said = text; $('arenaSpeech').textContent = text; wiggle(); } }
+function wiggle() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  $('arenaMascot')?.animate([{ transform: 'none' }, { transform: 'rotate(-8deg) scale(1.06)' }, { transform: 'rotate(6deg) scale(1.06)' }, { transform: 'none' }], { duration: 480, easing: 'ease-out' });
+}
+// Reacts to what changed since the last poll: a new move in the live game, a
+// finished game, or the end of the match.
+function react(s) {
+  const now = { running: data.running, games: data.games.length, moves: data.moves ? data.moves.split(' ').length : 0 };
+  const was = seen;
+  seen = now;
+  if (!was) { if (!data.running && !data.games.length) say(pickOne(QUIPS.idle)); return; }
+  if (data.running && !was.running) say(pickOne(QUIPS.start));
+  if (now.games > was.games) {
+    const g = data.games[data.games.length - 1], how = g.points === 1 ? 'won' : g.points === 0 ? 'lost' : 'drawn';
+    say(pickOne(QUIPS[how]));
+    play(how === 'won' ? 'promote' : how === 'lost' ? 'draw' : 'tick');
+  }
+  if (was.running && !data.running && data.games.length) {
+    const sc = scoreboard(), how = sc.us > sc.them ? 'won' : sc.us < sc.them ? 'lost' : 'draw';
+    say(how === 'won' ? `Match won, ${sc.us}–${sc.them}!` : how === 'lost' ? `Match lost, ${sc.us}–${sc.them}. Rematch?` : `A drawn match, ${sc.us}–${sc.them}.`);
+    play(how); party(how);
+    return;
+  }
+  // A move in the live game, while it is being followed.
+  if (watched < 0 && ply === null && now.games === was.games && now.moves > was.moves && s) {
+    // Stardust plays White when `data.white` is set; the game may start with Black to move.
+    const san = s.sans[s.sans.length - 1] ?? '';
+    const whiteMoved = ((now.moves - 1) % 2 === 0) === (data.start.split(' ')[1] === 'w');
+    const stardust = whiteMoved === !!data.white;
+    if (/[+#]/.test(san)) { play('check'); if (stardust && Math.random() < .5) say(pickOne(QUIPS.check)); }
+    else if (san.includes('=')) play('promote');
+    else if (san.startsWith('O-O')) play('castle');
+    else if (san.includes('x')) { play('capture'); if (Math.random() < .3) say(pickOne(stardust ? QUIPS.capture : QUIPS.taken)); }
+    else play(stardust ? 'poink' : 'boop');
+  }
 }
 const REASON = { checkmate: 'Checkmate', stalemate: 'Stalemate', material: 'Insufficient material', fifty: 'Fifty-move rule', repetition: 'Repetition', 'move limit': 'Move limit' };
 

@@ -121,6 +121,10 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         ("GET", "/review.js") => {
             ok("text/javascript; charset=utf-8", include_str!("../web/review.js"))
         }
+        ("GET", "/dither.js") => {
+            ok("text/javascript; charset=utf-8", include_str!("../web/dither.js"))
+        }
+        ("GET", "/fx.js") => ok("text/javascript; charset=utf-8", include_str!("../web/fx.js")),
         ("GET", "/player.jpg") => ok("image/jpeg", &include_bytes!("../web/player.jpg")[..]),
         // Vercel serves its analytics script; locally there is nothing to load.
         ("GET", "/_vercel/insights/script.js") => ok("text/javascript", &b""[..]),
