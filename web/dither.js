@@ -61,47 +61,9 @@ async function redraw(img) {
   img.dataset.src = src;
   img.classList.add('dithered');
   img.src = ready.get(src + '@' + width) ?? await dither(src, width);
-  if ('swirl' in img.dataset) swirl(img);
 }
 
-// ---- Swirl ----
-// The logo turns like a galaxy: the whole of it slowly, and its middle
-// further than its rim, by an amount that ebbs and flows so the arms wind
-// up and loosen again. Each frame samples the dithered picture pixel by
-// pixel, so it stays crisp.
-function swirl(img) {
-  if (still.matches) return;
-  const src = new Image();
-  src.onload = () => {
-    const w = src.width, h = src.height;
-    const from = Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d', { willReadFrequently: true });
-    from.drawImage(src, 0, 0);
-    const pixels = new Uint32Array(from.getImageData(0, 0, w, h).data.buffer);
-    const canvas = Object.assign(document.createElement('canvas'), { width: w, height: h, className: img.className + ' swirl' });
-    canvas.setAttribute('aria-hidden', 'true');
-    const x = canvas.getContext('2d'), frame = x.createImageData(w, h), out = new Uint32Array(frame.data.buffer);
-    img.replaceWith(canvas);
-    const cx = (w - 1) / 2, cy = (h - 1) / 2, rim = Math.min(cx, cy);
-    let last = 0;
-    const draw = now => {
-      requestAnimationFrame(draw);
-      // About 20 frames a second is enough for pixels, and none while hidden.
-      if (document.hidden || now - last < 50) return;
-      last = now;
-      const t = now / 1000, turn = t * .35, twist = 1.1 + .9 * Math.sin(t * .5);
-      for (let py = 0; py < h; py++) for (let px = 0; px < w; px++) {
-        const dx = px - cx, dy = py - cy, r = Math.hypot(dx, dy) / rim;
-        if (r > 1.02) { out[py * w + px] = 0; continue; }
-        const a = Math.atan2(dy, dx) - turn - twist * (1 - r) ** 2;
-        const sx = Math.round(cx + Math.cos(a) * r * rim), sy = Math.round(cy + Math.sin(a) * r * rim);
-        out[py * w + px] = sx >= 0 && sx < w && sy >= 0 && sy < h ? pixels[sy * w + sx] : 0;
-      }
-      x.putImageData(frame, 0, 0);
-    };
-    requestAnimationFrame(draw);
-  };
-  src.src = img.src;
-}
+
 const scan = node => {
   if (node.nodeType !== 1) return;
   if (node.tagName === 'IMG') redraw(node);

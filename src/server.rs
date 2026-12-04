@@ -130,6 +130,7 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         ("GET", "/_vercel/insights/script.js") => ok("text/javascript", &b""[..]),
         ("GET", "/stockfish.png") => ok("image/png", &include_bytes!("../web/stockfish.png")[..]),
         ("GET", "/logo.png") => ok("image/png", &include_bytes!("../web/logo.png")[..]),
+        ("GET", "/galaxy.gif") => ok("image/gif", &include_bytes!("../web/galaxy.gif")[..]),
         ("GET", "/avatar.png") => ok("image/png", &include_bytes!("../web/avatar.png")[..]),
         ("GET", "/mascot.png") => ok("image/png", &include_bytes!("../web/mascot.png")[..]),
         ("GET", "/favicon.png" | "/favicon.ico") => {
