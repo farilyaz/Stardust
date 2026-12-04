@@ -55,7 +55,7 @@ impl Game {
             keys.push(board.hash);
             let taken = if m.is_capture() { board.kind_at(m.to()).map_or(0, worth) } else { 0 };
             board.make_move(m);
-            sacs.push(offers_piece(&board, taken));
+            sacs.push(offers_piece(&board, m.to(), taken));
             fens.push(board.fen());
         }
         let clock_ms = lines.next().unwrap_or("").trim().parse().unwrap_or(0);
@@ -142,12 +142,13 @@ fn worth(kind: Kind) -> i32 {
 }
 
 /// Can the side to move win a piece, beyond the `taken` it has just lost?
-fn offers_piece(board: &Board, taken: i32) -> bool {
-    board.legal_moves().iter().any(|&m| {
-        m.is_capture()
-            && board.kind_at(m.to()).is_some_and(|k| k != Kind::Pawn)
-            && board.see_ge(m, taken + 180)
-    })
+fn offers_piece(board: &Board, to: Square, taken: i32) -> bool {
+    // Only the piece that just moved counts: a piece already loose elsewhere
+    // is not a sacrifice, and a king can never be offered.
+    if board.kind_at(to).is_none_or(|k| k == Kind::Pawn || k == Kind::King) {
+        return false;
+    }
+    board.legal_moves().iter().any(|&m| m.is_capture() && m.to() == to && board.see_ge(m, taken + 180))
 }
 
 pub fn quote(s: &str) -> String {
@@ -174,6 +175,9 @@ mod tests {
         assert_eq!(Game::parse(&format!("{fen}\nd3h7")).unwrap().sacs, [true]);
         let fen = "4k3/8/5p2/4n3/8/5N2/8/4K3 w - - 0 1";
         assert_eq!(Game::parse(&format!("{fen}\nf3e5")).unwrap().sacs, [false]);
+        // A king move while a rook already hangs elsewhere offers nothing.
+        let fen = "6k1/8/8/8/8/8/4r3/K3Q3 b - - 0 1";
+        assert_eq!(Game::parse(&format!("{fen}\ng8h7")).unwrap().sacs, [false]);
     }
 
     #[test]

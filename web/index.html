@@ -6,7 +6,8 @@
   <title>Stardust: Play Chess Against a Neural Network Engine</title>
   <meta name="description" content="Play chess free in your browser against Stardust, a neural network chess engine written from scratch in Rust. Get instant game review with accuracy and move grades. No sign-up.">
   <link rel="canonical" href="https://stardust-rust.vercel.app/">
-  <meta name="theme-color" content="#121211">
+  <meta name="theme-color" content="#0c0c0b">
+  <meta name="color-scheme" content="dark">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Stardust">
   <meta property="og:title" content="Stardust: Play Chess Against a Neural Network Engine">
@@ -30,7 +31,7 @@
   <h1 class="unseen">Stardust: play chess against a neural network engine</h1>
   <noscript>Stardust needs JavaScript to play chess in your browser.</noscript>
   <header><div class="inner">
-    <div class="left"><a class="brand" href="#play"><img src="/logo.png" alt="">Stardust</a>
+    <div class="left"><a class="brand" href="#play" aria-label="Stardust" title="Stardust"><img src="/galaxy.gif" alt=""></a>
     <a class="tab" id="tabArena" href="#arena">Arena</a></div>
     <nav>
       <button id="navAbout">About</button>
@@ -45,7 +46,7 @@
       <div class="player" id="bottomPlayer"></div>
     </section>
     <aside>
-      <div class="coach"><span class="float"><img id="mascot" src="/mascot.png" alt="Stardust" draggable="false"></span><div id="speech" aria-live="polite"></div></div>
+      <div class="coach"><span class="float"><img id="mascot" data-dither="150" src="/mascot.png" alt="Stardust" draggable="false"></span><div id="speech" aria-live="polite"></div></div>
       <div id="reviewPane" hidden>
         <svg id="graph" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evaluation graph"></svg>
         <div class="tabs" role="tablist">
@@ -85,7 +86,8 @@
       <div class="player" id="arenaBottom"></div>
     </section>
     <aside>
-      <h2 class="title">Arena</h2>
+      <h2 class="unseen">Arena</h2>
+      <div class="coach"><span class="float"><img id="arenaMascot" data-dither="150" src="/mascot.png" alt="Stardust" draggable="false"></span><div id="arenaSpeech" aria-live="polite"></div></div>
       <div id="arenaSetup">
         <h3>Opponent</h3>
         <div id="arenaOpponents" class="choices" role="radiogroup" aria-label="Opponent"></div>
@@ -137,7 +139,7 @@
   </dialog>
   <dialog id="about" aria-label="About Stardust" tabindex="-1" autofocus>
     <button class="close" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-    <img src="/logo.png" alt="" class="hero">
+    <img src="/logo.png" alt="" class="hero" data-dither="64">
     <h2>About Stardust</h2>
     <p>I made Stardust to be better than Stockfish, Reckless, Leela and all the others. That's the goal, and it isn't there yet.</p>
     <p>It's written from scratch in Rust, with no libraries. Instead of copying how the top engines search, I'm teaching it to decide for itself which moves deserve a deeper look.</p>
@@ -157,5 +159,6 @@
   <script defer src="/_vercel/insights/script.js"></script>
   <script type="module" src="/app.js"></script>
   <script type="module" src="/arena.js"></script>
+  <script type="module" src="/dither.js"></script>
 </body>
 </html>

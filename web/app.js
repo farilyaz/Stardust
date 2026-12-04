@@ -1,6 +1,7 @@
 import { ask } from '/ask.js';
 import { LOCAL } from '/host.js';
 import { pieceSvg } from '/pieces.js';
+import { dust, party, raise, sounds, squash, twinkle, vanish } from '/fx.js';
 import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from '/review.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -20,7 +21,7 @@ const ICON = {
   custom: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>',
 };
 const svg = key => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[key]}</svg>`;
-const THEMES = [['news', 'News'], ['forest', 'Green'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
+const THEMES = [['dither', 'Grain'], ['phosphor', 'Phosphor'], ['onebit', '1-bit'], ['news', 'News'], ['forest', 'Green'], ['walnut', 'Walnut'], ['ocean', 'Ocean']];
 const SIDES = [['w', 'White'], ['r', 'Random'], ['b', 'Black']];
 const $ = id => document.getElementById(id);
 const load = (key, fallback) => {
@@ -30,7 +31,7 @@ const save = (key, value) => {
   try { localStorage.setItem('stardust.' + key, JSON.stringify(value)); } catch { /* storage is optional */ }
 };
 
-const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'news', sound: true, eval: true, ...load('prefs', {}) };
+const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'dither', sound: true, eval: true, ...load('prefs', {}) };
 // Themes that no longer exist fall back on the first one.
 if (!THEMES.some(([id]) => id === prefs.theme)) prefs.theme = THEMES[0][0];
 let game = null;      // { moves, color, side, time, clocks, result }
@@ -120,7 +121,7 @@ function addPremove(from, to) {
   if (!reach(shown(), from).includes(to)) return false;
   premoves.push({ from, to });
   selected = null;
-  beep(300, .05, .08);
+  play('tick');
   draw();
   return true;
 }
@@ -168,6 +169,10 @@ const myTurn = () => game && !game.result && state && atEnd() && !thinking && !b
 function movePiece(p, i) {
   const [x, y] = place(i);
   p.el.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
+  // A piece that changed square lands with a bump once it gets there.
+  const moved = p.at !== undefined && p.at !== i && p.flip === flipped;
+  p.at = i; p.flip = flipped;
+  if (moved) setTimeout(() => { if (p.at === i && p.el.isConnected) { squash(p.el); dust($('board'), x, y); } }, p.el.classList.contains('drag') ? 0 : 170);
 }
 function drawPieces() {
   const want = shown();
@@ -182,12 +187,14 @@ function drawPieces() {
     else {
       p = { code, el: document.createElement('div') };
       p.el.className = 'piece';
+      p.el.dataset.code = code;
       p.el.innerHTML = pieceSvg(code);
       $('board').append(p.el);
     }
     pieces.set(i, p);
   }
-  for (const [, p] of loose) p.el.remove();
+  // Captured pieces dissolve; a jump across the game just clears the board.
+  for (const [, p] of loose) loose.length <= 2 ? vanish(p.el) : p.el.remove();
   for (const [i, p] of pieces) if (drag?.piece !== p) movePiece(p, i);
 }
 function drawSquares() {
@@ -247,7 +254,9 @@ function drawClocks() {
 const stats = c => {
   const moves = game.moves.filter((_, i) => (i % 2 ? 'b' : 'w') === c).length;
   const acc = accuracy(evals, game.moves.length, c);
-  return { acc, rating: ratingFor(acc, moves) };
+  const r = game.result?.score, won = r === (c === 'w' ? '1-0' : '0-1');
+  const outcome = !r ? null : r === '1/2-1/2' ? 'draw' : won ? 'won' : 'lost';
+  return { acc, rating: ratingFor({ acc, moves, grades: review?.grades, color: c, outcome, helped: c === game.color && game.helped }) };
 };
 const avatar = bot => `<img class="pfp" src="${bot ? '/avatar.png' : '/player.jpg'}" alt="">`;
 function drawPlayers() {
@@ -626,6 +635,7 @@ async function exploreMove(uci) {
   draw();
 }
 function go(where) {
+  calm();
   if (review) tab = 'moves';
   const h = here();
   const at = { first: 0, prev: h.at - 1, next: h.at + 1, last: h.fens.length - 1 }[where];
@@ -636,28 +646,15 @@ function go(where) {
 }
 
 // ---- Sound ----
-let audio;
-function beep(freq, time = 0.07, volume = 0.14) {
-  if (!prefs.sound) return;
-  try {
-    audio ??= new AudioContext();
-    const o = audio.createOscillator(), g = audio.createGain();
-    o.type = 'triangle';
-    o.frequency.setValueAtTime(freq, audio.currentTime);
-    o.frequency.exponentialRampToValueAtTime(freq * .55, audio.currentTime + time);
-    g.gain.setValueAtTime(volume, audio.currentTime);
-    g.gain.exponentialRampToValueAtTime(.001, audio.currentTime + time);
-    o.connect(g).connect(audio.destination);
-    o.start();
-    o.stop(audio.currentTime + time);
-  } catch { /* sound is optional */ }
-}
+const play = name => { if (prefs.sound) try { sounds[name](); } catch { /* sound is optional */ } };
 function moveSound() {
-  const h = here(), san = h.sans[h.at - 1] ?? '';
-  if (game.result && !line && !review) { beep(520, .25); setTimeout(() => beep(390, .35), 140); }
-  else if (/[+#]/.test(san)) beep(760, .12);
-  else if (san.includes('x')) beep(230, .1, .25);
-  else beep(340);
+  const h = here(), i = h.at - 1, san = h.sans[i] ?? '';
+  const mine = game && (i % 2 ? 'b' : 'w') === game.color;
+  if (/\+|#/.test(san)) play('check');
+  else if (san.includes('=')) play('promote');
+  else if (san.startsWith('O-O')) play('castle');
+  else if (san.includes('x')) play('capture');
+  else play(mine ? 'poink' : 'boop');
 }
 
 // ---- Game flow ----
@@ -689,17 +686,28 @@ function finish() {
   const r = game.result.score, mine = token;
   const how = r === '1/2-1/2' ? 'draw' : (r === '1-0') === (game.color === 'w') ? 'won' : 'lost';
   pick({ draw: 'draw', won: 'lost', lost: 'won' }[how]);
+  // The kings take it personally: the loser topples, the winner hops, and in
+  // a draw both shrug.
+  const loser = how === 'draw' ? null : (r === '1-0' ? 'b' : 'w');
+  for (const c of 'wb') document.querySelector(`.piece[data-code=${c}k]`)?.classList.add(!loser ? 'shrug' : c === loser ? 'topple' : 'hop');
+  if (how === 'lost') $('board').classList.add('shake');
+  setTimeout(() => $('board').classList.remove('shake'), 700);
+  play(how === 'draw' ? 'draw' : how);
+  party(how);
   // A moment to see the final position before the result covers it.
   setTimeout(() => {
     if (mine !== token) return;
     $('resultTitle').textContent = { draw: 'Draw', won: 'You won!', lost: 'Stardust won' }[how];
     $('resultText').textContent = game.result.text;
     $('result').className = how;
-    $('versus').innerHTML = `<div>${avatar(false)}<span>You</span></div><strong>${
-      game.color === 'b' && r !== '1/2-1/2' ? r.split('-').reverse().join('–') : r.replace('1/2-1/2', '½–½').replace('-', '–')}</strong><div>${avatar(true)}<span>${BOT}</span></div>`;
+    // Your score first. A half is drawn as a stacked fraction, not the ½ glyph.
+    const points = r.split('-'), figure = p => p === '1/2' ? '<span class="half"><sup>1</sup><sub>2</sub></span>' : `<span>${p}</span>`;
+    if (game.color === 'b') points.reverse();
+    $('versus').innerHTML = `<div>${avatar(false)}<span>You</span></div><strong class="score">${points.map(figure).join('<i></i>')}</strong><div>${avatar(true)}<span>${BOT}</span></div>`;
     loadSpot();
     analyse();
     if (!$('result').open) $('result').showModal();
+    raise();
     if (how === 'won') stars();
   }, 1100);
 }
@@ -829,7 +837,9 @@ function reset() {
   $('evalText').textContent = '';
   document.querySelectorAll('.promo, .shade').forEach(e => e.remove());
 }
+const calm = () => document.querySelectorAll('.topple, .hop, .shrug').forEach(e => e.classList.remove('topple', 'hop', 'shrug'));
 async function begin(g) {
+  calm();
   reset();
   const { evals: known, ...rest } = g;
   game = rest;
@@ -902,6 +912,7 @@ $('board').addEventListener('pointermove', e => {
   }
   if (!drag) return;
   dragTo(e);
+  twinkle($('board'), e.clientX, e.clientY);
   const over = squareAt(e);
   if (over !== drag.over) { drag.over = over; drawSquares(); }
 });
@@ -1013,6 +1024,7 @@ $('undo').onclick = async () => {
   if (busy || thinking) return;
   const mine = ++token;
   premoves = [];
+  game.helped = true;
   const keep = game.moves;
   // Back to the previous position where it was your turn.
   game.moves = keep.slice(0, keep.length - (state.turn === game.color ? 2 : 1));
@@ -1020,6 +1032,7 @@ $('undo').onclick = async () => {
   try { if (await refresh(mine)) { persist(); draw(); requestEval(); } } catch (e) { game.moves = keep; showError(e); }
 };
 $('hint').onclick = async () => {
+  if (!game.result) game.helped = true;
   const mine = token, h = here(), key = keyOf(h);
   try {
     const e = await api('eval', { moves: h.moves.slice(0, h.at) });

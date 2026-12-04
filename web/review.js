@@ -57,13 +57,42 @@ export function accuracy(evals, count, color) {
   return moves ? (sum / weights + moves / inverse) / 2 : null;
 }
 
-// A rough curve from accuracy to rating; one game says little.
+// A rough curve from accuracy to rating, the starting point of an estimate.
 const CURVE = [[0, 100], [40, 250], [60, 700], [70, 1050], [80, 1550], [85, 1850], [90, 2200], [95, 2600], [100, 3000]];
-export function ratingFor(acc, moves) {
-  if (acc === null || moves < 5) return null;
+function fromAccuracy(acc) {
   const k = Math.max(1, CURVE.findIndex(([a]) => a >= acc));
   const [a0, r0] = CURVE[k - 1], [a1, r1] = CURVE[k];
-  return Math.round((r0 + (r1 - r0) * (acc - a0) / (a1 - a0)) / 50) * 50;
+  return r0 + (r1 - r0) * (acc - a0) / (a1 - a0);
+}
+// One game says little, so accuracy is only where the estimate starts. It is
+// then moved by what the moves were: how often they were errors, how often
+// they were the engine's own choice, and whether anything was found that only
+// strong players find. Errors also set a ceiling, since even accurate players
+// who blunder rarely rate high. A result against the engine counts if no
+// hints or takebacks helped, and short games lean toward the middle.
+//   acc      accuracy, 0 to 100
+//   moves    moves the player made
+//   grades   every move's grade, once reviewed, from White's first move
+//   color    'w' or 'b'
+//   outcome  'won', 'draw' or 'lost', once the game is over
+//   helped   whether hints or takebacks were used
+export function ratingFor({ acc, moves, grades, color, outcome, helped }) {
+  if (acc == null || moves < 5) return null;
+  let rating = fromAccuracy(acc);
+  if (grades) {
+    const mine = grades.filter((g, i) => g && (i % 2 ? 'b' : 'w') === color && g !== 'book');
+    const n = Math.max(1, mine.length), count = (...keys) => mine.filter(g => keys.includes(g)).length;
+    const blunders = count('blunder') / n, mistakes = count('mistake', 'miss') / n, slips = count('inaccuracy') / n;
+    const top = count('best', 'great', 'brilliant') / n;
+    rating += -2500 * blunders - 900 * mistakes - 250 * slips;
+    rating += 350 * (top - .4);
+    rating += 120 * Math.min(2, count('brilliant')) + 50 * Math.min(3, count('great'));
+    if (!helped) rating += { won: 200, draw: 100 }[outcome] ?? 0;
+    rating = Math.min(rating, 3000 - 8000 * blunders - 2500 * mistakes);
+    rating = 1500 + (rating - 1500) * n / (n + 5);
+  }
+  if (helped) rating -= 150;
+  return Math.round(Math.min(3200, Math.max(100, rating)) / 50) * 50;
 }
 
 // `seconds` maps a move index to the score of the best alternative.
@@ -73,8 +102,10 @@ export function grade(i, { moves, sans, sacs, evals, seconds }) {
   const white = i % 2 === 0, mine = w => white ? w : 100 - w;
   const was = mine(winChance(before)), now = mine(winChance(evals.get(i + 1)));
   const best = before.move === moves[i] || /#$/.test(sans[i]);
-  if ((best || lost <= 1) && sacs[i] && now >= 45 && was < 92) return 'brilliant';
-  if (best && seconds?.get(i) != null && was - mine(winChance({ score: seconds.get(i) })) >= 15 && now >= 45) return 'great';
+  // Getting out of check leaves few choices, so it is never brilliant or great.
+  const forced = i > 0 && /[+#]$/.test(sans[i - 1]);
+  if ((best || lost <= 1) && sacs[i] && !forced && now >= 45 && was < 92) return 'brilliant';
+  if (best && !forced && seconds?.get(i) != null && was - mine(winChance({ score: seconds.get(i) })) >= 15 && now >= 45) return 'great';
   if (best) return 'best';
   if (lost <= 2) return 'excellent';
   if (lost <= 5) return 'good';
