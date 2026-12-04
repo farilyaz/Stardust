@@ -279,7 +279,7 @@ impl Searcher {
     }
 
     fn aspiration(&mut self, board: &Board, depth: i32, prev: i32) -> i32 {
-        let mut delta = 20;
+        let (mut delta, growth) = self.pruning.window();
         let (mut alpha, mut beta) =
             if depth >= 5 { (prev - delta, prev + delta) } else { (-INF, INF) };
         // Kept if a fail-low re-search is aborted before finding a move.
@@ -302,7 +302,7 @@ impl Searcher {
             } else {
                 return score;
             }
-            delta *= 3;
+            delta = (delta as f32 * growth) as i32;
             if delta > 1500 {
                 (alpha, beta) = (-INF, INF);
             }
@@ -464,10 +464,12 @@ impl Searcher {
         if !pv_node && !in_check && !is_mate(beta) && excluded.is_none() {
             // Margins widen with uncertainty: prune only when the score is trustworthy.
             let margin = self.pruning.winning(depth - improving as i32, eval.uncertainty);
-            if depth <= 7 && eval.score - margin >= beta {
+            if self.pruning.reaches(depth, 0) && eval.score - margin >= beta {
                 return eval.score;
             }
-            if depth <= 3 && eval.score + self.pruning.losing(depth, eval.uncertainty) < alpha {
+            if self.pruning.reaches(depth, 1)
+                && eval.score + self.pruning.losing(depth, eval.uncertainty) < alpha
+            {
                 let s = self.quiesce(board, alpha, beta, ply);
                 if s <= alpha {
                     return s;
@@ -525,17 +527,18 @@ impl Searcher {
             if ply > 0 && best > -MATE_BOUND && !in_check && !gives_check {
                 if quiet {
                     let count = self.pruning.move_count(depth, improving);
-                    if depth <= 6 && index as i32 > count {
+                    if self.pruning.reaches(depth, 2) && index as i32 > count {
                         continue;
                     }
-                    if depth <= 6
+                    if self.pruning.reaches(depth, 2)
                         && !pv_node
                         && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha
                     {
                         continue;
                     }
                 }
-                if quiet && depth <= 4 && history < self.pruning.history(depth) {
+                if quiet && self.pruning.reaches(depth, 3) && history < self.pruning.history(depth)
+                {
                     continue;
                 }
                 let limit = self.pruning.exchange(depth, quiet);
@@ -552,7 +555,8 @@ impl Searcher {
                 let reliable = e.bound != Bound::Upper && e.depth as i32 >= depth - 3;
                 if reliable && excluded.is_none() && !is_mate(s) {
                     // Is every other move clearly worse?
-                    let target = s - 2 * depth;
+                    let (margin, double) = self.pruning.singular(depth);
+                    let target = s - margin;
                     let saved = self.places[ply];
                     self.excluded[ply] = m;
                     let rest =
@@ -563,7 +567,7 @@ impl Searcher {
                         return 0;
                     }
                     if rest < target {
-                        extension = 1 + (!pv_node && rest < target - 20) as i32;
+                        extension = 1 + (!pv_node && rest < target - double) as i32;
                     } else if target >= beta {
                         return target;
                     } else if s >= beta {
@@ -719,7 +723,7 @@ impl Searcher {
                 self.killers[ply][1] = m;
             }
         }
-        let bonus = (depth * depth * 16).min(1600);
+        let bonus = self.pruning.bonus(depth);
         let us = board.stm.idx();
         for (q, delta) in tried.iter().map(|&q| (q, -bonus)).chain([(m, bonus)]) {
             let h = &mut self.history[us][q.from().idx()][q.to().idx()];
@@ -799,10 +803,10 @@ impl Searcher {
             if !in_check {
                 let gain =
                     [100, 320, 330, 500, 950, 0][board.kind_at(m.to()).map_or(0, |k| k.idx())];
-                if m.promotion().is_none() && stand + gain + 180 <= alpha {
+                if m.promotion().is_none() && stand + gain + self.pruning.delta() <= alpha {
                     continue;
                 }
-                if !board.see_ge(m, 0) {
+                if !board.see_ge(m, self.pruning.capture_limit()) {
                     continue;
                 }
             }

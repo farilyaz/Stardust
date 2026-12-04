@@ -1,10 +1,11 @@
-//! Learned pruning: how much to reduce late moves and when to skip them.
+//! Learned search settings: how much to reduce late moves, when to skip
+//! them, and a few other limits the search uses.
 //!
 //! The weights change the hand-written rules, which all zeros leave alone.
 //! They are learned from game results, in `selfplay::learn_pruning`.
 use crate::controller::Context;
 
-pub const WEIGHTS: usize = 26;
+pub const WEIGHTS: usize = 38;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pruning(pub [f32; WEIGHTS]);
@@ -17,7 +18,11 @@ impl Pruning {
     }
 
     pub fn parse(text: &str) -> Result<Self, String> {
-        let w: Vec<f32> = text.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        let mut w: Vec<f32> = text.split_whitespace().filter_map(|x| x.parse().ok()).collect();
+        // Files from before later weights were added leave those at zero.
+        if (26..WEIGHTS).contains(&w.len()) {
+            w.resize(WEIGHTS, 0.0);
+        }
         // Far outside anything learned, the limits below could overflow.
         match <[f32; WEIGHTS]>::try_from(w) {
             Ok(w) if w.iter().all(|x| x.abs() <= 100.0) => Ok(Pruning(w)),
@@ -94,6 +99,40 @@ impl Pruning {
     pub fn null(&self, depth: i32) -> i32 {
         (3.0 + 0.3 * self.0[24] + depth as f32 * (0.25 + 0.04 * self.0[25])) as i32
     }
+
+    /// First aspiration window, and how much it widens after a miss.
+    pub fn window(&self) -> (i32, f32) {
+        ((20.0 + 3.0 * self.0[26]) as i32, 3.0 + 0.3 * self.0[27])
+    }
+
+    /// How far below the hash move the others must stay for it to be extended,
+    /// and how much further for a double extension.
+    pub fn singular(&self, depth: i32) -> (i32, i32) {
+        ((depth as f32 * (2.0 + 0.3 * self.0[28])) as i32, (20.0 + 4.0 * self.0[29]) as i32)
+    }
+
+    /// Captures that cannot lift the score this close to alpha are skipped.
+    pub fn delta(&self) -> i32 {
+        (180.0 + 25.0 * self.0[30]) as i32
+    }
+
+    /// Captures in quiescence that lose more than this are skipped.
+    pub fn capture_limit(&self) -> i32 {
+        (15.0 * self.0[31]) as i32
+    }
+
+    /// History reward for a move that caused a cutoff.
+    pub fn bonus(&self, depth: i32) -> i32 {
+        let cap = (1600.0 + 150.0 * self.0[33]) as i32;
+        ((depth * depth) as f32 * (16.0 + 2.0 * self.0[32])).min(cap as f32) as i32
+    }
+
+    /// Deepest node where each rule applies: winning, losing, move count and
+    /// futility, then history.
+    pub fn reaches(&self, depth: i32, rule: usize) -> bool {
+        let base = [7.0, 3.0, 6.0, 4.0][rule];
+        (depth as f32) < base + 1.0 + 0.4 * self.0[34 + rule]
+    }
 }
 
 #[cfg(test)]
@@ -103,6 +142,7 @@ mod tests {
     #[test]
     fn zeros_are_the_rules() {
         let p = Pruning::RULES;
+        assert_eq!((p.window(), p.delta(), p.capture_limit()), ((20, 3.0), 180, 0));
         for depth in 1..12 {
             assert_eq!(p.move_count(depth, true), 3 + depth * depth);
             assert_eq!(p.move_count(depth, false), (3 + depth * depth) / 2);
@@ -113,6 +153,11 @@ mod tests {
             assert_eq!(p.winning(depth, 31), 75 * depth + 15);
             assert_eq!(p.losing(depth, 30), 220 * depth + 30);
             assert_eq!(p.null(depth), 3 + depth / 4);
+            assert_eq!(p.singular(depth), (2 * depth, 20));
+            assert_eq!(p.bonus(depth), (depth * depth * 16).min(1600));
+            for (rule, last) in [7, 3, 6, 4].into_iter().enumerate() {
+                assert!(p.reaches(last, rule) && !p.reaches(last + 1, rule));
+            }
             let c = Context { depth, index: 9, quiet: true, tt_move: true, ..Default::default() };
             assert_eq!(p.reduction(&c), c.baseline() as i32);
         }
@@ -123,6 +168,7 @@ mod tests {
         let p = Pruning(std::array::from_fn(|i| i as f32 / 8.0));
         assert_eq!(Pruning::parse(&p.text()), Ok(p));
         assert!(Pruning::parse("1 2 3").is_err());
+        assert_eq!(Pruning::parse(&"1 ".repeat(26)).unwrap().0[26..], [0.0; WEIGHTS - 26]);
         assert!(Pruning::parse(&"NaN ".repeat(WEIGHTS)).is_err());
         Pruning::builtin();
     }
