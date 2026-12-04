@@ -106,30 +106,37 @@ void main() {
     gl.viewport(0, 0, canvas.width, canvas.height);
     gl.uniform2f(u('res'), canvas.width, canvas.height);
   };
-  addEventListener('resize', () => { resize(); if (still.matches) frame(0); });
+  addEventListener('resize', () => { resize(); paint(performance.now()); });
   addEventListener('pointermove', e => {
     mouse.tx = (e.clientX - innerWidth / 2) / innerHeight;
     mouse.ty = (innerHeight / 2 - e.clientY) / innerHeight;
   }, { passive: true });
   const t0 = performance.now();
-  let last = 0;
-  function frame(now) {
-    if (!still.matches) requestAnimationFrame(frame);
-    if (document.hidden || now - last < 33) return;
-    last = now;
+  let last = 0, running = false;
+  function paint(now) {
     mouse.x += (mouse.tx - mouse.x) * .05;
     mouse.y += (mouse.ty - mouse.y) * .05;
     gl.uniform1f(u('t'), (now - t0) / 1000 + 40);
     gl.uniform2f(u('mouse'), mouse.x, mouse.y);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
   }
+  // One loop at most, at about 30 frames a second, and none while hidden.
+  function loop(now) {
+    if (still.matches) { running = false; return; }
+    requestAnimationFrame(loop);
+    if (document.hidden || now - last < 33) return;
+    last = now;
+    paint(now);
+  }
+  const start = () => { if (!running && !still.matches) { running = true; requestAnimationFrame(loop); } };
+  // A new theme is painted at once, even in a background tab.
   const recolor = () => {
     gl.uniform3fv(u('bg'), rgb('--sky'));
     gl.uniform3fv(u('fg'), rgb('--sky-ink'));
-    last = 0; frame(performance.now());
+    paint(performance.now());
   };
-  resize(); recolor();
-  still.addEventListener('change', () => requestAnimationFrame(frame));
+  resize(); recolor(); start();
+  still.addEventListener('change', start);
   return { recolor };
 })();
 sync();
