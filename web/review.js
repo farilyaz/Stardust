@@ -102,8 +102,10 @@ export function grade(i, { moves, sans, sacs, evals, seconds }) {
   const white = i % 2 === 0, mine = w => white ? w : 100 - w;
   const was = mine(winChance(before)), now = mine(winChance(evals.get(i + 1)));
   const best = before.move === moves[i] || /#$/.test(sans[i]);
-  if ((best || lost <= 1) && sacs[i] && now >= 45 && was < 92) return 'brilliant';
-  if (best && seconds?.get(i) != null && was - mine(winChance({ score: seconds.get(i) })) >= 15 && now >= 45) return 'great';
+  // Getting out of check leaves few choices, so it is never brilliant or great.
+  const forced = i > 0 && /[+#]$/.test(sans[i - 1]);
+  if ((best || lost <= 1) && sacs[i] && !forced && now >= 45 && was < 92) return 'brilliant';
+  if (best && !forced && seconds?.get(i) != null && was - mine(winChance({ score: seconds.get(i) })) >= 15 && now >= 45) return 'great';
   if (best) return 'best';
   if (lost <= 2) return 'excellent';
   if (lost <= 5) return 'good';

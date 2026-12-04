@@ -700,8 +700,10 @@ function finish() {
     $('resultTitle').textContent = { draw: 'Draw', won: 'You won!', lost: 'Stardust won' }[how];
     $('resultText').textContent = game.result.text;
     $('result').className = how;
-    $('versus').innerHTML = `<div>${avatar(false)}<span>You</span></div><strong>${
-      game.color === 'b' && r !== '1/2-1/2' ? r.split('-').reverse().join('–') : r.replace('1/2-1/2', '½–½').replace('-', '–')}</strong><div>${avatar(true)}<span>${BOT}</span></div>`;
+    // Your score first. A half is drawn as a stacked fraction, not the ½ glyph.
+    const points = r.split('-'), figure = p => p === '1/2' ? '<span class="half"><sup>1</sup><sub>2</sub></span>' : `<span>${p}</span>`;
+    if (game.color === 'b') points.reverse();
+    $('versus').innerHTML = `<div>${avatar(false)}<span>You</span></div><strong class="score">${points.map(figure).join('<i></i>')}</strong><div>${avatar(true)}<span>${BOT}</span></div>`;
     loadSpot();
     analyse();
     if (!$('result').open) $('result').showModal();

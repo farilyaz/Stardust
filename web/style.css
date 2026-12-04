@@ -57,8 +57,7 @@ button:disabled { opacity: .35; cursor: default; }
 header { position: relative; height: var(--header); background: color-mix(in srgb, var(--deep) 82%, transparent); backdrop-filter: blur(2px); }
 .inner { width: calc(var(--bar) + var(--size) + var(--side) + 32px); max-width: 100%; height: 100%; margin: auto; display: flex; align-items: center; justify-content: space-between; }
 .brand { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
-.brand img { width: 40px; height: 40px; }
-.brand span { min-width: 9.5ch; }
+.brand img, .brand canvas { width: 44px; height: 44px; display: block; image-rendering: pixelated; }
 .left { display: flex; align-items: center; gap: 8px; height: 100%; } a.brand { color: inherit; text-decoration: none; margin-right: 24px; }
 .tab { position: relative; display: flex; align-items: center; height: 100%; padding: 0 16px; color: var(--muted); font-weight: 700; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; text-decoration: none; }
 .tab::before { content: "["; margin-right: 6px; opacity: 0; } .tab::after { content: "]"; margin-left: 6px; opacity: 0; }
@@ -139,8 +138,8 @@ main { width: max-content; margin: 16px auto; display: grid; grid-template-colum
 .shade { position: absolute; inset: 0; background: repeating-conic-gradient(#000000a0 0 25%, #0000 0 50%) 0 0 / 4px 4px; z-index: 9; }
 .grade { width: 24px; height: 24px; display: inline-block; flex: none; } .grade text { font-family: var(--mono); font-weight: 800; letter-spacing: -1px; }
 
-/* Panel, as tall as the board and both players */
-aside { position: relative; width: var(--side); height: calc(var(--size) + 2 * var(--strip)); display: flex; flex-direction: column; min-height: 0; background: var(--panel); box-shadow: inset 0 0 0 2px var(--line); clip-path: var(--notch2); overflow: hidden; }
+/* Panel, level with the board: from its top edge to its bottom edge */
+aside { position: relative; width: var(--side); height: var(--size); margin-top: var(--strip); display: flex; flex-direction: column; min-height: 0; background: var(--panel); box-shadow: inset 0 0 0 2px var(--line); clip-path: var(--notch2); overflow: hidden; }
 .coach { display: flex; align-items: center; gap: 14px; padding: 14px 16px; min-height: 104px; flex: none; background: conic-gradient(from 90deg at 2px 2px, var(--raised) 0 25%, #0000 0) 0 0 / 6px 6px; border-bottom: 2px solid var(--line); }
 .float { flex: none; width: 132px; animation: float 3.2s steps(12) infinite; } .float img { width: 100%; display: block; }
 @keyframes float { 0%, 100% { transform: translateY(2px); } 50% { transform: translateY(-4px); } }
@@ -278,6 +277,15 @@ input[type=range]:active::-webkit-slider-thumb { background: var(--hot); }
 .board.shake { animation: shake .5s steps(10); }
 @keyframes shake { 20% { transform: translate(-4px, 2px); } 40% { transform: translate(4px, -2px); } 60% { transform: translate(-3px, 0); } 80% { transform: translate(2px, 2px); } }
 
+/* The final score: two figures and a short bar between them. */
+#versus .score { display: flex; align-items: center; gap: 12px; font-size: 40px; line-height: 1; font-weight: 800; }
+#versus .score i { width: 14px; height: 4px; background: var(--muted); }
+#versus .half { position: relative; display: inline-grid; grid-template: 1fr 1fr / 1fr 1fr; width: 1.05em; height: 1em; font-size: 34px; }
+#versus .half sup, #versus .half sub { font-size: .55em; line-height: 1; vertical-align: baseline; }
+#versus .half sup { grid-area: 1 / 1; align-self: start; justify-self: start; }
+#versus .half sub { grid-area: 2 / 2; align-self: end; justify-self: end; }
+#versus .half::after { content: ""; position: absolute; left: 50%; top: 4%; width: 3px; height: 92%; margin-left: -1.5px; background: currentColor; transform: rotate(32deg); }
+
 /* ---- Flourishes ---- */
 /* Dust from a landing piece, and twinkles behind a dragged one. */
 .dust { position: absolute; z-index: 3; width: 0; height: 0; pointer-events: none; }
@@ -294,7 +302,7 @@ input[type=range]:active::-webkit-slider-thumb { background: var(--hot); }
 .brand { position: relative; }
 .brand::before, .brand::after { content: ""; position: absolute; width: 8px; height: 8px; background: var(--hot); pointer-events: none;
   clip-path: polygon(37.5% 0, 62.5% 0, 62.5% 37.5%, 100% 37.5%, 100% 62.5%, 62.5% 62.5%, 62.5% 100%, 37.5% 100%, 37.5% 62.5%, 0 62.5%, 0 37.5%, 37.5% 37.5%); animation: sparkle 2.4s steps(1) infinite; }
-.brand::before { left: 36px; top: 2px; } .brand::after { right: -14px; top: 4px; width: 6px; height: 6px; background: var(--accent); animation-delay: 1.2s; }
+.brand::before { left: 42px; top: 4px; } .brand::after { left: -8px; bottom: 6px; width: 6px; height: 6px; background: var(--accent); animation-delay: 1.2s; }
 @keyframes sparkle { 0%, 60%, 100% { opacity: 0; transform: scale(.5); } 10%, 40% { opacity: 1; transform: scale(1); } 25% { opacity: 1; transform: scale(1.3) rotate(45deg); } }
 
 /* The mascot leans in when you come close. */
@@ -317,7 +325,7 @@ aside, dialog { background-image: linear-gradient(180deg, color-mix(in srgb, var
 /* Phones and narrow tablets: the board from edge to edge, controls at the bottom. */
 @media (max-width: 820px) {
   :root { --header: 52px; --strip: 52px; --tools: 64px; --size: min(100vw, calc(100dvh - var(--header) - 2 * var(--strip) - var(--tools) - 72px - env(safe-area-inset-bottom))); }
-  .inner { width: 100%; padding: 0 12px; } .brand { font-size: 15px; gap: 8px; letter-spacing: .12em; } .brand img { width: 30px; height: 30px; } .brand span { min-width: 0; } .left { gap: 0; } a.brand { margin-right: 8px; }
+  .inner { width: 100%; padding: 0 12px; } .brand { font-size: 15px; gap: 8px; letter-spacing: .12em; } .brand img, .brand canvas { width: 34px; height: 34px; } .left { gap: 0; } a.brand { margin-right: 8px; }
   nav { gap: 4px; } nav a, nav > button { padding: 0 10px; } nav a { margin-right: -10px; } nav a span { display: none; }
   main { width: 100%; min-height: calc(100dvh - var(--header)); margin: 0; padding-bottom: calc(var(--tools) + env(safe-area-inset-bottom)); display: flex; flex-direction: column; align-items: center; }
   section { margin: auto 0; } .player { padding: 0 8px; width: var(--size); } .board { box-shadow: none; }
@@ -326,7 +334,7 @@ aside, dialog { background-image: linear-gradient(180deg, color-mix(in srgb, var
   .evalFill::before, .flipped #evalFill::before { inset: 0 auto 0 100%; width: 4px; height: auto; } .evalFill::after, .flipped #evalFill::after { inset: 0 auto 0 calc(100% + 4px); width: 4px; height: auto; }
   .flipped #evalFill::before { inset: 0 100% 0 auto; } .flipped #evalFill::after { inset: 0 calc(100% + 4px) 0 auto; }
   .pfp { width: 36px; height: 36px; } .clock { min-width: 92px; height: 36px; font-size: 20px; } .who { white-space: nowrap; }
-  aside { width: 100%; height: auto; background: none; box-shadow: none; clip-path: none; overflow: visible; flex: none; }
+  aside { width: 100%; height: auto; margin-top: 0; background: none; box-shadow: none; clip-path: none; overflow: visible; flex: none; }
   #play .coach, #play .moves, #opening { display: none !important; }
   #reviewPane { background: var(--panel); } #graph { width: 100%; margin: 0; height: 44px; clip-path: none; } .tabs { margin: 0; } #report { overflow: visible; padding: 12px 20px; }
   #statusText { padding: 0 16px 4px; } #reviewBtn, #startReview { margin: 4px 12px; height: 48px; }
@@ -340,7 +348,7 @@ aside, dialog { background-image: linear-gradient(180deg, color-mix(in srgb, var
   :root { --header: 0px; --strip: 40px; --tools: 0px; --size: calc(100dvh - 2 * var(--strip) - 8px); }
   header { display: none; } main { display: grid; width: 100%; min-height: 0; margin: 0; padding: 0 0 0 env(safe-area-inset-left); grid-template-columns: var(--size) 1fr; column-gap: 12px; align-items: end; }
   section { margin: 0; } .player { padding: 0; } .evalBar { display: none; } .pfp { width: 30px; height: 30px; } .clock { height: 32px; min-width: 84px; font-size: 18px; }
-  aside { width: 100%; height: 100dvh; justify-content: flex-end; overflow-y: auto; background: none; } #play .coach, #play .moves, #opening { display: none !important; }
+  aside { width: 100%; height: 100dvh; margin-top: 0; justify-content: flex-end; overflow-y: auto; background: none; } #play .coach, #play .moves, #opening { display: none !important; }
   .tools { position: static; height: auto; grid-template-columns: repeat(3, 1fr); border: 0; padding: 4px 12px; }
 }
 @media (prefers-reduced-motion: reduce) { *, ::before, ::after, ::backdrop { transition: none !important; animation: none !important; } }
