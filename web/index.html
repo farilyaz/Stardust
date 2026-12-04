@@ -6,13 +6,8 @@
   <title>Stardust: Play Chess Against a Neural Network Engine</title>
   <meta name="description" content="Play chess free in your browser against Stardust, a neural network chess engine written from scratch in Rust. Get instant game review with accuracy and move grades. No sign-up.">
   <link rel="canonical" href="https://stardust-rust.vercel.app/">
-  <meta name="theme-color" content="#0c0c0b">
-  <meta name="color-scheme" content="dark light">
-  <script>
-    // Pick the theme before anything is drawn, so the page never flashes.
-    try { var ui = localStorage.getItem('stardust.ui'); } catch (e) {}
-    document.documentElement.dataset.ui = ui || (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark');
-  </script>
+  <meta name="theme-color" content="#efe9da">
+  <meta name="color-scheme" content="light">
   <meta property="og:type" content="website">
   <meta property="og:site_name" content="Stardust">
   <meta property="og:title" content="Stardust: Play Chess Against a Neural Network Engine">
@@ -33,14 +28,13 @@
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-  <canvas id="sky" aria-hidden="true"></canvas>
   <h1 class="unseen">Stardust: play chess against a neural network engine</h1>
   <noscript>Stardust needs JavaScript to play chess in your browser.</noscript>
   <header><div class="inner">
     <div class="left"><a class="brand" href="#play"><img src="/logo.png" alt="" data-dither="44"><span data-scramble>Stardust</span></a>
     <a class="tab" id="tabArena" href="#arena">Arena</a></div>
+    <span id="dateline"></span>
     <nav>
-      <button id="uiToggle" class="ui" role="switch" aria-label="Dark theme" title="Switch theme"><i class="knob"></i><svg class="sun" viewBox="0 0 16 16" aria-hidden="true"><path d="M7 0h2v2H7zM7 14h2v2H7zM0 7h2v2H0zM14 7h2v2h-2zM2 2h2v2H2zM12 2h2v2h-2zM2 12h2v2H2zM12 12h2v2h-2zM6 4h4v1h1v1h1v4h-1v1h-1v1H6v-1H5v-1H4V6h1V5h1z"/></svg><svg class="moon" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 1h4v1H8v1H7v2H6v6h1v1h1v1h2v1h3v1h-1v1H6v-1H4v-1H3v-1H2v-2H1V6h1V4h1V3h1V2h2zM13 2h1v1h1v1h-1v1h-1V4h-1V3h1z"/></svg></button>
       <button id="navAbout">About</button>
       <a href="https://github.com/farilyaz/Stardust" target="_blank" rel="noopener" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.580 0 0 3.580 0 8c0 3.540 2.290 6.530 5.470 7.590.4.070.55-.17.55-.38 0-.19-.01-.82-.01-1.490-2.010.37-2.530-.49-2.690-.94-.09-.23-.48-.94-.82-1.130-.28-.15-.68-.52-.01-.53.63-.01 1.080.58 1.230.82.72 1.210 1.870.87 2.330.66.070-.52.28-.87.51-1.070-1.780-.2-3.640-.89-3.640-3.950 0-.87.31-1.590.82-2.150-.08-.2-.36-1.020.08-2.120 0 0 .67-.21 2.200.82.64-.18 1.320-.27 2-.27s1.360.09 2 .27c1.530-1.040 2.200-.82 2.200-.82.44 1.100.16 1.920.08 2.120.51.56.82 1.270.82 2.150 0 3.070-1.870 3.750-3.650 3.950.29.25.54.73.54 1.480 0 1.070-.01 1.930-.01 2.200 0 .21.15.46.55.38A8.010 8.010 0 0 0 16 8c0-4.420-3.580-8-8-8z"/></svg><span>GitHub</span></a>
     </nav>
