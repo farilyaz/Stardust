@@ -55,7 +55,6 @@ button:disabled { opacity: .35; cursor: default; }
 
 /* Navbar, as wide as the game below it */
 header { position: relative; height: var(--header); background: color-mix(in srgb, var(--deep) 82%, transparent); backdrop-filter: blur(2px); }
-header::after { content: ""; position: absolute; left: 0; right: 0; bottom: -4px; height: 4px; background: repeating-conic-gradient(var(--line-hi) 0 25%, #0000 0 50%) 0 0 / 4px 4px; }
 .inner { width: calc(var(--bar) + var(--size) + var(--side) + 32px); max-width: 100%; height: 100%; margin: auto; display: flex; align-items: center; justify-content: space-between; }
 .brand { display: flex; align-items: center; gap: 12px; font-size: 18px; font-weight: 800; letter-spacing: .18em; text-transform: uppercase; }
 .brand img { width: 40px; height: 40px; }
