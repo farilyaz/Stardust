@@ -4,14 +4,14 @@
 
 ## Abstract
 
-Alpha-beta engines spend most of their time deciding which moves not to look at closely. Those decisions are usually hand-written rules with hand-picked constants. We tried four ways to learn them in Stardust, a chess engine written from scratch in Rust. Three trained small networks to predict, decision by decision, whether a shortened or skipped move would have mattered. Their predictions improved on held-out data, yet none made the engine stronger at equal time, and the most aggressive lost 105 Elo. The fourth learned 26 weights inside the existing rules directly from game results, by playing nudged settings against their opposites. It gained **+43 ± 20 Elo** at equal time over the hand-written settings and is now built in. The lesson so far: accuracy on individual pruning decisions is a poor stand-in for playing strength, and learning from the games themselves is what worked.
+Alpha-beta engines spend most of their time deciding which moves not to look at closely. Those decisions are usually hand-written rules with hand-picked constants. We tried four ways to learn them in Stardust, a chess engine written from scratch in Rust. Three trained small networks to predict, decision by decision, whether a shortened or skipped move would have mattered. Their predictions improved on held-out data, yet none made the engine stronger at equal time, and the most aggressive lost 105 Elo. The fourth learned 26 weights inside the existing rules directly from game results, by playing nudged settings against their opposites. It gained **+43 ± 20 Elo** at equal time over the hand-written settings. Learning twelve more search limits the same way added **+91 ± 20**, and +62 ± 28 at four times the thinking time. Both are built in. The lesson so far: accuracy on individual pruning decisions is a poor stand-in for playing strength, and learning from the games themselves is what worked.
 
 ## Status and next steps
 
 - [x] Learned decision models for reductions and skips, tested at equal time (no gain)
 - [x] Pruning weights learned from game results (+43 ± 20, shipped)
-- [ ] Learn the remaining search settings the same way (12 more weights; training)
-- [ ] Repeat the key matches at 200 and 1000 ms per move
+- [x] Learn twelve more search settings the same way (+91 ± 20, shipped)
+- [ ] Repeat the key matches at 1000 ms per move, and re-measure against Stockfish
 - [ ] Measured search trees for real positions, to replace the illustration in Figure 1
 - [ ] Targeted verification of the leading root move, as proposed in section 6
 
@@ -81,17 +81,27 @@ Training follows simultaneous perturbation. Each step nudges every weight by ±1
 | Second training round vs the first | 600 | 178 / 275 / 147 | +18 ± 19 |
 | Same, fresh openings | 600 | 170 / 248 / 182 | −7 ± 19 |
 
-The first round's weights were frozen before both confirmation matches and are now the default. The second round, at twice the nodes per move, did not confirm a further gain.
+The first round's weights were frozen before both confirmation matches. The second round, at twice the nodes per move, did not confirm a further gain.
 
-Against Stockfish 19 limited by `UCI_Elo`, at 200 ms per move and one thread, Stardust scores +246 ± 82 against the 2700 setting, −115 ± 54 against 3000 and −182 ± 51 against 3190, near 2900 on that scale. Those 100-game samples are too noisy to show the +43 directly.
+Twelve more limits were then made learnable: the aspiration window and how fast it widens, the singular-extension margins, two quiescence limits, the history bonus, and the deepest node each skip rule reaches. Starting from the first round's weights, 30,000 pairs trained all 38 together.
 
-The learned weights are readable. The largest changes shorten late moves more in improving positions and at principal variation nodes, which partly undoes two hand-written exceptions; they shrink the futility margin's growth with depth, so hopeless quiet moves are skipped sooner; and they allow more quiet moves before the move-count limit applies.
+| Comparison | Games | Wins / draws / losses | Elo |
+|---|---:|---:|---:|
+| 38 learned settings vs the first 26, 50 ms/move | 600 | 256 / 218 / 126 | +77 ± 19 |
+| Same, fresh openings | 600 | 275 / 204 / 121 | **+91 ± 20** |
+| Same, 200 ms/move | 300 | 119 / 115 / 66 | +62 ± 28 |
+
+The largest single change is in quiescence search, the captures-only search at the end of each line: it now keeps captures that need up to about 465 centipawns to reach alpha, where the hand-written rule gave up at 180. It also shortens moves with a good history less. The 38 weights are the default.
+
+Before the twelve new settings, against Stockfish 19 limited by `UCI_Elo` at 200 ms per move and one thread, Stardust scored +246 ± 82 against the 2700 setting, −115 ± 54 against 3000 and −182 ± 51 against 3190, near 2900 on that scale. Those 100-game samples were too noisy to show the +43 directly; the new settings have not been measured against Stockfish yet.
+
+The first 26 weights are readable. Their largest changes shorten late moves more in improving positions and at principal variation nodes, which partly undoes two hand-written exceptions; they shrink the futility margin's growth with depth, so hopeless quiet moves are skipped sooner; and they allow more quiet moves before the move-count limit applies.
 
 ## 5. Reproducing the results
 
 ```bash
 cargo build --release
-target/release/stardust learn-pruning --out p.prune --games 25000 --nodes 6000 --threads 8
+target/release/stardust learn-pruning --out p.prune --games 30000 --nodes 6000 --threads 8
 target/release/stardust versus --a target/release/stardust --a-options PruningFile=p.prune --b target/release/stardust --b-options PruningFile=rules --movetime 50 --pairs 300 --threads 4 --elo0 0 --elo1 0
 ```
 
@@ -114,6 +124,6 @@ Section 3 suggests decision-level labels fail because they ignore whether the mo
 ## 7. Open questions
 
 - **Does the gain hold at longer time controls?** The matches above are at 50 ms per move.
-- **How many settings can be learned at once?** Twelve more limits (aspiration window, singular extensions, quiescence pruning, history bonus and the depth reach of each skip rule) are being trained the same way.
+- **How many settings can be learned at once?** Thirty-eight worked. Move ordering, time management and extension rules still use hand-written constants.
 - **Can game results train a network?** Simultaneous perturbation scales poorly with the number of weights. A small network whose outputs feed the learned thresholds might be trainable with more games.
 - **When is a quiet move worth rescuing?** An audit that occasionally reopens skipped moves could measure what pruning hides, especially in zugzwang and defensive positions.

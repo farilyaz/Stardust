@@ -21,7 +21,7 @@ Stardust is designed, written and tuned by one person, in Rust with no libraries
 - **Plays in the browser.** The engine compiles to WebAssembly and runs on the visitor's computer.
 - **Arena:** live matches against Stockfish and other engines on your computer.
 - **Multi-threaded search:** 4 threads gain +195 ± 50 Elo over 1.
-- **Learned pruning,** trained on the results of 50,000 of its own games and built in: +43 ± 20 Elo over the hand-written settings at equal time.
+- **Learned search settings,** trained on the results of 110,000 of its own games and built in. The first 26 gained +43 ± 20 Elo over the hand-written settings at equal time; twelve more gained a further +91 ± 20.
 - **New website:** game review with accuracy and move grades, side lines, premoves, time controls and board themes.
 
 ## Play
@@ -46,7 +46,7 @@ For a chess GUI, build with `cargo build --release` and add `target/release/star
 - **Board:** bitboards, magic sliders and fully legal move generation, checked against published perft counts. Standard chess and Chess960.
 - **Evaluation:** an NNUE network that returns a score *and an uncertainty*. Pruning margins widen when the score is less certain. `EvalFile` loads another network, or `classic` for the hand-written evaluation.
 - **Search:** alpha-beta (principal variation search) with a shared transposition table, quiescence, the usual pruning, singular extensions and several threads (`Threads` option).
-- **Learned pruning:** 26 weights decide how far late moves are reduced and where each skip rule draws its line. They start as the hand-written rules, play games against the opposite random nudge, and move towards the winner. The weights are in `nets/stardust.prune`; `PruningFile` loads others, or `rules` for the hand-written settings.
+- **Learned search settings:** 38 weights decide how far late moves are reduced, where each skip rule draws its line, and a few other limits such as the aspiration window and quiescence pruning. They start as the hand-written rules, play games against the opposite random nudge, and move towards the winner. The weights are in `nets/stardust.prune`; `PruningFile` loads others, or `rules` for the hand-written settings.
 - **Search controller:** an earlier experiment. A tiny network decides how deeply to search late moves, trained on reductions that were tried against a full search: how much work each saved, and what it missed. The weights are in `nets/stardust.ctrl`, loaded with `ControllerFile`. It is off by default because it has not yet made the engine stronger.
 
 ## Strength
@@ -59,11 +59,13 @@ Measured on an Apple M2. All matches are paired games of fixed length, and margi
 | Network vs hand-written evaluation | 50 ms/move | 300 | +395 ± 67 |
 | 4 threads vs 1 | 100 ms/move | 120 | +195 ± 50 |
 | Learned pruning vs hand-written settings | 50 ms/move | 600 | +43 ± 20 |
+| 38 learned settings vs the first 26 | 50 ms/move | 600 | +91 ± 20 |
+| Same | 200 ms/move | 300 | +62 ± 28 |
 | Search controller vs formula | 50 ms/move | 800 | +4 ± 17 |
 | Earlier controller design vs formula | 50 ms/move | 1600 | −2 ± 12 |
-| vs Stockfish 19 limited to 2700 | 200 ms/move | 100 | +246 ± 82 |
-| vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −115 ± 54 |
-| vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −182 ± 51 |
+| Before the 38 settings, vs Stockfish 19 limited to 2700 | 200 ms/move | 100 | +246 ± 82 |
+| Before the 38 settings, vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −115 ± 54 |
+| Before the 38 settings, vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −182 ± 51 |
 
 The Stockfish results put Stardust near **2900 on Stockfish's `UCI_Elo` scale**, on one thread. This is approximate: that scale was not set at such fast time controls and is not a human or rating-list rating. Full-strength Stockfish is far stronger. The controller rows are the best of several settings tried (the second was a fresh test of a setting picked by an earlier one), and none showed a gain outside the margin. Stockfish is only an opponent; nothing in Stardust is trained on its games or evaluations.
 
@@ -74,7 +76,7 @@ stardust gen-decisions --out d.bin --games 1000 --nodes 20000
 stardust train-controller --data d.bin --out c.ctrl
 stardust gen-positions --out p.txt --games 10000 --nodes 5000
 stardust train-nnue --data p.txt --out n.nnue --hidden 128 --epochs 10
-stardust learn-pruning --out p.prune --games 25000 --nodes 6000 --threads 8
+stardust learn-pruning --out p.prune --games 30000 --nodes 6000 --threads 8
 stardust match --pairs 1000 --movetime 50 --a-controller c.ctrl
 ```
 
