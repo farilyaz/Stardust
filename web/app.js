@@ -247,7 +247,9 @@ function drawClocks() {
 const stats = c => {
   const moves = game.moves.filter((_, i) => (i % 2 ? 'b' : 'w') === c).length;
   const acc = accuracy(evals, game.moves.length, c);
-  return { acc, rating: ratingFor(acc, moves) };
+  const r = game.result?.score, won = r === (c === 'w' ? '1-0' : '0-1');
+  const outcome = !r ? null : r === '1/2-1/2' ? 'draw' : won ? 'won' : 'lost';
+  return { acc, rating: ratingFor({ acc, moves, grades: review?.grades, color: c, outcome, helped: c === game.color && game.helped }) };
 };
 const avatar = bot => `<img class="pfp" src="${bot ? '/avatar.png' : '/player.jpg'}" alt="">`;
 function drawPlayers() {
@@ -1013,6 +1015,7 @@ $('undo').onclick = async () => {
   if (busy || thinking) return;
   const mine = ++token;
   premoves = [];
+  game.helped = true;
   const keep = game.moves;
   // Back to the previous position where it was your turn.
   game.moves = keep.slice(0, keep.length - (state.turn === game.color ? 2 : 1));
@@ -1020,6 +1023,7 @@ $('undo').onclick = async () => {
   try { if (await refresh(mine)) { persist(); draw(); requestEval(); } } catch (e) { game.moves = keep; showError(e); }
 };
 $('hint').onclick = async () => {
+  if (!game.result) game.helped = true;
   const mine = token, h = here(), key = keyOf(h);
   try {
     const e = await api('eval', { moves: h.moves.slice(0, h.at) });

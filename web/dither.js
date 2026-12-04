@@ -28,7 +28,7 @@ const mask = k => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='htt
   const frames = Array.from({ length: 17 }, (_, k) => `${(k / 16 * 100).toFixed(2)}% { mask-image: ${mask(k)}; }`).join('\n');
   style.textContent = `@keyframes dither-in {\n${frames}\n}
 ::view-transition-old(root) { animation: none; }
-::view-transition-new(root) { animation: dither-in .7s linear both; mask-size: 8px 8px; mask-repeat: repeat; }`;
+::view-transition-new(root) { animation: dither-in .42s linear both; mask-size: 8px 8px; mask-repeat: repeat; }`;
   document.head.append(style);
 }
 function setTheme(ui) {
@@ -136,7 +136,8 @@ sync();
 
 // ---- Pictures ----
 // Pictures are redrawn in four greys, with any soft edge dithered to fully on
-// or fully off, at `data-dither` pixels across (or the picture's own width).
+// or fully off, at `data-dither` pixels across. Players' pictures are left as
+// they are.
 const done = new Map(), ready = new Map();
 function dither(src, width) {
   const key = src + '@' + width;
@@ -165,15 +166,12 @@ function dither(src, width) {
   }));
   return done.get(key);
 }
-const SIZES = { '/avatar.png': 48, '/player.jpg': 48, '/stockfish.png': 48 };
-for (const [src, width] of Object.entries(SIZES)) dither(src, width);
 async function redraw(img) {
   const src = img.dataset.src || img.getAttribute('src');
-  const width = +img.dataset.dither || SIZES[src];
+  const width = +img.dataset.dither;
   if (!width || img.dataset.src) return;
   img.dataset.src = src;
   img.classList.add('dithered');
-  // Pictures the game redraws often are swapped before they are ever shown.
   img.src = ready.get(src + '@' + width) ?? await dither(src, width);
 }
 const scan = node => {
