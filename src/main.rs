@@ -18,7 +18,8 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       --engines path,path (extra Arena opponents)
   bench               fixed search benchmark
   perft <depth> [fen] count legal move sequences
-  gen-positions       NNUE data: --out --games --nodes --threads --seed --net
+  gen-positions       NNUE data: --out (.bin for binary) --games --nodes --threads --seed --net
+  convert             text positions to binary: --data --out
   gen-decisions       controller data: as above, plus --rate
   train-nnue          --data --out --hidden --epochs --threads
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
@@ -125,6 +126,9 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         }
         "gen-positions" => {
             selfplay::generate_positions(&data("positions.txt")?).map_err(|e| e.to_string())
+        }
+        "convert" => {
+            train::convert(&o.text("data", "positions.txt"), &o.text("out", "positions.bin"))
         }
         "gen-decisions" => {
             let rate = o.get("rate", 64usize)?.max(1);

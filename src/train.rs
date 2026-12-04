@@ -200,6 +200,7 @@ pub fn train_controller(
 // ---- NNUE ----
 
 /// Kept small, because millions of them are in memory at once.
+#[derive(Clone)]
 struct Position {
     /// Squares and then pieces in that order, two to a byte, as features of
     /// the side to move.
@@ -230,13 +231,46 @@ impl Position {
 fn parse_position(line: &str) -> Option<Position> {
     let mut parts = line.split('|');
     let board = Board::from_fen(parts.next()?).ok()?;
-    let mut score: f32 = parts.next()?.parse().ok()?;
-    let mut result: f32 = parts.next()?.parse().ok()?;
+    let score: i32 = parts.next()?.parse().ok()?;
+    let result: f32 = parts.next()?.parse().ok()?;
+    position(&board, score, result)
+}
+
+/// Bytes in one position of a binary data file.
+pub const RECORD: usize = 32;
+
+/// A position for training: score and result are from White's point of view.
+pub fn record(board: &Board, score: i32, result: f32) -> Option<[u8; RECORD]> {
+    let p = position(board, score, result)?;
+    let mut out = [0; RECORD];
+    out[..8].copy_from_slice(&p.squares.to_le_bytes());
+    out[8..24].copy_from_slice(&p.pieces);
+    out[24] = p.flip;
+    out[25] = p.bucket;
+    let score = (p.score * SCALE as f32).round().clamp(-32_000.0, 32_000.0) as i16;
+    out[26..28].copy_from_slice(&score.to_le_bytes());
+    out[28] = (p.result * 2.0).round() as u8;
+    Some(out)
+}
+
+fn read_record(b: &[u8]) -> Position {
+    Position {
+        squares: u64::from_le_bytes(b[..8].try_into().unwrap()),
+        pieces: b[8..24].try_into().unwrap(),
+        flip: b[24],
+        bucket: b[25],
+        score: i16::from_le_bytes([b[26], b[27]]) as f32 / SCALE as f32,
+        result: b[28] as f32 / 2.0,
+    }
+}
+
+fn position(board: &Board, score: i32, result: f32) -> Option<Position> {
+    let (mut score, mut result) = (score as f32, result);
     if board.stm == Color::Black {
         score = -score;
         result = 1.0 - result;
     }
-    let seen = |v: Color, c: Color, k: Kind, sq: Square| feature(v, mirrored(&board, v), c, k, sq);
+    let seen = |v: Color, c: Color, k: Kind, sq: Square| feature(v, mirrored(board, v), c, k, sq);
     let (mut list, mut flip) = (Vec::with_capacity(32), 0);
     for sq in Squares(board.occ()) {
         let (c, k) = board.piece_at(sq)?;
@@ -249,7 +283,7 @@ fn parse_position(line: &str) -> Option<Position> {
         squares: 0,
         pieces: [0; 16],
         flip: flip as u8,
-        bucket: bucket(&board) as u8,
+        bucket: bucket(board) as u8,
         score: score / SCALE as f32,
         result,
     };
@@ -347,6 +381,73 @@ impl FloatNet {
 }
 
 /// `data` may name several files, separated by commas.
+/// Positions held in memory at once from a binary file.
+const CHUNK: usize = 12_000_000;
+/// Positions kept out of training to measure progress.
+const HELD_OUT: usize = 200_000;
+
+/// Reads data in pieces small enough to fit in memory. Text files are read
+/// whole; binary files (`.bin`) a chunk at a time.
+fn for_each_chunk(
+    paths: &[&str],
+    mut each: impl FnMut(Vec<Position>) -> Result<(), String>,
+) -> Result<(), String> {
+    for path in paths {
+        let mut file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+        if !path.ends_with(".bin") {
+            let lines = std::io::BufReader::new(file).lines().map_while(Result::ok);
+            each(lines.filter_map(|l| parse_position(&l)).collect())?;
+            continue;
+        }
+        let mut bytes = vec![0; CHUNK * RECORD];
+        loop {
+            let n = read_full(&mut file, &mut bytes).map_err(|e| format!("{path}: {e}"))?;
+            if n < RECORD {
+                break;
+            }
+            each(bytes[..n - n % RECORD].chunks_exact(RECORD).map(read_record).collect())?;
+        }
+    }
+    Ok(())
+}
+
+fn read_full(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize> {
+    use std::io::Read;
+    let mut n = 0;
+    while n < buf.len() {
+        match file.read(&mut buf[n..])? {
+            0 => break,
+            k => n += k,
+        }
+    }
+    Ok(n)
+}
+
+/// Rewrites text data as binary.
+pub fn convert(input: &str, output: &str) -> Result<(), String> {
+    use std::io::Write;
+    let file = std::fs::File::open(input).map_err(|e| format!("{input}: {e}"))?;
+    let out = std::fs::File::create(output).map_err(|e| format!("{output}: {e}"))?;
+    let mut out = std::io::BufWriter::new(out);
+    let mut n = 0;
+    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+        let mut parts = line.split('|');
+        let parsed = (|| {
+            let board = Board::from_fen(parts.next()?).ok()?;
+            record(&board, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?)
+        })();
+        if let Some(r) = parsed {
+            out.write_all(&r).map_err(|e| e.to_string())?;
+            n += 1;
+        }
+    }
+    out.flush().map_err(|e| e.to_string())?;
+    println!("{n} positions");
+    Ok(())
+}
+
+/// `data` may name several files, separated by commas. The held-out positions
+/// come from the start of the first file.
 pub fn train_nnue(
     data: &str,
     output: &str,
@@ -354,38 +455,54 @@ pub fn train_nnue(
     epochs: usize,
     threads: usize,
 ) -> Result<(), String> {
-    let mut rows: Vec<Position> = Vec::new();
-    for path in data.split(',') {
-        let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
-        let lines = std::io::BufReader::new(file).lines().map_while(Result::ok);
-        rows.extend(lines.filter_map(|l| parse_position(&l)));
+    let paths: Vec<&str> = data.split(',').collect();
+    let mut total = 0;
+    for path in &paths {
+        let size = std::fs::metadata(path).map_err(|e| format!("{path}: {e}"))?.len() as usize;
+        total += if path.ends_with(".bin") {
+            size / RECORD
+        } else {
+            let file = std::fs::File::open(path).map_err(|e| format!("{path}: {e}"))?;
+            std::io::BufReader::new(file).lines().count()
+        };
     }
-    if rows.len() < 100 {
+    if total < 100 {
         return Err("not enough positions".into());
     }
-    let mut rng = Rng(1);
-    // Split by game order, so one game never lands on both sides.
-    let held_out = rows.len() / 40 + 1;
-    let (test, train) = rows.split_at_mut(held_out);
-    println!("{} positions, {} held out", train.len(), test.len());
+    // Small data sets keep a fortieth back. One game never lands on both sides,
+    // except the one that crosses the boundary.
+    let held_out = HELD_OUT.min(total / 40 + 1);
+    let mut test = Vec::new();
+    println!("about {} positions, {held_out} held out", total - held_out);
 
+    let mut rng = Rng(1);
     let n = FloatNet::size(hidden);
     let spread = |i: usize| if i < FEATURES * hidden { 0.2 } else { 0.1 };
     let w = (0..n).map(|i| (rng.unit() - 0.5) * spread(i)).collect();
     let mut net = FloatNet { h: hidden, w };
     let mut adam = Adam::new(n);
     for epoch in 1..=epochs {
-        shuffle(train, &mut rng);
         // Cosine decay.
         let done = (epoch - 1) as f32 / epochs as f32;
         let lr = 0.00003 + 0.001 * (1.0 + (done * std::f32::consts::PI).cos()) / 2.0;
-        for batch in train.chunks(4096) {
-            let (g, _) = batch_gradient(batch, n, threads, |p, g| net.gradient(p, g));
-            adam.step(&mut net.w, &g, lr);
-            // Keeps quantised values inside 16 bits.
-            net.w.iter_mut().for_each(|x| *x = x.clamp(-1.98, 1.98));
-        }
-        let (_, loss) = batch_gradient(test, n, threads, |p, g| net.gradient(p, g));
+        let mut first = true;
+        for_each_chunk(&paths, |mut chunk| {
+            let skip = if first { held_out.min(chunk.len()) } else { 0 };
+            if first && test.is_empty() {
+                test = chunk[..skip].to_vec();
+            }
+            first = false;
+            let train = &mut chunk[skip..];
+            shuffle(train, &mut rng);
+            for batch in train.chunks(4096) {
+                let (g, _) = batch_gradient(batch, n, threads, |p, g| net.gradient(p, g));
+                adam.step(&mut net.w, &g, lr);
+                // Keeps quantised values inside 16 bits.
+                net.w.iter_mut().for_each(|x| *x = x.clamp(-1.98, 1.98));
+            }
+            Ok(())
+        })?;
+        let (_, loss) = batch_gradient(&test, n, threads, |p, g| net.gradient(p, g));
         println!("epoch {epoch}: held-out loss {loss:.5}");
         std::fs::write(output, net.quantize().to_bytes()).map_err(|e| format!("{output}: {e}"))?;
     }
@@ -463,6 +580,18 @@ mod tests {
                 assert_eq!(found, want, "{fen}");
             }
         }
+    }
+
+    #[test]
+    fn binary_records_match_text() {
+        let fen = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1";
+        let board = Board::from_fen(fen).unwrap();
+        let text = parse_position(&format!("{fen}|-150|1")).unwrap();
+        let binary = read_record(&record(&board, -150, 1.0).unwrap());
+        assert_eq!(text.features(), binary.features());
+        assert_eq!((text.flip, text.bucket), (binary.flip, binary.bucket));
+        assert_eq!((text.score, text.result), (binary.score, binary.result));
+        assert_eq!((binary.score * SCALE as f32, binary.result), (150.0, 0.0));
     }
 
     #[test]

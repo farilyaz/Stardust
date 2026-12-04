@@ -140,8 +140,10 @@ fn open(path: &str) -> std::io::Result<BufWriter<std::fs::File>> {
     Ok(BufWriter::new(OpenOptions::new().create(true).append(true).open(path)?))
 }
 
-/// Writes `fen|score|result` lines, both from White's point of view.
+/// Writes `fen|score|result` lines, both from White's point of view, or
+/// binary records if the output ends in `.bin`.
 pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
+    let binary = o.output.ends_with(".bin");
     data_games(
         o,
         |_| Searcher::new(8, o.evaluator.clone()),
@@ -153,7 +155,14 @@ pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
                     continue;
                 }
                 let score = if p.board.stm == Color::White { p.score } else { -p.score };
-                writeln!(out, "{}|{score}|{result}", p.board.fen())?;
+                if binary {
+                    match crate::train::record(&p.board, score, result) {
+                        Some(r) => out.write_all(&r)?,
+                        None => continue,
+                    }
+                } else {
+                    writeln!(out, "{}|{score}|{result}", p.board.fen())?;
+                }
                 n += 1;
             }
             out.flush()?;
