@@ -31,9 +31,11 @@ const save = (key, value) => {
   try { localStorage.setItem('stardust.' + key, JSON.stringify(value)); } catch { /* storage is optional */ }
 };
 
-const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'dither', sound: true, eval: true, ...load('prefs', {}) };
+const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'onebit', sound: true, eval: true, ...load('prefs', {}) };
 // Themes that no longer exist fall back on the first one.
-if (!THEMES.some(([id]) => id === prefs.theme)) prefs.theme = THEMES[0][0];
+// 1-bit became the default board; move saved settings that only had the old one.
+if (prefs.look !== 2) { if (prefs.theme === 'dither') prefs.theme = 'onebit'; prefs.look = 2; }
+if (!THEMES.some(([id]) => id === prefs.theme)) prefs.theme = 'onebit';
 let game = null;      // { moves, color, side, time, clocks, result }
 let state = null;     // latest server view of the game
 let view = 0;         // position being shown
