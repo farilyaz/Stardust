@@ -5,7 +5,7 @@
 //! They are learned from game results, in `selfplay::learn_pruning`.
 use crate::controller::Context;
 
-pub const WEIGHTS: usize = 38;
+pub const WEIGHTS: usize = 41;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Pruning(pub [f32; WEIGHTS]);
@@ -127,6 +127,18 @@ impl Pruning {
         ((depth * depth) as f32 * (16.0 + 2.0 * self.0[32])).min(cap as f32) as i32
     }
 
+    /// ProbCut: how far above beta a capture must reach, and the shallowest
+    /// node where it is tried.
+    pub fn probcut(&self, depth: i32) -> Option<i32> {
+        let from = 5.0 + 0.4 * self.0[39];
+        ((depth as f32) >= from).then(|| (200.0 + 20.0 * self.0[38]) as i32)
+    }
+
+    /// How much capture history counts in move ordering, out of 1024.
+    pub fn capture_weight(&self) -> i32 {
+        (64.0 + 8.0 * self.0[40]) as i32
+    }
+
     /// Deepest node where each rule applies: winning, losing, move count and
     /// futility, then history.
     pub fn reaches(&self, depth: i32, rule: usize) -> bool {
@@ -143,6 +155,7 @@ mod tests {
     fn zeros_are_the_rules() {
         let p = Pruning::RULES;
         assert_eq!((p.window(), p.delta(), p.capture_limit()), ((20, 3.0), 180, 0));
+        assert_eq!((p.probcut(4), p.probcut(5), p.capture_weight()), (None, Some(200), 64));
         for depth in 1..12 {
             assert_eq!(p.move_count(depth, true), 3 + depth * depth);
             assert_eq!(p.move_count(depth, false), (3 + depth * depth) / 2);

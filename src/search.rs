@@ -536,10 +536,10 @@ impl Searcher {
         }
         // ProbCut: a capture that clears beta by a wide margin in a shallow
         // search very likely clears it in a full one.
-        let probcut = beta + 200;
+        let probcut = beta + self.pruning.probcut(depth).unwrap_or(0);
         if !pv_node
             && !in_check
-            && depth >= 5
+            && self.pruning.probcut(depth).is_some()
             && excluded.is_none()
             && !is_mate(beta)
             && !entry.is_some_and(|e| {
@@ -842,7 +842,9 @@ impl Searcher {
             let attacker = board.kind_at(m.from()).map_or(0, |k| k.idx() as i32);
             let promo = m.promotion().map_or(0, |k| k.idx() as i32 * 10);
             let base = if board.see_ge(m, 0) { 1 << 20 } else { -(1 << 20) };
-            let learned = self.captures[Self::capture_slot(board, m)] as i32 / 16;
+            let learned = self.captures[Self::capture_slot(board, m)] as i32
+                * self.pruning.capture_weight()
+                / 1024;
             return base + victim * 2048 + promo * 128 + learned - attacker;
         }
         if m == killers[0] {
