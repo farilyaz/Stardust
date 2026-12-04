@@ -45,7 +45,7 @@ For a chess GUI, build with `cargo build --release` and add `target/release/star
 
 - **Board:** bitboards, magic sliders and fully legal move generation, checked against published perft counts. Standard chess and Chess960.
 - **Evaluation:** an NNUE network that returns a score *and an uncertainty*. Pruning margins widen when the score is less certain. `EvalFile` loads another network, or `classic` for the hand-written evaluation.
-- **Search:** alpha-beta (principal variation search) with a shared transposition table, quiescence, the usual pruning, singular extensions and several threads (`Threads` option).
+- **Search:** alpha-beta (principal variation search) with a shared transposition table, quiescence, the usual pruning, ProbCut, singular extensions, quiet and capture history, and several threads (`Threads` option). With a clock it thinks longer when its best move keeps changing, and it can ponder on the opponent's time.
 - **Learned search settings:** 38 weights decide how far late moves are reduced, where each skip rule draws its line, and a few other limits such as the aspiration window and quiescence pruning. They start as the hand-written rules, play games against the opposite random nudge, and move towards the winner. The weights are in `nets/stardust.prune`; `PruningFile` loads others, or `rules` for the hand-written settings.
 - **Search controller:** an earlier experiment. A tiny network decides how deeply to search late moves, trained on reductions that were tried against a full search: how much work each saved, and what it missed. The weights are in `nets/stardust.ctrl`, loaded with `ControllerFile`. It is off by default because it has not yet made the engine stronger.
 
@@ -61,6 +61,9 @@ Measured on an Apple M2. All matches are paired games of fixed length, and margi
 | Learned pruning vs hand-written settings | 50 ms/move | 600 | +43 ± 20 |
 | 38 learned settings vs the first 26 | 50 ms/move | 600 | +91 ± 20 |
 | Same | 200 ms/move | 300 | +62 ± 28 |
+| Capture history | 50 ms/move | 800 | +6 ± 17 |
+| ProbCut, on top | 50 ms/move | 800 | −1 ± 16 |
+| Time management by best-move stability | 8 s + 0.08 s clocks | 600 | +12 ± 17 |
 | Search controller vs formula | 50 ms/move | 800 | +4 ± 17 |
 | Earlier controller design vs formula | 50 ms/move | 1600 | −2 ± 12 |
 | vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −49 ± 52 |
