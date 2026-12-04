@@ -27,7 +27,8 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       (--net classic is the hand-written evaluation)
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
                       --a-net --a-controller --b-net --b-controller
-  versus              two UCI programs: --a --a-options --b --b-options, rest as above
+  versus              two UCI programs: --a --a-options --b --b-options, rest as above;
+                      --tc 10+0.1 plays with clocks instead
                       (options look like Threads=1,UCI_Elo=2000)";
 
 type CliResult = Result<(), String>;
@@ -158,9 +159,18 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 let options = o.text(&format!("{name}-options"), "");
                 Spec::parse(&o.text(name, "stardust"), &options)
             };
-            let limit = match o.get("nodes", 0u64)? {
-                0 => Limit::Time(o.get("movetime", 50)?),
-                n => Limit::Nodes(n),
+            let limit = match (o.get("nodes", 0u64)?, o.0.get("tc")) {
+                (n, _) if n > 0 => Limit::Nodes(n),
+                // Seconds plus increment, such as 10+0.1.
+                (_, Some(tc)) => {
+                    let (base, inc) = tc.split_once('+').unwrap_or((tc, "0"));
+                    let ms = |x: &str| x.parse::<f64>().map(|s| (s * 1000.0) as u64);
+                    Limit::Clock(
+                        ms(base).map_err(|_| "bad --tc")?,
+                        ms(inc).map_err(|_| "bad --tc")?,
+                    )
+                }
+                _ => Limit::Time(o.get("movetime", 50)?),
             };
             let options = VersusOptions {
                 pairs: o.get("pairs", 100)?,

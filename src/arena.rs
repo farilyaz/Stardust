@@ -87,10 +87,15 @@ impl UciEngine {
         self.send(&match limit {
             Limit::Time(ms) => format!("go movetime {ms}"),
             Limit::Nodes(n) => format!("go nodes {n}"),
+            Limit::Clock(_, inc) => {
+                let [w, b] = g.clocks;
+                format!("go wtime {w} btime {b} winc {inc} binc {inc}")
+            }
         })?;
         let wait = match limit {
             Limit::Time(ms) => Duration::from_millis(ms + 5000),
             Limit::Nodes(_) => Duration::from_secs(120),
+            Limit::Clock(..) => Duration::from_millis(g.clocks[g.board.stm.idx()] + 5000),
         };
         let lines = self.wait_for("bestmove", wait)?;
         let uci = lines.last().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("");
@@ -152,6 +157,8 @@ fn parse_score(line: &str) -> Option<Score> {
 pub enum Limit {
     Time(u64),
     Nodes(u64),
+    /// A clock for each side: starting time and increment, in milliseconds.
+    Clock(u64, u64),
 }
 
 pub enum Player {
@@ -171,6 +178,7 @@ impl Player {
                         ..Default::default()
                     },
                     Limit::Nodes(n) => Limits { nodes: Some(n), ..Default::default() },
+                    Limit::Clock(_, inc) => Limits::clock(g.clocks[g.board.stm.idx()], inc, None),
                 };
                 let r = s.search(&g.board, &g.keys, limits, |_| {});
                 Ok((r.best, Some(Score::from_search(r.score))))
@@ -194,6 +202,8 @@ struct Record {
     board: Board,
     keys: Vec<u64>,
     moves: Vec<Move>,
+    /// Time left for White and Black, in milliseconds, in clock games.
+    clocks: [u64; 2],
 }
 
 /// Plays one game, white first in `players`. Returns White's result and why,
@@ -205,7 +215,9 @@ fn play(
     adjudicate: bool,
     mut on_move: impl FnMut(Move, Option<Score>) -> bool,
 ) -> Result<Option<(f32, &'static str)>, String> {
-    let mut g = Record { start, board: start, keys: Vec::new(), moves: Vec::new() };
+    let base = if let Limit::Clock(base, _) = limit { base } else { 0 };
+    let mut g =
+        Record { start, board: start, keys: Vec::new(), moves: Vec::new(), clocks: [base; 2] };
     let mut decisive = 0;
     loop {
         match game::status(&g.board, &g.keys) {
@@ -218,7 +230,17 @@ fn play(
             why => return Ok(Some((0.5, why))),
         }
         let side = g.board.stm;
+        let started = Instant::now();
         let (m, score) = players[side.idx()].best(&g, limit)?;
+        if let Limit::Clock(_, inc) = limit {
+            let used = started.elapsed().as_millis() as u64;
+            let left = &mut g.clocks[side.idx()];
+            // A little slack for the time it takes to pass messages.
+            if used > *left + 50 {
+                return Ok(Some((f32::from(side == Color::Black), "time forfeit")));
+            }
+            *left = left.saturating_sub(used) + inc;
+        }
         let score = score.map(|s| s.for_side(side));
         // Both sides must agree for several moves before the game is called.
         decisive = match score.map_or(0, Score::cp) {
