@@ -1,7 +1,8 @@
-// The look of the site: pictures redrawn in a few tones with ordered
-// dithering, like newspaper halftone, and the masks that dissolve captured
-// pieces. None of it is needed to play.
+// The look of the site: a dithered sky behind everything, a light and a dark
+// theme that dissolve into each other, and pictures redrawn in a few tones
+// with ordered dithering. None of it is needed to play.
 
+const root = document.documentElement;
 const still = matchMedia('(prefers-reduced-motion: reduce)');
 const BAYER = [
   0, 32, 8, 40, 2, 34, 10, 42, 48, 16, 56, 24, 50, 18, 58, 26,
@@ -10,7 +11,14 @@ const BAYER = [
   15, 47, 7, 39, 13, 45, 5, 37, 63, 31, 55, 23, 61, 29, 53, 21,
 ].map(v => (v + .5) / 64);
 
-// ---- Masks ----
+// ---- Theme ----
+const stored = () => { try { return localStorage.getItem('stardust.ui'); } catch { return null; } };
+const toggle = document.getElementById('uiToggle');
+const sync = () => {
+  const dark = root.dataset.ui !== 'light';
+  toggle?.setAttribute('aria-checked', dark);
+  document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#0c0c0b' : '#e8e4d8');
+};
 // Masks that show 0 to 16 of the 16 pixels in a 4 by 4 Bayer tile.
 const ORDER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5];
 const mask = k => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4' shape-rendering='crispEdges'>${
@@ -18,9 +26,130 @@ const mask = k => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='htt
 {
   const style = document.createElement('style');
   const frames = Array.from({ length: 17 }, (_, k) => `${(k / 16 * 100).toFixed(2)}% { mask-image: ${mask(k)}; }`).join('\n');
-  style.textContent = `@keyframes dither-in {\n${frames}\n}`;
+  style.textContent = `@keyframes dither-in {\n${frames}\n}
+::view-transition-old(root) { animation: none; }
+::view-transition-new(root) { animation: dither-in .42s linear both; mask-size: 8px 8px; mask-repeat: repeat; }`;
   document.head.append(style);
 }
+function setTheme(ui) {
+  const apply = () => { root.dataset.ui = ui; sync(); sky.recolor(); };
+  try { localStorage.setItem('stardust.ui', ui); } catch { /* storage is optional */ }
+  if (document.startViewTransition && !still.matches) document.startViewTransition(apply);
+  else apply();
+}
+toggle?.addEventListener('click', () => setTheme(root.dataset.ui === 'light' ? 'dark' : 'light'));
+// Follow the system until a choice is made here.
+matchMedia('(prefers-color-scheme: light)').addEventListener('change', e => {
+  if (!stored()) { root.dataset.ui = e.matches ? 'light' : 'dark'; sync(); sky.recolor(); }
+});
+
+// ---- Sky ----
+// A slow nebula and twinkling stars, drawn in two colours through an 8 by 8
+// Bayer matrix at a few screen pixels to each of its pixels.
+const sky = (() => {
+  const canvas = document.getElementById('sky');
+  const gl = canvas?.getContext('webgl', { antialias: false, alpha: false, preserveDrawingBuffer: false });
+  if (!gl) return { recolor() {} };
+  const PX = 3;
+  const vs = 'attribute vec2 p; void main() { gl_Position = vec4(p, 0., 1.); }';
+  const fs = `precision mediump float;
+uniform vec2 res; uniform float t; uniform vec2 mouse; uniform vec3 bg; uniform vec3 fg; uniform float bayer[64];
+float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float noise(vec2 p) {
+  vec2 i = floor(p), f = fract(p); f = f * f * (3. - 2. * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y);
+}
+float fbm(vec2 p) { float v = 0., a = .5; for (int i = 0; i < 5; i++) { v += a * noise(p); p = p * 2.03 + 7.1; a *= .5; } return v; }
+float threshold(vec2 c) {
+  int i = int(mod(c.x, 8.)) + int(mod(c.y, 8.)) * 8; float v = 0.;
+  for (int k = 0; k < 64; k++) if (k == i) v = bayer[k];
+  return v;
+}
+void main() {
+  vec2 c = gl_FragCoord.xy, uv = (c - .5 * res) / res.y;
+  // A loose spiral: the field turns more slowly the further out it is.
+  float r = length(uv), a = atan(uv.y, uv.x) + t * .02 + 1.6 / (r + .6);
+  vec2 q = vec2(cos(a), sin(a)) * r;
+  float n = fbm(q * 2.4 + vec2(t * .015, -t * .01));
+  float band = smoothstep(.95, .1, abs(r - .55 - .12 * sin(a * 2. + t * .05)));
+  float v = n * (.25 + .75 * band) * smoothstep(1.5, .15, r) * 1.1;
+  v += .22 * smoothstep(.35, 0., length(uv - mouse));
+  // Stars, each on its own cell and blinking at its own pace.
+  vec2 cell = floor(c / 2.); float h = hash(cell);
+  if (h > .9965) v += .6 + .4 * sin(t * (1. + 3. * hash(cell + 3.)) + h * 40.);
+  // Now and then a shooting star, a different one every few seconds.
+  float slot = floor(t / 5.), ph = fract(t / 5.) * 5.;
+  if (ph < 1.1 && hash(vec2(slot, 9.)) > .3) {
+    float aspect = res.x / res.y;
+    vec2 from = vec2((hash(vec2(slot, 1.)) - .2) * aspect * .6, .25 + hash(vec2(slot, 2.)) * .3);
+    vec2 dir = normalize(vec2(-1., -.35 - hash(vec2(slot, 3.)) * .4));
+    vec2 d = uv - (from + dir * ph * 1.1);
+    float behind = dot(d, -dir), across = abs(d.x * dir.y - d.y * dir.x);
+    if (behind > 0. && behind < .3) v += (1. - behind / .3) * step(across, .004) * (1. - ph / 1.1) * 1.6;
+  }
+  float on = step(threshold(c), clamp(v, 0., 1.));
+  gl_FragColor = vec4(mix(bg, fg, on), 1.);
+}`;
+  const shader = (type, src) => { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); return s; };
+  const prog = gl.createProgram();
+  gl.attachShader(prog, shader(gl.VERTEX_SHADER, vs));
+  gl.attachShader(prog, shader(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) return { recolor() {} };
+  gl.useProgram(prog);
+  gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+  gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+  const at = gl.getAttribLocation(prog, 'p');
+  gl.enableVertexAttribArray(at);
+  gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+  const u = name => gl.getUniformLocation(prog, name);
+  gl.uniform1fv(u('bayer'), BAYER);
+  const mouse = { x: .35, y: .2, tx: .35, ty: .2 };
+  const rgb = name => {
+    const v = getComputedStyle(root).getPropertyValue(name).trim();
+    const m = v.match(/^#(..)(..)(..)$/);
+    return m ? m.slice(1).map(h => parseInt(h, 16) / 255) : [0, 0, 0];
+  };
+  const resize = () => {
+    canvas.width = Math.ceil(innerWidth / PX);
+    canvas.height = Math.ceil(innerHeight / PX);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.uniform2f(u('res'), canvas.width, canvas.height);
+  };
+  addEventListener('resize', () => { resize(); paint(performance.now()); });
+  addEventListener('pointermove', e => {
+    mouse.tx = (e.clientX - innerWidth / 2) / innerHeight;
+    mouse.ty = (innerHeight / 2 - e.clientY) / innerHeight;
+  }, { passive: true });
+  const t0 = performance.now();
+  let last = 0, running = false;
+  function paint(now) {
+    mouse.x += (mouse.tx - mouse.x) * .05;
+    mouse.y += (mouse.ty - mouse.y) * .05;
+    gl.uniform1f(u('t'), (now - t0) / 1000 + 40);
+    gl.uniform2f(u('mouse'), mouse.x, mouse.y);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  // One loop at most, at about 30 frames a second, and none while hidden.
+  function loop(now) {
+    if (still.matches) { running = false; return; }
+    requestAnimationFrame(loop);
+    if (document.hidden || now - last < 33) return;
+    last = now;
+    paint(now);
+  }
+  const start = () => { if (!running && !still.matches) { running = true; requestAnimationFrame(loop); } };
+  // A new theme is painted at once, even in a background tab.
+  const recolor = () => {
+    gl.uniform3fv(u('bg'), rgb('--sky'));
+    gl.uniform3fv(u('fg'), rgb('--sky-ink'));
+    paint(performance.now());
+  };
+  resize(); recolor(); start();
+  still.addEventListener('change', start);
+  return { recolor };
+})();
+sync();
 
 // ---- Pictures ----
 // Pictures are redrawn in four greys, with any soft edge dithered to fully on
@@ -87,10 +216,3 @@ document.querySelectorAll('[data-scramble]').forEach(el => {
     }, 28);
   });
 });
-
-// ---- Dateline ----
-// Today's date in the masthead, as a paper would print it.
-{
-  const line = document.getElementById('dateline');
-  if (line) line.textContent = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' }) + ' · Free to play';
-}
