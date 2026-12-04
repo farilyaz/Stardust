@@ -77,6 +77,16 @@ void main() {
   // Stars, each on its own cell and blinking at its own pace.
   vec2 cell = floor(c / 2.); float h = hash(cell);
   if (h > .9965) v += .6 + .4 * sin(t * (1. + 3. * hash(cell + 3.)) + h * 40.);
+  // Now and then a shooting star, a different one every few seconds.
+  float slot = floor(t / 5.), ph = fract(t / 5.) * 5.;
+  if (ph < 1.1 && hash(vec2(slot, 9.)) > .3) {
+    float aspect = res.x / res.y;
+    vec2 from = vec2((hash(vec2(slot, 1.)) - .2) * aspect * .6, .25 + hash(vec2(slot, 2.)) * .3);
+    vec2 dir = normalize(vec2(-1., -.35 - hash(vec2(slot, 3.)) * .4));
+    vec2 d = uv - (from + dir * ph * 1.1);
+    float behind = dot(d, -dir), across = abs(d.x * dir.y - d.y * dir.x);
+    if (behind > 0. && behind < .3) v += (1. - behind / .3) * step(across, .004) * (1. - ph / 1.1) * 1.6;
+  }
   float on = step(threshold(c), clamp(v, 0., 1.));
   gl_FragColor = vec4(mix(bg, fg, on), 1.);
 }`;

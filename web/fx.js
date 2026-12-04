@@ -146,3 +146,47 @@ export function party(how) {
   }
   requestAnimationFrame(frame);
 }
+
+// ---- Board flourishes ----
+// `x` and `y` are in squares from the board's top left.
+const BITS = ['#f3efe4', '#d6cfbd', '#a8a196'];
+// A landing kicks up a little pixel dust.
+export function dust(board, x, y) {
+  if (still()) return;
+  const box = document.createElement('div');
+  box.className = 'dust';
+  box.style.left = `${(x + .5) * 12.5}%`;
+  box.style.top = `${(y + .86) * 12.5}%`;
+  for (let i = 0; i < 9; i++) {
+    const a = Math.PI * (1 + i / 8) + (Math.random() - .5) * .3, d = 14 + Math.random() * 16;
+    box.insertAdjacentHTML('beforeend', `<i style="--x:${Math.cos(a) * d}px;--y:${Math.sin(a) * d * .55}px;background:${BITS[i % 3]}"></i>`);
+  }
+  board.append(box);
+  setTimeout(() => box.remove(), 520);
+}
+// A piece that lands squashes and springs back.
+export function squash(el) {
+  if (still()) return;
+  el.querySelector('.art')?.animate([
+    { transform: 'scale(1)' }, { transform: 'scale(1.14, .84)' }, { transform: 'scale(.94, 1.08)' }, { transform: 'scale(1)' },
+  ], { duration: 260, easing: 'ease-out' });
+}
+// A captured piece dissolves through the same Bayer masks as a theme change.
+export function vanish(el) {
+  if (still()) { el.remove(); return; }
+  el.classList.add('vanish');
+  setTimeout(() => el.remove(), 420);
+}
+// Dragging leaves a short trail of twinkles.
+let lastTwinkle = 0;
+export function twinkle(board, clientX, clientY) {
+  const now = performance.now();
+  if (still() || now - lastTwinkle < 40) return;
+  lastTwinkle = now;
+  const r = board.getBoundingClientRect(), i = document.createElement('i');
+  i.className = 'twinkle';
+  i.style.left = `${clientX - r.left + (Math.random() - .5) * 18}px`;
+  i.style.top = `${clientY - r.top + (Math.random() - .5) * 18}px`;
+  board.append(i);
+  setTimeout(() => i.remove(), 600);
+}

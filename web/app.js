@@ -1,7 +1,7 @@
 import { ask } from '/ask.js';
 import { LOCAL } from '/host.js';
 import { pieceSvg } from '/pieces.js';
-import { party, raise, sounds } from '/fx.js';
+import { dust, party, raise, sounds, squash, twinkle, vanish } from '/fx.js';
 import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from '/review.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -169,6 +169,10 @@ const myTurn = () => game && !game.result && state && atEnd() && !thinking && !b
 function movePiece(p, i) {
   const [x, y] = place(i);
   p.el.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
+  // A piece that changed square lands with a bump once it gets there.
+  const moved = p.at !== undefined && p.at !== i && p.flip === flipped;
+  p.at = i; p.flip = flipped;
+  if (moved) setTimeout(() => { if (p.at === i && p.el.isConnected) { squash(p.el); dust($('board'), x, y); } }, p.el.classList.contains('drag') ? 0 : 170);
 }
 function drawPieces() {
   const want = shown();
@@ -189,7 +193,8 @@ function drawPieces() {
     }
     pieces.set(i, p);
   }
-  for (const [, p] of loose) p.el.remove();
+  // Captured pieces dissolve; a jump across the game just clears the board.
+  for (const [, p] of loose) loose.length <= 2 ? vanish(p.el) : p.el.remove();
   for (const [i, p] of pieces) if (drag?.piece !== p) movePiece(p, i);
 }
 function drawSquares() {
@@ -905,6 +910,7 @@ $('board').addEventListener('pointermove', e => {
   }
   if (!drag) return;
   dragTo(e);
+  twinkle($('board'), e.clientX, e.clientY);
   const over = squareAt(e);
   if (over !== drag.over) { drag.over = over; drawSquares(); }
 });
