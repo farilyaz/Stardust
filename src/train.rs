@@ -446,6 +446,29 @@ pub fn convert(input: &str, output: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Loss of a saved network on the first positions of a binary file, measured
+/// the way `train-nnue` measures it. Checks networks trained elsewhere.
+pub fn nnue_loss(net: &str, data: &str, count: usize, threads: usize) -> Result<f32, String> {
+    let q = Network::load(net)?;
+    let h = q.hidden;
+    let mut w = Vec::with_capacity(FloatNet::size(h));
+    w.extend(q.feature_weights.iter().chain(&q.feature_biases).map(|&x| x as f32 / QA as f32));
+    for b in 0..BUCKETS {
+        w.extend(q.output_weights[b * 4 * h..][..4 * h].iter().map(|&x| x as f32 / QB as f32));
+        w.extend(q.output_biases[b * 2..][..2].iter().map(|&x| x as f32 / (QA * QB) as f32));
+    }
+    let net = FloatNet { h, w };
+    let mut file = std::fs::File::open(data).map_err(|e| format!("{data}: {e}"))?;
+    let mut bytes = vec![0; count * RECORD];
+    let n = read_full(&mut file, &mut bytes).map_err(|e| format!("{data}: {e}"))? / RECORD;
+    if n == 0 {
+        return Err("no positions".into());
+    }
+    let test: Vec<Position> = bytes[..n * RECORD].chunks_exact(RECORD).map(read_record).collect();
+    let (_, loss) = batch_gradient(&test, FloatNet::size(h), threads, |p, g| net.gradient(p, g));
+    Ok(loss)
+}
+
 /// `data` may name several files, separated by commas. The held-out positions
 /// come from the start of the first file.
 pub fn train_nnue(

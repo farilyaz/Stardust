@@ -22,6 +22,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   convert             text positions to binary: --data --out
   gen-decisions       controller data: as above, plus --rate
   train-nnue          --data --out --hidden --epochs --threads
+  nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
   train-controller    --data --out --epochs --threads --penalty
                       (--net classic is the hand-written evaluation)
@@ -147,6 +148,17 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             o.get("epochs", 10)?,
             threads,
         ),
+        "nnue-loss" => {
+            let net = o.text("net", "stardust.nnue");
+            let loss = train::nnue_loss(
+                &net,
+                &o.text("data", "positions.bin"),
+                o.get("count", 200_000)?,
+                threads,
+            )?;
+            println!("loss {loss:.5}");
+            Ok(())
+        }
         "train-controller" => train::train_controller(
             &o.text("data", "decisions.bin"),
             &o.text("out", "stardust.ctrl"),
