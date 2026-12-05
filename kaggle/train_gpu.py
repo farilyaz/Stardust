@@ -8,10 +8,18 @@ an output ending in .bin). The held-out positions come from the start of the
 first file, as in the Rust trainer.
 
     python3 kaggle/train_gpu.py --data a.bin,b.bin --out net.nnue --hidden 512 --epochs 15
+
+After every epoch it saves the network and a checkpoint (weights, optimiser and
+epoch) next to it, and starts again from that checkpoint if one is there. With
+--hf-repo it also copies both to a private Hugging Face repository in the
+background, and fetches the checkpoint from there when there is none locally,
+so a run that dies can carry on elsewhere. The token comes from HF_TOKEN.
 """
 import argparse
 import math
+import os
 import struct
+import threading
 import time
 
 import numpy as np
@@ -110,6 +118,48 @@ def save(net, path):
         f.write(b"".join(parts))
 
 
+class Uploader:
+    """Copies files to a Hugging Face repository without holding up training."""
+
+    def __init__(self, repo):
+        from huggingface_hub import HfApi
+
+        self.api, self.repo, self.thread = HfApi(), repo, None
+        self.api.create_repo(repo, private=True, exist_ok=True)
+
+    def fetch(self, name, folder):
+        from huggingface_hub import hf_hub_download
+
+        try:
+            return hf_hub_download(self.repo, name, local_dir=folder)
+        except Exception as e:  # nothing saved yet, or no connection
+            print(f"no {name} on Hugging Face ({type(e).__name__})", flush=True)
+            return None
+
+    def send(self, files, note):
+        self.wait()
+
+        def run():
+            for local, name in files:
+                for attempt in range(3):
+                    try:
+                        self.api.upload_file(path_or_fileobj=local, path_in_repo=name,
+                                             repo_id=self.repo, commit_message=note)
+                        break
+                    except Exception as e:
+                        print(f"upload of {name} failed ({e}), try {attempt + 1} of 3", flush=True)
+                        time.sleep(30)
+
+        self.thread = threading.Thread(target=run)
+        self.thread.start()
+
+    def wait(self):
+        """Files must not change while they upload, so saving waits for this."""
+        if self.thread:
+            self.thread.join()
+            self.thread = None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True, help="binary files, separated by commas")
@@ -119,6 +169,7 @@ def main():
     ap.add_argument("--batch", type=int, default=4096)
     ap.add_argument("--lr", type=float, default=0.001, help="peak learning rate")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--hf-repo", default="", help="for example name/stardust-nnue")
     args = ap.parse_args()
     torch.manual_seed(args.seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -142,8 +193,26 @@ def main():
                         for i in range(0, len(test), 65536))
         return total / len(test)
 
+    checkpoint = args.out + ".pt"
+    name = os.path.basename(args.out)
+    hf = Uploader(args.hf_repo) if args.hf_repo else None
+    if hf and not os.path.exists(checkpoint):
+        fetched = hf.fetch(os.path.basename(checkpoint), os.path.dirname(os.path.abspath(checkpoint)))
+        if fetched and os.path.abspath(fetched) != os.path.abspath(checkpoint):
+            os.replace(fetched, checkpoint)
+    first = 1
+    if os.path.exists(checkpoint):
+        state = torch.load(checkpoint, map_location=dev)
+        if state["hidden"] != args.hidden or state["epochs"] != args.epochs:
+            raise SystemExit(f"{checkpoint} is for {state['hidden']} neurons and "
+                             f"{state['epochs']} epochs; move it away to start afresh")
+        net.load_state_dict(state["net"])
+        opt.load_state_dict(state["opt"])
+        torch.set_rng_state(state["rng"])
+        first = state["epoch"] + 1
+        print(f"resuming after epoch {state['epoch']}", flush=True)
     print(f"start: held-out loss {held_out_loss():.5f}", flush=True)
-    for epoch in range(1, args.epochs + 1):
+    for epoch in range(first, args.epochs + 1):
         done = (epoch - 1) / args.epochs
         lr = 0.03 * args.lr + args.lr * (1 + math.cos(done * math.pi)) / 2
         for g in opt.param_groups:
@@ -157,9 +226,24 @@ def main():
                 for p in net.parameters():
                     p.clamp_(-LIMIT, LIMIT)
                 net.ft[PAD].zero_()
+        loss = held_out_loss()
+        if hf:
+            hf.wait()
         save(net, args.out)
-        print(f"epoch {epoch}: held-out loss {held_out_loss():.5f}, lr {lr:.6f}, "
+        torch.save({"hidden": args.hidden, "epochs": args.epochs, "epoch": epoch, "loss": loss,
+                    "net": net.state_dict(), "opt": opt.state_dict(),
+                    "rng": torch.get_rng_state()}, checkpoint + ".tmp")
+        os.replace(checkpoint + ".tmp", checkpoint)  # never leaves half a checkpoint
+        print(f"epoch {epoch}: held-out loss {loss:.5f}, lr {lr:.6f}, "
               f"{time.time() - start:.0f} s", flush=True)
+        if hf:
+            stem = name.removesuffix(".nnue")
+            hf.send([(args.out, name), (args.out, f"epochs/{stem}-epoch{epoch}.nnue"),
+                     (checkpoint, os.path.basename(checkpoint))],
+                    f"Epoch {epoch}: held-out loss {loss:.5f}")
+    if hf:
+        hf.wait()
+        print(f"saved to https://huggingface.co/{args.hf_repo}", flush=True)
 
 
 if __name__ == "__main__":
