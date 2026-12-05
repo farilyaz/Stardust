@@ -85,6 +85,7 @@ stardust gen-decisions --out d.bin --games 1000 --nodes 20000
 stardust train-controller --data d.bin --out c.ctrl
 stardust gen-positions --out p.txt --games 10000 --nodes 5000
 stardust train-nnue --data p.txt --out n.nnue --hidden 128 --epochs 10
+stardust nnue-loss --net n.nnue --data p.bin
 stardust learn-pruning --out p.prune --games 30000 --nodes 6000 --threads 8
 stardust match --pairs 1000 --movetime 50 --a-controller c.ctrl
 ```
@@ -94,6 +95,10 @@ stardust match --pairs 1000 --movetime 50 --a-controller c.ctrl
 ```bash
 stardust versus --a target/release/stardust --b stockfish --b-options Threads=1,UCI_LimitStrength=true,UCI_Elo=3000 --movetime 200 --pairs 50 --threads 4 --elo0 0 --elo1 0
 ```
+
+### Training on Kaggle
+
+A laptop makes positions slowly, so `kaggle/` has two notebooks for Kaggle's free machines. [`generate.ipynb`](kaggle/generate.ipynb) runs self-play on the free CPUs for up to 12 hours a run, roughly 8 to 12 million positions each; several copies with different seeds can run at once. [`train.ipynb`](kaggle/train.ipynb) trains the network on a free GPU with [`train_gpu.py`](kaggle/train_gpu.py), a PyTorch version of `train-nnue` with the same network, loss and file format. Its last cell checks the saved file with `stardust nnue-loss`, which measures any network on the start of a binary data file the same way the Rust trainer does. On a test sample the two trainers reached a held-out loss of 0.0109 and 0.0119, and `nnue-loss` agreed with the PyTorch loss to within 0.0001.
 
 ## Hosting the website
 
