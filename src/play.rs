@@ -148,7 +148,10 @@ fn offers_piece(board: &Board, to: Square, taken: i32) -> bool {
     if board.kind_at(to).is_none_or(|k| k == Kind::Pawn || k == Kind::King) {
         return false;
     }
-    board.legal_moves().iter().any(|&m| m.is_capture() && m.to() == to && board.see_ge(m, taken + 180))
+    board
+        .legal_moves()
+        .iter()
+        .any(|&m| m.is_capture() && m.to() == to && board.see_ge(m, taken + 180))
 }
 
 pub fn quote(s: &str) -> String {
