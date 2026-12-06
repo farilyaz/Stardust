@@ -17,7 +17,7 @@ Stardust is designed, written and tuned by one person, in Rust with no libraries
 
 ## Latest
 
-- **Neural network evaluation,** trained only on Stardust's own games and built in: +360 ± 50 Elo over the hand-written evaluation.
+- **Neural network evaluation,** trained only on Stardust's own games and built in: +360 ± 50 Elo over the hand-written evaluation. The current network has 512 neurons per side, trained on a free Kaggle GPU, and beat the 256-neuron one by +42 ± 21 and +24 ± 22.
 - **Plays in the browser.** The engine compiles to WebAssembly and runs on the visitor's computer.
 - **Arena:** live matches against Stockfish and other engines on your computer.
 - **Multi-threaded search:** 4 threads gain +195 ± 50 Elo over 1.
@@ -44,7 +44,7 @@ For a chess GUI, build with `cargo build --release` and add `target/release/star
 ## How it works
 
 - **Board:** bitboards, magic sliders and fully legal move generation, checked against published perft counts. Standard chess and Chess960.
-- **Evaluation:** an NNUE network that returns a score *and an uncertainty*. Pruning margins widen when the score is less certain. `EvalFile` loads another network, or `classic` for the hand-written evaluation.
+- **Evaluation:** an NNUE network (768 inputs to 512 neurons per side, 8 output buckets by piece count, trained on its own games) that returns a score *and an uncertainty*. Pruning margins widen when the score is less certain. `EvalFile` loads another network, or `classic` for the hand-written evaluation.
 - **Search:** alpha-beta (principal variation search) with a shared transposition table, quiescence, the usual pruning, ProbCut, singular extensions, quiet and capture history, and several threads (`Threads` option). With a clock it thinks longer when its best move keeps changing, and it can ponder on the opponent's time.
 - **Learned search settings:** 41 weights decide how far late moves are reduced, where each skip rule draws its line, and a few other limits such as the aspiration window, quiescence pruning, ProbCut and how much capture history counts. They start as the hand-written rules, play games against the opposite random nudge, and move towards the winner. The weights are in `nets/stardust.prune`; `PruningFile` loads others, or `rules` for the hand-written settings.
 - **Search controller:** an earlier experiment. A tiny network decides how deeply to search late moves, trained on reductions that were tried against a full search: how much work each saved, and what it missed. The weights are in `nets/stardust.ctrl`, loaded with `ControllerFile`. It is off by default because it has not yet made the engine stronger.
@@ -55,7 +55,9 @@ Measured on an Apple M2. All matches are paired games of fixed length, and margi
 
 | Match | Settings | Games | Elo |
 |---|---|---|---|
-| Current network vs the previous one | 50 ms/move | 400 | +55 ± 27 |
+| 512-neuron network vs 256 | 50 ms/move | 600 | +42 ± 21 |
+| Same, fresh openings | 50 ms/move | 600 | +24 ± 22 |
+| 256-neuron network vs the one before | 50 ms/move | 400 | +55 ± 27 |
 | Network vs hand-written evaluation | 50 ms/move | 300 | +395 ± 67 |
 | 4 threads vs 1 | 100 ms/move | 120 | +195 ± 50 |
 | Learned pruning vs hand-written settings | 50 ms/move | 600 | +43 ± 20 |
@@ -68,8 +70,8 @@ Measured on an Apple M2. All matches are paired games of fixed length, and margi
 | Time management by best-move stability | 8 s + 0.08 s clocks | 600 | +12 ± 17 |
 | Search controller vs formula | 50 ms/move | 800 | +4 ± 17 |
 | Earlier controller design vs formula | 50 ms/move | 1600 | −2 ± 12 |
-| vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | +7 ± 56 |
-| vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −56 ± 66 |
+| 256 network, vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | +7 ± 56 |
+| 256 network, vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −56 ± 66 |
 | With 38 settings, vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −49 ± 52 |
 | With 38 settings, vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −196 ± 60 |
 | Before the 38 settings, vs Stockfish 19 limited to 2700 | 200 ms/move | 100 | +246 ± 82 |
