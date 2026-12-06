@@ -6,7 +6,7 @@ import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // Measured natively, see the README. In a browser it is somewhat weaker.
-const BOT = 'Stardust', RATING = '~3050';
+const BOT = 'Stardust', RATING = '~3000';
 // Minutes and seconds added per move.
 const TIMES = [
   ['Bullet', 'bullet', [[1, 0], [1, 1], [2, 1]]],

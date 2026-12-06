@@ -72,13 +72,15 @@ Measured on an Apple M2. All matches are paired games of fixed length, and margi
 | Earlier controller design vs formula | 50 ms/move | 1600 | −2 ± 12 |
 | 256 network, vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | +7 ± 56 |
 | 256 network, vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −56 ± 66 |
+| 512 network, vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −60 ± 54 |
+| 512 network, vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −127 ± 46 |
 | With 38 settings, vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −49 ± 52 |
 | With 38 settings, vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −196 ± 60 |
 | Before the 38 settings, vs Stockfish 19 limited to 2700 | 200 ms/move | 100 | +246 ± 82 |
 | Before the 38 settings, vs Stockfish 19 limited to 3000 | 200 ms/move | 100 | −115 ± 54 |
 | Before the 38 settings, vs Stockfish 19 limited to 3190 | 200 ms/move | 100 | −182 ± 51 |
 
-The Stockfish results put Stardust near **3050 on Stockfish's `UCI_Elo` scale**, on one thread. This is approximate: that scale was not set at such fast time controls and is not a human or rating-list rating. Full-strength Stockfish is far stronger. The controller rows are the best of several settings tried (the second was a fresh test of a setting picked by an earlier one), and none showed a gain outside the margin. Stockfish is only an opponent; nothing in Stardust is trained on its games or evaluations.
+The Stockfish results put Stardust near **3000 on Stockfish's `UCI_Elo` scale**, on one thread (about 3050 with the 256 network and 3000 with the 512 one; the two are within the margins, and the 512 network won its direct matches). This is approximate: that scale was not set at such fast time controls and is not a human or rating-list rating. Full-strength Stockfish is far stronger. The controller rows are the best of several settings tried (the second was a fresh test of a setting picked by an earlier one), and none showed a gain outside the margin. Stockfish is only an opponent; nothing in Stardust is trained on its games or evaluations.
 
 ## Training and testing
 
