@@ -274,12 +274,14 @@ addEventListener('keydown', e => {
 
 // ---- Tabs ----
 function route() {
-  $('tabArena').hidden = !LOCAL;
+  // The Arena needs the local server, so the hosted site has nothing to switch to.
+  $('pages').hidden = !LOCAL;
   if (!LOCAL && location.hash === '#arena') history.replaceState(null, '', '#play');
   const on = location.hash === '#arena';
   $('play').hidden = on;
   $('arena').hidden = !on;
   $('tabArena').toggleAttribute('aria-current', on);
+  $('tabPlay').toggleAttribute('aria-current', !on);
   if (on) poll();
 }
 addEventListener('hashchange', route);
