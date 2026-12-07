@@ -14,6 +14,11 @@ epoch) next to it, and starts again from that checkpoint if one is there. With
 --hf-repo it also copies both to a private Hugging Face repository in the
 background, and fetches the checkpoint from there when there is none locally,
 so a run that dies can carry on elsewhere. The token comes from HF_TOKEN.
+
+With --hours the run is set by time instead: the learning rate falls with the
+time used, epochs go on until it runs out, and a checkpoint is also saved every
+half hour. Data without game results (Stockfish scores from Lichess, say) wants
+--result-weight 0, so the score alone is the target.
 """
 import argparse
 import math
@@ -89,10 +94,13 @@ class Net(torch.nn.Module):
         return out[:, 0], out[:, 1]
 
 
+RESULT_WEIGHT = 0.1  # share of the game result in the target; set by --result-weight
+
+
 def loss_of(net, rec):
     own, opp, bucket, score, result = decode(rec)
     x, u = net(own, opp, bucket)
-    target = 0.9 * torch.sigmoid(score) + 0.1 * result
+    target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
     guess = torch.sigmoid(x)
     error = (x - score).abs().clamp(max=1).detach()
     return ((guess - target) ** 2 + U * (u - error) ** 2).mean()
@@ -170,7 +178,14 @@ def main():
     ap.add_argument("--lr", type=float, default=0.001, help="peak learning rate")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--hf-repo", default="", help="for example name/stardust-nnue")
+    ap.add_argument("--hours", type=float, default=0, help="train for this long instead of --epochs")
+    ap.add_argument("--result-weight", type=float, default=0.1)
     args = ap.parse_args()
+    global RESULT_WEIGHT
+    RESULT_WEIGHT = args.result_weight
+    timed = args.hours > 0
+    if timed:
+        args.epochs = 0  # recorded in the checkpoint; a timed run has no fixed count
     torch.manual_seed(args.seed)
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"device {dev}", flush=True)
@@ -205,20 +220,53 @@ def main():
         state = torch.load(checkpoint, map_location=dev)
         if state["hidden"] != args.hidden or state["epochs"] != args.epochs:
             raise SystemExit(f"{checkpoint} is for {state['hidden']} neurons and "
-                             f"{state['epochs']} epochs; move it away to start afresh")
+                             f"{state['epochs']} epochs (0 for a timed run); move it away to start afresh")
         net.load_state_dict(state["net"])
         opt.load_state_dict(state["opt"])
         torch.set_rng_state(state["rng"])
         first = state["epoch"] + 1
+        used = state.get("used", 0.0)
         print(f"resuming after epoch {state['epoch']}", flush=True)
+    else:
+        used = 0.0  # seconds of training so far, for a timed run
+    budget = args.hours * 3600
+
+    def rate(done):
+        return 0.03 * args.lr + args.lr * (1 + math.cos(min(done, 1) * math.pi)) / 2
+
+    def save_all(epoch, loss):
+        if hf:
+            hf.wait()
+        save(net, args.out)
+        torch.save({"hidden": args.hidden, "epochs": args.epochs, "epoch": epoch, "loss": loss,
+                    "used": used, "net": net.state_dict(), "opt": opt.state_dict(),
+                    "rng": torch.get_rng_state()}, checkpoint + ".tmp")
+        os.replace(checkpoint + ".tmp", checkpoint)  # never leaves half a checkpoint
+
     print(f"start: held-out loss {held_out_loss():.5f}", flush=True)
-    for epoch in range(first, args.epochs + 1):
-        done = (epoch - 1) / args.epochs
-        lr = 0.03 * args.lr + args.lr * (1 + math.cos(done * math.pi)) / 2
+    epoch = first
+    while (used < budget) if timed else (epoch <= args.epochs):
+        lr = rate(used / budget if timed else (epoch - 1) / args.epochs)
         for g in opt.param_groups:
             g["lr"] = lr
         start, order = time.time(), torch.randperm(len(train), device=dev)
-        for i in range(0, len(train), args.batch):
+        tick, last_save = start, start
+        for n, i in enumerate(range(0, len(train), args.batch)):
+            if timed and n % 100 == 0:
+                now = time.time()
+                used += now - tick
+                tick = now
+                if used >= budget:
+                    break
+                for g in opt.param_groups:
+                    g["lr"] = rate(used / budget)
+                if now - last_save > 1800:
+                    last_save = now
+                    save_all(epoch - 1, float("nan"))  # mid-epoch: resumes with this epoch
+                    print(f"saved during epoch {epoch}, {used / 3600:.2f} h used", flush=True)
+                    if hf:
+                        hf.send([(args.out, name), (checkpoint, os.path.basename(checkpoint))],
+                                f"During epoch {epoch}: {used / 3600:.2f} h used")
             opt.zero_grad(set_to_none=True)
             loss_of(net, train[order[i : i + args.batch]]).backward()
             opt.step()
@@ -226,21 +274,20 @@ def main():
                 for p in net.parameters():
                     p.clamp_(-LIMIT, LIMIT)
                 net.ft[PAD].zero_()
+        if timed:
+            used += time.time() - tick
         loss = held_out_loss()
-        if hf:
-            hf.wait()
-        save(net, args.out)
-        torch.save({"hidden": args.hidden, "epochs": args.epochs, "epoch": epoch, "loss": loss,
-                    "net": net.state_dict(), "opt": opt.state_dict(),
-                    "rng": torch.get_rng_state()}, checkpoint + ".tmp")
-        os.replace(checkpoint + ".tmp", checkpoint)  # never leaves half a checkpoint
+        save_all(epoch, loss)
+        lr = opt.param_groups[0]["lr"]
         print(f"epoch {epoch}: held-out loss {loss:.5f}, lr {lr:.6f}, "
-              f"{time.time() - start:.0f} s", flush=True)
+              f"{time.time() - start:.0f} s" + (f", {used / 3600:.2f} h of {args.hours} used" if timed else ""),
+              flush=True)
         if hf:
             stem = name.removesuffix(".nnue")
             hf.send([(args.out, name), (args.out, f"epochs/{stem}-epoch{epoch}.nnue"),
                      (checkpoint, os.path.basename(checkpoint))],
                     f"Epoch {epoch}: held-out loss {loss:.5f}")
+        epoch += 1
     if hf:
         hf.wait()
         print(f"saved to https://huggingface.co/{args.hf_repo}", flush=True)

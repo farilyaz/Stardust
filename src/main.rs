@@ -19,7 +19,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   bench               fixed search benchmark
   perft <depth> [fen] count legal move sequences
   gen-positions       NNUE data: --out (.bin for binary) --games --nodes --threads --seed --net
-  convert             text positions to binary: --data --out
+  convert             text positions to binary: --data (- for standard input) --out
   gen-decisions       controller data: as above, plus --rate
   train-nnue          --data --out --hidden --epochs --threads
   nnue-loss           loss of --net on the first --count positions of --data (.bin)

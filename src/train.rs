@@ -423,18 +423,30 @@ fn read_full(file: &mut std::fs::File, buf: &mut [u8]) -> std::io::Result<usize>
     Ok(n)
 }
 
-/// Rewrites text data as binary.
+/// Rewrites text data as binary. Lines are `fen|score|result`, with an optional
+/// fourth field, the best move in UCI form. With it, positions in check or whose
+/// best move is a capture or promotion are left out, as `gen-positions` does,
+/// since only quiet positions have a meaningful static score. `-` reads standard input.
 pub fn convert(input: &str, output: &str) -> Result<(), String> {
     use std::io::Write;
-    let file = std::fs::File::open(input).map_err(|e| format!("{input}: {e}"))?;
+    let file: Box<dyn std::io::Read> = match input {
+        "-" => Box::new(std::io::stdin()),
+        _ => Box::new(std::fs::File::open(input).map_err(|e| format!("{input}: {e}"))?),
+    };
     let out = std::fs::File::create(output).map_err(|e| format!("{output}: {e}"))?;
     let mut out = std::io::BufWriter::new(out);
     let mut n = 0;
-    for line in std::io::BufReader::new(file).lines().map_while(Result::ok) {
+    for line in std::io::BufReader::with_capacity(1 << 20, file).lines().map_while(Result::ok) {
         let mut parts = line.split('|');
         let parsed = (|| {
             let board = Board::from_fen(parts.next()?).ok()?;
-            record(&board, parts.next()?.parse().ok()?, parts.next()?.parse().ok()?)
+            let (score, result) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
+            if let Some(best) = parts.next() {
+                if board.in_check() || !board.parse_uci(best.trim())?.is_quiet() {
+                    return None;
+                }
+            }
+            record(&board, score, result)
         })();
         if let Some(r) = parsed {
             out.write_all(&r).map_err(|e| e.to_string())?;
