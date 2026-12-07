@@ -262,6 +262,7 @@ function drawPlayers() {
   const bottom = flipped ? 'b' : 'w', mine = game?.color ?? 'w';
   for (const [id, c] of [['topPlayer', bottom === 'w' ? 'b' : 'w'], ['bottomPlayer', bottom]]) {
     const bot = c !== mine, s = game ? stats(c) : {};
+    $(id).classList.toggle('bot', bot);
     const rating = bot ? RATING : game?.result && s.rating ? s.rating + '?' : '';
     const tip = bot ? 'Measured on one core at 0.2 s a move against Stockfish limited to set levels; approximate, and lower in a browser' : 'Estimated from this game only';
     $(id).innerHTML = `${avatar(bot)}<div class="id"><span class="who${bot && thinking ? ' thinking' : ''}">${bot ? BOT : 'You'}

@@ -342,10 +342,10 @@ aside, dialog { background-image: linear-gradient(180deg, color-mix(in srgb, var
   .tools { position: static; height: auto; grid-template-columns: repeat(3, 1fr); border: 0; padding: 4px 12px; }
 }
 @media (max-width: 820px), (max-width: 960px) and (max-height: 500px) and (orientation: landscape) { main, .inner, .pages { translate: none; } }
-/* Opened from X on a phone: the eval bar, the board as big as it fits, and the button bar. */
+/* Opened from X on a phone: Stardust's name, the eval bar, the board as big as it fits, and the button bar. */
 @media (max-width: 820px) {
-  html.from-x { --size: min(100vw, calc(100dvh - 8px - var(--tools) - env(safe-area-inset-bottom))); }
-  .from-x header, .from-x .player, .from-x #play > aside > :not(.tools), .from-x #arena { display: none !important; }
+  html.from-x { --size: min(100vw, calc(100dvh - 8px - var(--strip) - var(--tools) - env(safe-area-inset-bottom))); }
+  .from-x header, .from-x .player:not(.bot), .from-x #play > aside > :not(.tools), .from-x #arena { display: none !important; }
   .from-x main { min-height: 100dvh; padding: 0 0 calc(var(--tools) + env(safe-area-inset-bottom)); justify-content: center; }
   .from-x section { margin: 0; } .from-x .evalBar { width: var(--size); }
 }
