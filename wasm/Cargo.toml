@@ -8,7 +8,7 @@ description = "Stardust for web browsers"
 crate-type = ["cdylib"]
 
 [dependencies]
-stardust = { path = ".." }
+stardust = { path = "..", default-features = false }
 
 [profile.release]
 lto = "fat"

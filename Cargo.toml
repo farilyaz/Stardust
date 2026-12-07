@@ -5,6 +5,14 @@ edition = "2021"
 description = "A chess engine built from first principles"
 repository = "https://github.com/farilyaz/Stardust"
 
+[features]
+default = ["syzygy"]
+# Endgame tablebases through Fathom, a C library in fathom/; off for the web build.
+syzygy = ["dep:cc"]
+
+[build-dependencies]
+cc = { version = "1", optional = true }
+
 [profile.release]
 lto = "fat"
 codegen-units = 1

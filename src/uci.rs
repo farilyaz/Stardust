@@ -76,6 +76,7 @@ pub fn run() {
                 say("option name EvalFile type string default <empty>");
                 say("option name ControllerFile type string default <empty>");
                 say("option name PruningFile type string default <empty>");
+                say("option name SyzygyPath type string default <empty>");
                 say("uciok");
             }
             "isready" => say("readyok"),
@@ -151,6 +152,11 @@ impl Uci {
                 Ok(())
             }
             "controllerfile" => Controller::load(value).map(|c| s.controller = Some(Arc::new(c))),
+            "syzygypath" => crate::syzygy::init(if unset { "" } else { value }).map(|n| {
+                if n > 0 {
+                    say(&format!("info string tablebases loaded, up to {n} pieces"));
+                }
+            }),
             _ => Err(format!("unknown option {name}")),
         };
         s.tt.clear();

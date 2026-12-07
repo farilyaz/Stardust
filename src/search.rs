@@ -15,6 +15,8 @@ pub const MAX_PLY: usize = 128;
 pub const INF: i32 = 32_001;
 pub const MATE: i32 = 32_000;
 pub const MATE_BOUND: i32 = MATE - 1000;
+/// A tablebase win, less the ply it is found at; above any evaluation, below mates.
+pub const TB_WIN: i32 = MATE_BOUND - 1 - MAX_PLY as i32;
 const HISTORY_MAX: i32 = 16_384;
 /// Colour, piece and target square of a move, as one index.
 const PLACES: usize = 12 * 64;
@@ -204,9 +206,25 @@ impl Searcher {
         board: &Board,
         history: &[u64],
         limits: Limits,
-        info: impl FnMut(&Report),
+        mut info: impl FnMut(&Report),
     ) -> Report {
         self.tt.new_search();
+        // In a timed search with tablebases, the tables pick the move outright.
+        if limits.hard.is_some() && !self.ponder.load(Ordering::Relaxed) {
+            if let Some((m, wdl, _)) = crate::syzygy::probe_root(board) {
+                use crate::syzygy::Wdl;
+                let score = match wdl {
+                    Wdl::Win => TB_WIN - 1,
+                    Wdl::CursedWin => 1,
+                    Wdl::Draw => 0,
+                    Wdl::BlessedLoss => -1,
+                    Wdl::Loss => -TB_WIN + 1,
+                };
+                let report = Report { best: m, score, depth: 1, pv: vec![m], ..Default::default() };
+                info(&report);
+                return report;
+            }
+        }
         if self.helpers.is_empty() {
             return self.run(board, history, limits, info);
         }
@@ -472,6 +490,31 @@ impl Searcher {
         }
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
 
+        // Few pieces left: the tablebases know the result.
+        if ply > 0 && excluded.is_none() {
+            if let Some(wdl) = crate::syzygy::probe_wdl(board) {
+                use crate::syzygy::Wdl;
+                let win = TB_WIN - ply as i32;
+                let (score, bound) = match wdl {
+                    Wdl::Win => (win, Bound::Lower),
+                    Wdl::Loss => (-win, Bound::Upper),
+                    Wdl::CursedWin => (1, Bound::Exact),
+                    Wdl::BlessedLoss => (-1, Bound::Exact),
+                    Wdl::Draw => (0, Bound::Exact),
+                };
+                let cut = match bound {
+                    Bound::Lower => score >= beta,
+                    Bound::Upper => score <= alpha,
+                    _ => true,
+                };
+                if cut {
+                    let d = (depth + 6).min(MAX_PLY as i32 - 1);
+                    self.tt.put(board.hash, Move::NONE, score, d, bound);
+                    return score;
+                }
+            }
+        }
+
         let eval = if in_check {
             Eval { score: alpha.clamp(-MAX_EVAL, MAX_EVAL), uncertainty: 0 }
         } else {
@@ -555,6 +598,7 @@ impl Searcher {
                 }
                 let mut next = *board;
                 next.make_move(m);
+                self.tt.prefetch(next.hash);
                 self.places[ply] = Self::place(board, m);
                 self.enter(&next, ply);
                 let mut s = -self.quiesce(&next, -probcut, -probcut + 1, ply + 1);
@@ -595,6 +639,7 @@ impl Searcher {
             let history = if quiet { self.quiet_history(board, m, ply) } else { 0 };
             let mut next = *board;
             next.make_move(m);
+            self.tt.prefetch(next.hash);
             let gives_check = next.in_check();
 
             if ply > 0 && best > -MATE_BOUND && !in_check && !gives_check {
@@ -909,6 +954,7 @@ impl Searcher {
             }
             let mut next = *board;
             next.make_move(m);
+            self.tt.prefetch(next.hash);
             self.places[ply] = Self::place(board, m);
             self.enter(&next, ply);
             let s = -self.quiesce(&next, -beta, -alpha, ply + 1);

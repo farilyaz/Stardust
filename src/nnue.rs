@@ -175,25 +175,26 @@ impl Network {
 
     pub fn evaluate(&self, acc: &Accumulator, board: &Board) -> Eval {
         let (h, b) = (self.hidden, bucket(board));
-        let out = |o: usize| {
-            let mut sum = 0i64;
-            for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
-                let weights = &self.output_weights[((b * 2 + o) * 2 + i) * h..][..h];
-                let values = &acc.0[view.idx() * h..][..h];
-                // Short runs cannot overflow 32 bits.
-                for (vs, ws) in values.chunks(128).zip(weights.chunks(128)) {
-                    let part: i32 = vs
-                        .iter()
-                        .zip(ws)
-                        .map(|(a, w)| {
-                            let v = (*a).clamp(0, QA as i16);
-                            v.wrapping_mul(*w) as i32 * v as i32
-                        })
-                        .sum();
-                    sum += part as i64;
+        // Both outputs share the activations, so each is computed once.
+        let mut sums = [0i64; 2];
+        for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
+            let values = &acc.0[view.idx() * h..][..h];
+            let w0 = &self.output_weights[((b * 2) * 2 + i) * h..][..h];
+            let w1 = &self.output_weights[((b * 2 + 1) * 2 + i) * h..][..h];
+            // Short runs cannot overflow 32 bits.
+            for ((vs, a), c) in values.chunks(128).zip(w0.chunks(128)).zip(w1.chunks(128)) {
+                let (mut s0, mut s1) = (0i32, 0i32);
+                for ((v, x), y) in vs.iter().zip(a).zip(c) {
+                    let v = (*v).clamp(0, QA as i16);
+                    s0 += v.wrapping_mul(*x) as i32 * v as i32;
+                    s1 += v.wrapping_mul(*y) as i32 * v as i32;
                 }
+                sums[0] += s0 as i64;
+                sums[1] += s1 as i64;
             }
-            let x = sum / QA as i64 + self.output_biases[b * 2 + o] as i64;
+        }
+        let out = |o: usize| {
+            let x = sums[o] / QA as i64 + self.output_biases[b * 2 + o] as i64;
             (x * SCALE as i64 / (QA * QB) as i64) as i32
         };
         Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }

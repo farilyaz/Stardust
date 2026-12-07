@@ -47,20 +47,33 @@ struct Slot {
     data: AtomicU64,
 }
 
+impl Slot {
+    fn read(&self) -> (u64, Entry) {
+        let data = self.data.load(Relaxed);
+        (self.check.load(Relaxed) ^ data, Entry::unpack(data))
+    }
+}
+
+/// Four slots filling one cache line, so a probe costs one memory access and a
+/// new result can replace the least useful of four instead of whatever was there.
+#[derive(Default)]
+#[repr(align(64))]
+struct Bucket([Slot; 4]);
+
 pub struct Table {
-    slots: Vec<Slot>,
+    buckets: Vec<Bucket>,
     age: AtomicU8,
 }
 
 impl Table {
     pub fn new(megabytes: usize) -> Self {
-        let wanted = megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Slot>();
+        let wanted = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
         // Largest power of two that fits.
         let size = 1usize << wanted.ilog2();
-        Table { slots: (0..size).map(|_| Slot::default()).collect(), age: AtomicU8::new(0) }
+        Table { buckets: (0..size).map(|_| Bucket::default()).collect(), age: AtomicU8::new(0) }
     }
     pub fn clear(&self) {
-        for s in &self.slots {
+        for s in self.buckets.iter().flat_map(|b| &b.0) {
             s.check.store(0, Relaxed);
             s.data.store(0, Relaxed);
         }
@@ -69,41 +82,71 @@ impl Table {
     pub fn new_search(&self) {
         self.age.fetch_add(1, Relaxed);
     }
-    fn slot(&self, key: u64) -> &Slot {
-        &self.slots[key as usize & (self.slots.len() - 1)]
+    fn bucket(&self, key: u64) -> &Bucket {
+        &self.buckets[key as usize & (self.buckets.len() - 1)]
+    }
+    /// Starts loading the bucket for `key`, so a probe soon after finds it in cache.
+    #[inline]
+    pub fn prefetch(&self, key: u64) {
+        let _p = self.bucket(key) as *const Bucket;
+        #[cfg(target_arch = "aarch64")]
+        unsafe {
+            std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) _p, options(nostack, readonly, preserves_flags));
+        }
+        #[cfg(target_arch = "x86_64")]
+        unsafe {
+            use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+            _mm_prefetch(_p as *const i8, _MM_HINT_T0);
+        }
     }
     pub fn get(&self, key: u64) -> Option<Entry> {
-        let s = self.slot(key);
-        let data = s.data.load(Relaxed);
-        let e = Entry::unpack(data);
-        (s.check.load(Relaxed) ^ data == key && e.bound != Bound::None).then_some(e)
+        self.bucket(key).0.iter().find_map(|s| {
+            let (k, e) = s.read();
+            (k == key && e.bound != Bound::None).then_some(e)
+        })
     }
     pub fn put(&self, key: u64, mv: Move, score: i32, depth: i32, bound: Bound) {
-        let (s, age) = (self.slot(key), self.age.load(Relaxed));
-        let data = s.data.load(Relaxed);
-        let e = Entry::unpack(data);
-        let same = s.check.load(Relaxed) ^ data == key;
-        if same && e.age == age && bound != Bound::Exact && depth + 3 < e.depth as i32 {
-            return;
+        let (b, age) = (self.bucket(key), self.age.load(Relaxed));
+        // The slot already holding this position, else the least useful one:
+        // empty first, then entries from earlier searches, then the shallowest.
+        let mut target = &b.0[0];
+        let mut worst = i32::MAX;
+        let mut same = false;
+        for s in &b.0 {
+            let (k, e) = s.read();
+            if k == key && e.bound != Bound::None {
+                (target, same) = (s, true);
+                break;
+            }
+            let value = if e.bound == Bound::None {
+                -1000
+            } else {
+                e.depth as i32 - if e.age == age { 0 } else { 256 }
+            };
+            if value < worst {
+                (target, worst) = (s, value);
+            }
         }
-        if !same && e.age == age && e.bound == Bound::Exact && depth + 6 < e.depth as i32 {
+        let (_, e) = target.read();
+        if same && e.age == age && bound != Bound::Exact && depth + 3 < e.depth as i32 {
             return;
         }
         let mv = if mv.is_none() && same { e.mv } else { mv };
         let new = Entry { mv, score: score as i16, depth: depth.max(0) as u8, bound, age }.pack();
-        s.check.store(key ^ new, Relaxed);
-        s.data.store(new, Relaxed);
+        target.check.store(key ^ new, Relaxed);
+        target.data.store(new, Relaxed);
     }
     /// Permille of sampled slots used by this search.
     pub fn fill(&self) -> usize {
-        let n = self.slots.len().min(1000);
         let age = self.age.load(Relaxed);
-        let used = self.slots[..n]
-            .iter()
-            .map(|s| Entry::unpack(s.data.load(Relaxed)))
-            .filter(|e| e.bound != Bound::None && e.age == age)
-            .count();
-        used * 1000 / n
+        let slots = self.buckets.iter().take(250).flat_map(|b| &b.0);
+        let (mut n, mut used) = (0, 0);
+        for s in slots {
+            let (_, e) = s.read();
+            n += 1;
+            used += (e.bound != Bound::None && e.age == age) as usize;
+        }
+        used * 1000 / n.max(1)
     }
 }
 
@@ -120,5 +163,16 @@ mod tests {
             assert_eq!((e.mv, e.score as i32, e.depth, e.bound), (Move(0x4321), score, 33, bound));
             assert!(t.get(98).is_none());
         }
+    }
+
+    #[test]
+    fn buckets_keep_deep_entries() {
+        let t = Table::new(1);
+        let step = t.buckets.len() as u64; // keys that share a bucket
+        t.put(5, Move(1), 10, 30, Bound::Exact);
+        for i in 1..=8 {
+            t.put(5 + i * step, Move(2), 0, 1, Bound::Lower);
+        }
+        assert_eq!(t.get(5).map(|e| e.depth), Some(30));
     }
 }

@@ -13,6 +13,7 @@ pub mod pruning;
 pub mod search;
 pub mod selfplay;
 pub mod server;
+pub mod syzygy;
 pub mod train;
 pub mod tt;
 pub mod types;
