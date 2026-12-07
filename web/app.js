@@ -31,7 +31,7 @@ const save = (key, value) => {
   try { localStorage.setItem('stardust.' + key, JSON.stringify(value)); } catch { /* storage is optional */ }
 };
 
-const prefs = { tc: '10+0', min: 10, inc: 5, side: 'w', theme: 'onebit', sound: true, eval: true, ...load('prefs', {}) };
+const prefs = { tc: document.documentElement.classList.contains('from-x') ? 'none' : '10+0', min: 10, inc: 5, side: 'w', theme: 'onebit', sound: true, eval: true, ...load('prefs', {}) };
 // Themes that no longer exist fall back on the first one.
 // 1-bit became the default board; move saved settings that only had the old one.
 if (prefs.look !== 2) { if (prefs.theme === 'dither') prefs.theme = 'onebit'; prefs.look = 2; }
