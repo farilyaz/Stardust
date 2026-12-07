@@ -64,7 +64,8 @@ header { position: relative; height: var(--header); background: var(--nav); }
 .tab::before { content: "["; margin-right: 6px; opacity: 0; } .tab::after { content: "]"; margin-left: 6px; opacity: 0; }
 .tab:hover { color: var(--text); } .tab:hover::before, .tab:hover::after { opacity: .5; }
 .tab[aria-current] { color: var(--text); } .tab[aria-current]::before, .tab[aria-current]::after { opacity: 1; color: var(--hot); }
-nav { display: flex; align-items: center; gap: 8px; justify-self: end; }
+/* Always the last column, even when Play | Arena is hidden on the hosted site. */
+nav { display: flex; align-items: center; gap: 8px; justify-self: end; grid-column: 3; }
 /* Undo the navbar's shift so Play | Arena sit in the middle of the window. */
 .pages { display: flex; align-items: center; height: 100%; translate: calc((var(--bar) + 16px) / 2) 0; } .pages .sep { color: var(--line-hi); font-weight: 700; }
 nav a, nav > button { display: flex; align-items: center; gap: 8px; height: 40px; padding: 0 14px; color: var(--soft); font-weight: 700; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; text-decoration: none; }
