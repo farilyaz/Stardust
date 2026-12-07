@@ -1,4 +1,4 @@
 User-agent: *
 Allow: /
 
-Sitemap: https://stardust-rust.vercel.app/sitemap.xml
+Sitemap: https://www.stardustchess.online/sitemap.xml
