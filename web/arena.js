@@ -2,7 +2,7 @@
 import { LOCAL } from '/host.js';
 import { pieceSvg } from '/pieces.js';
 import { winChance } from '/review.js';
-import { dust, party, sounds, squash, vanish } from '/fx.js';
+import { party, sounds, vanish } from '/fx.js';
 
 const $ = id => document.getElementById(id);
 const TIMES = [[100, '0.1 s'], [500, '0.5 s'], [1000, '1 s'], [3000, '3 s']];
@@ -60,8 +60,6 @@ function drawBoard(fen, last) {
     }
     const x = i % 8, y = 7 - (i >> 3);
     p.el.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
-    // A piece that changed square lands with a bump once it gets there.
-    if (p.at !== undefined && p.at !== i) setTimeout(() => { if (p.at === i && p.el.isConnected) { squash(p.el); dust($('arenaBoard'), x, y); } }, 170);
     p.at = i;
   }
   // Captured pieces dissolve; a jump across a game just clears the board.
@@ -218,7 +216,7 @@ function react(s) {
   if (was.running && !data.running && data.games.length) {
     const sc = scoreboard(), how = sc.us > sc.them ? 'won' : sc.us < sc.them ? 'lost' : 'draw';
     say(how === 'won' ? `Match won, ${sc.us}–${sc.them}!` : how === 'lost' ? `Match lost, ${sc.us}–${sc.them}. Rematch?` : `A drawn match, ${sc.us}–${sc.them}.`);
-    play(how); party(how);
+    play(how); party(how, $('arenaBoard'));
     return;
   }
   // A move in the live game, while it is being followed.
@@ -231,7 +229,7 @@ function react(s) {
     else if (san.includes('=')) play('promote');
     else if (san.startsWith('O-O')) play('castle');
     else if (san.includes('x')) { play('capture'); if (Math.random() < .3) say(pickOne(stardust ? QUIPS.capture : QUIPS.taken)); }
-    else play(stardust ? 'poink' : 'boop');
+    else play(stardust ? 'move' : 'reply');
   }
 }
 const REASON = { checkmate: 'Checkmate', stalemate: 'Stalemate', material: 'Insufficient material', fifty: 'Fifty-move rule', repetition: 'Repetition', 'move limit': 'Move limit' };
