@@ -266,21 +266,11 @@ input[type=range]:active::-webkit-slider-thumb { background: var(--hot); }
 .tiles { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; } .tiles div { display: grid; gap: 2px; padding: 4px; } .tiles b { font-size: 26px; line-height: 32px; letter-spacing: -.04em; } .tiles span { color: var(--muted); font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; } .in { animation: rise .4s steps(5); }
 #summary .tiles div + div { border-left: 2px dotted var(--line-hi); } #arenaScore .tiles div { background: var(--raised); clip-path: var(--notch); padding: 10px 4px; } #arenaScore .tiles b { font-size: 22px; line-height: 28px; }
 #review { width: 100%; margin-bottom: 8px; }
-.burst { position: absolute; left: 50%; top: 60px; pointer-events: none; } .burst i { position: absolute; width: var(--s); height: var(--s); opacity: 0; clip-path: polygon(33% 0, 67% 0, 67% 33%, 100% 33%, 100% 67%, 67% 67%, 67% 100%, 33% 100%, 33% 67%, 0 67%, 0 33%, 33% 33%); animation: burst 1.6s steps(16); }
-@keyframes burst { from { opacity: 1; transform: none; } 70% { opacity: 1; } to { opacity: 0; transform: translate(var(--x), var(--y)) rotate(var(--r)); } }
 @keyframes pop { from { transform: scale(0); } } @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
 
-/* End of game: confetti over everything, and kings with feelings. */
+/* End of game: a ring of dither over everything, and the losing king fades to half its pixels. */
 .party { position: fixed; inset: 0; width: 100vw; height: 100vh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: none; pointer-events: none; image-rendering: pixelated; z-index: 30; overflow: hidden; }
-.piece .art { transform-origin: 50% 88%; }
-.piece.topple { z-index: 3; } .piece.topple .art { animation: topple 1s cubic-bezier(.5, 0, .7, 1.6) .15s forwards; }
-@keyframes topple { 0% { transform: none; } 15% { transform: rotate(-8deg); } 30% { transform: rotate(6deg); } 100% { transform: rotate(92deg) translateY(-6%); filter: grayscale(1) brightness(.85); } }
-.piece.hop .art { animation: hop .5s steps(6) 3; }
-@keyframes hop { 0%, 100% { transform: none; } 40% { transform: translateY(-22%) scale(1.08, .94); } 60% { transform: translateY(-26%) rotate(8deg); } 85% { transform: scale(1.12, .88); } }
-.piece.shrug .art { animation: shrug .7s steps(4) 2; }
-@keyframes shrug { 0%, 100% { transform: none; } 25% { transform: rotate(-10deg); } 75% { transform: rotate(10deg); } }
-.board.shake { animation: shake .5s steps(10); }
-@keyframes shake { 20% { transform: translate(-4px, 2px); } 40% { transform: translate(4px, -2px); } 60% { transform: translate(-3px, 0); } 80% { transform: translate(2px, 2px); } }
+.piece.fallen .art { mask-image: repeating-conic-gradient(#000 0 25%, #0000 0 50%); mask-size: 6px 6px; opacity: .8; transition: opacity .6s; }
 
 /* The final score: two figures and a short bar between them. */
 #versus .score { display: flex; align-items: center; gap: 12px; font-size: 40px; line-height: 1; font-weight: 800; }
@@ -292,16 +282,8 @@ input[type=range]:active::-webkit-slider-thumb { background: var(--hot); }
 #versus .half::after { content: ""; position: absolute; left: 50%; top: 4%; width: 3px; height: 92%; margin-left: -1.5px; background: currentColor; transform: rotate(32deg); }
 
 /* ---- Flourishes ---- */
-/* Dust from a landing piece, and twinkles behind a dragged one. */
-.dust { position: absolute; z-index: 3; width: 0; height: 0; pointer-events: none; }
-.dust i { position: absolute; width: 4px; height: 4px; margin: -2px; animation: dust .5s steps(6) forwards; }
-@keyframes dust { to { transform: translate(var(--x), var(--y)); opacity: 0; } }
-.twinkle { position: absolute; z-index: 6; width: 10px; height: 10px; margin: -5px; pointer-events: none; background: #fff;
-  clip-path: polygon(40% 0, 60% 0, 60% 40%, 100% 40%, 100% 60%, 60% 60%, 60% 100%, 40% 100%, 40% 60%, 0 60%, 0 40%, 40% 40%); filter: drop-shadow(0 0 2px var(--hot)); animation: twinkle .6s steps(5) forwards; }
-@keyframes twinkle { 0% { transform: scale(.4); } 30% { transform: scale(1.2) rotate(45deg); } 100% { transform: scale(0) rotate(90deg); opacity: .4; } }
 /* A captured piece breaks up into dither and is gone. */
-.piece.vanish { z-index: 1; } .piece.vanish .art { mask-size: 4px 4px; animation: dither-in .4s linear reverse forwards, poof .4s ease-out forwards; }
-@keyframes poof { to { transform: scale(1.25) translateY(-6%); } }
+.piece.vanish { z-index: 1; } .piece.vanish .art { mask-size: 4px 4px; animation: dither-in .4s linear reverse forwards; }
 
 /* Two pixel stars that twinkle beside the name. */
 .brand { position: relative; }

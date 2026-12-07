@@ -1,7 +1,7 @@
 import { ask } from '/ask.js';
 import { LOCAL } from '/host.js';
 import { pieceSvg } from '/pieces.js';
-import { dust, party, raise, sounds, squash, twinkle, vanish } from '/fx.js';
+import { party, raise, sounds, vanish } from '/fx.js';
 import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from '/review.js';
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
@@ -171,10 +171,7 @@ const myTurn = () => game && !game.result && state && atEnd() && !thinking && !b
 function movePiece(p, i) {
   const [x, y] = place(i);
   p.el.style.transform = `translate(${x * 100}%, ${y * 100}%)`;
-  // A piece that changed square lands with a bump once it gets there.
-  const moved = p.at !== undefined && p.at !== i && p.flip === flipped;
   p.at = i; p.flip = flipped;
-  if (moved) setTimeout(() => { if (p.at === i && p.el.isConnected) { squash(p.el); dust($('board'), x, y); } }, p.el.classList.contains('drag') ? 0 : 170);
 }
 function drawPieces() {
   const want = shown();
@@ -502,19 +499,6 @@ function react() {
   else if (bots && mine > 250 && Math.random() < .3) pick('ahead');
   else if (bots && mine < -200 && Math.random() < .3) pick('behind');
 }
-function stars() {
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  const box = document.createElement('div');
-  box.className = 'burst';
-  for (let i = 0; i < 46; i++) {
-    const a = Math.random() * Math.PI * 2, d = 120 + Math.random() * 340;
-    box.innerHTML += `<i style="--x:${Math.cos(a) * d}px;--y:${Math.sin(a) * d}px;--r:${Math.random() * 540}deg;--s:${8 + Math.random() * 14}px;animation-delay:${Math.random() * 200}ms;background:${['#fff', '#e9e5da', '#a8a49a', '#6f6c66'][i % 4]}"></i>`;
-  }
-  // Dialogs sit in the top layer, so the stars go inside it.
-  $('result').append(box);
-  setTimeout(() => box.remove(), 2200);
-}
-
 // ---- Arrows ----
 const COLORS = { orange: '#f5a524', green: '#6cbf4b', blue: '#4ba3e3', red: '#e5534b', hint: '#22c3c9' };
 const center = i => place(i).map(v => v + .5);
@@ -656,7 +640,7 @@ function moveSound() {
   else if (san.includes('=')) play('promote');
   else if (san.startsWith('O-O')) play('castle');
   else if (san.includes('x')) play('capture');
-  else play(mine ? 'poink' : 'boop');
+  else play(mine ? 'move' : 'reply');
 }
 
 // ---- Game flow ----
@@ -688,14 +672,11 @@ function finish() {
   const r = game.result.score, mine = token;
   const how = r === '1/2-1/2' ? 'draw' : (r === '1-0') === (game.color === 'w') ? 'won' : 'lost';
   pick({ draw: 'draw', won: 'lost', lost: 'won' }[how]);
-  // The kings take it personally: the loser topples, the winner hops, and in
-  // a draw both shrug.
+  // The losing king fades to half its pixels.
   const loser = how === 'draw' ? null : (r === '1-0' ? 'b' : 'w');
-  for (const c of 'wb') document.querySelector(`.piece[data-code=${c}k]`)?.classList.add(!loser ? 'shrug' : c === loser ? 'topple' : 'hop');
-  if (how === 'lost') $('board').classList.add('shake');
-  setTimeout(() => $('board').classList.remove('shake'), 700);
-  play(how === 'draw' ? 'draw' : how);
-  party(how);
+  if (loser) document.querySelector(`.piece[data-code=${loser}k]`)?.classList.add('fallen');
+  play(how);
+  party(how, $('board'));
   // A moment to see the final position before the result covers it.
   setTimeout(() => {
     if (mine !== token) return;
@@ -710,7 +691,6 @@ function finish() {
     analyse();
     if (!$('result').open) $('result').showModal();
     raise();
-    if (how === 'won') stars();
   }, 1100);
 }
 async function evaluate(at) {
@@ -839,7 +819,7 @@ function reset() {
   $('evalText').textContent = '';
   document.querySelectorAll('.promo, .shade').forEach(e => e.remove());
 }
-const calm = () => document.querySelectorAll('.topple, .hop, .shrug').forEach(e => e.classList.remove('topple', 'hop', 'shrug'));
+const calm = () => document.querySelectorAll('.fallen').forEach(e => e.classList.remove('fallen'));
 async function begin(g) {
   calm();
   reset();
@@ -914,7 +894,6 @@ $('board').addEventListener('pointermove', e => {
   }
   if (!drag) return;
   dragTo(e);
-  twinkle($('board'), e.clientX, e.clientY);
   const over = squareAt(e);
   if (over !== drag.over) { drag.over = over; drawSquares(); }
 });
