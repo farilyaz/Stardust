@@ -92,6 +92,10 @@ The Arena launches other engines, so it works only with the local `serve`.
 
 Stardust is a one-person research project, so **outside pull requests are not accepted**. Issues, forks and stars are welcome.
 
+## License
+
+[MIT](LICENSE). The chess pieces and Fathom keep their own licenses, listed below.
+
 ## Credits
 
 - **Chess pieces:** the Cburnett set by Colin M. L. Burnett, under the BSD license ([details](assets/PIECES-LICENSE.txt)).

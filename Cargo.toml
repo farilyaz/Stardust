@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2021"
 description = "A chess engine built from first principles"
 repository = "https://github.com/farilyaz/Stardust"
+license = "MIT"
 
 [features]
 default = ["syzygy"]
