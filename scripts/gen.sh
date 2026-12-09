@@ -15,7 +15,7 @@ THREADS=${THREADS:-$(nproc 2>/dev/null || sysctl -n hw.ncpu)}
 SEED=${SEED:-$(date +%s)}
 NODES=${NODES:-5000}
 PER_GAME=85   # quiet positions a game keeps, measured at 5000 nodes
-PART=25000000
+PART=${PART:-25000000}   # positions per file
 PRICE=${PRICE:-0.004}   # dollars per vCPU-hour, for the running cost estimate
 BEGAN=$(date +%s)
 
