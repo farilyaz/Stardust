@@ -50,7 +50,7 @@ Contributions are welcome: bug fixes, search ideas, training improvements, websi
    stardust versus --a ./new-stardust --b ./old-stardust --movetime 50 --pairs 500
    ```
 
-[PAPER.md](PAPER.md) explains how the learned pruning works, and [`kaggle/`](kaggle) has notebooks for training networks on free GPUs.
+[TRAINING.md](TRAINING.md) shows how to train a new generation for a few dollars, and [PAPER.md](PAPER.md) explains how the learned pruning works.
 
 ## License
 

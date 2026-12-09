@@ -16,14 +16,14 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 |---|---|
 | `src/board.rs`, `movegen.rs`, `attacks.rs`, `types.rs` | Bitboards, magic sliders, fully legal move generation, FEN, Zobrist hashing, SEE. Supports Chess960. |
 | `src/eval.rs` | The `Evaluator` enum: `Nnue` (default) or `Classic` (hand-written). Every evaluation returns a **score and an uncertainty**. |
-| `src/nnue.rs` | The network: (768 → 512) × 2 perspectives → 8 piece-count buckets × 2 outputs (score, uncertainty). Incrementally updated. |
+| `src/nnue.rs` | The network: (768 × king buckets → 512) × 2 perspectives → 8 piece-count buckets × 2 outputs (score, uncertainty). Incrementally updated, with a per-thread refresh cache for king moves that change bucket. File format v3 stores the king-bucket layout; v2 files (one bucket, like the built-in network) still load. |
 | `src/search.rs` | Iterative-deepening PVS: aspiration windows, null move, ProbCut, singular extensions, late-move reductions, quiet and capture history, Lazy SMP threads, time management, pondering, Syzygy probing. The largest file. |
 | `src/pruning.rs` | 41 learned weights that adjust the hand-written pruning and reduction rules. All zeros gives the plain rules. |
 | `src/controller.rs` | A tiny network that picks reductions. Experimental and **off by default**, because no version has beaten `pruning.rs`. |
 | `src/tt.rs` | Lock-free transposition table, with four slots per 64-byte bucket and XOR-checked entries, prefetched during `make_move`. |
 | `src/syzygy.rs`, `fathom/`, `build.rs` | Syzygy tablebases through vendored Fathom (C, MIT), behind the `syzygy` Cargo feature, which is on by default. |
 | `src/uci.rs` | UCI front end. Options: `Hash`, `Threads`, `Ponder`, `UCI_Chess960`, `EvalFile`, `PruningFile`, `ControllerFile`, `SyzygyPath`. |
-| `src/selfplay.rs` | Engine-vs-engine games used for training data, `learn-pruning`, and the strength matches. |
+| `src/selfplay.rs` | Engine-vs-engine games used for training data, `learn-pruning`, and the strength matches. Self-play games end once the result is clear, or by tablebase with `--syzygy`. |
 | `src/train.rs` | CPU trainers with hand-written gradients (NNUE and controller), plus `convert` for text → binary data. |
 | `src/arena.rs` | UCI client and referee for matches against outside engines (the `versus` command and the website's Arena tab). |
 | `src/server.rs`, `play.rs`, `game.rs`, `clock.rs` | The local web server, and engine calls shared by the server and the browser build. |
@@ -31,7 +31,8 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 | `nets/` | Built-in models, compiled into the binary with `include_bytes!` and `include_str!`: `stardust.nnue`, `stardust.prune`, `stardust.ctrl`. |
 | `web/` | The static website (plain JS modules, no bundler). `web/stardust.wasm` is the browser engine and **is committed**. |
 | `wasm/` | A separate crate that builds `web/stardust.wasm` without the `syzygy` feature. |
-| `kaggle/` | Notebooks for free cloud compute: `generate.ipynb` (self-play data), `train.ipynb` and `train_gpu.py` (PyTorch NNUE trainer, same file format), and `lichess.ipynb` (trains on the Lichess evaluation database). |
+| `scripts/`, `TRAINING.md` | One script per phase of a training generation (`gen.sh`, `train.sh`, `test.sh`, `tune.sh`) for rented machines, and the budget plan. |
+| `kaggle/` | Notebooks for free cloud compute: `generate.ipynb` (self-play data), `train.ipynb` and `train_gpu.py` (the main PyTorch trainer: king buckets with a shared factor, `--init` warm start), and `lichess.ipynb` (trains on the Lichess evaluation database). |
 | `tests/` | `perft.rs` checks move generation against published counts; `search.rs` holds search sanity tests. |
 | `PAPER.md` | A working paper on the learned-pruning research: what was tried, what worked, what failed. |
 | `data/` | Local scratch space (git-ignored): logs, training data, match scripts, and `limit.sh`. |
