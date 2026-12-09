@@ -87,7 +87,7 @@ elif what == "gen":
 elif what == "train":
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 3.0
     push("stardust-train", "stardust-train", notebook("train.ipynb", {"HOURS": hours}), gpu=True,
-         sources=[DATASET], kernels=mine("stardust-gen-"))
+         sources=[DATASET], kernels=[k for k in mine("stardust-gen-") if "COMPLETE" in kaggle("kernels", "status", k)])
 else:
     for k in mine("stardust-"):
         print(k, kaggle("kernels", "status", k).strip().split(" has status ")[-1])
