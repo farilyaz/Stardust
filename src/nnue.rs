@@ -55,6 +55,17 @@ pub struct Network {
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Accumulator(pub Vec<i16>);
 
+/// Saved accumulators, one for each side, half of the board and king bucket,
+/// with the pieces each was computed for. When a king move changes bucket, the
+/// saved one is brought up to date by the few pieces that differ, instead of
+/// adding up every piece again. One per search thread.
+#[derive(Clone, Default)]
+pub struct RefreshCache {
+    /// The network the entries belong to.
+    owner: usize,
+    entries: Vec<(Vec<i16>, [[u64; 6]; 2])>,
+}
+
 /// Is the view of this colour flipped left to right?
 pub fn mirrored(board: &Board, view: Color) -> bool {
     board.king(view).file() >= 4
@@ -163,6 +174,42 @@ impl Network {
         }
     }
 
+    /// Like `refresh_view`, from the saved accumulator for this bucket.
+    fn refresh_cached(
+        &self,
+        board: &Board,
+        view: Color,
+        acc: &mut [i16],
+        cache: &mut RefreshCache,
+    ) {
+        let owner = self.feature_weights.as_ptr() as usize;
+        let slots = 2 * 2 * king_buckets(&self.kings);
+        if cache.owner != owner || cache.entries.len() != slots {
+            let empty = (self.feature_biases.clone(), [[0; 6]; 2]);
+            *cache = RefreshCache { owner, entries: vec![empty; slots] };
+        }
+        let mirror = mirrored(board, view);
+        let base = self.base(board, view);
+        let slot = (base / FEATURES * 2 + mirror as usize) * 2 + view.idx();
+        let (saved, pieces) = &mut cache.entries[slot];
+        for c in Color::ALL {
+            for k in Kind::ALL {
+                let now = board.bb(c, k);
+                let was = &mut pieces[c.idx()][k.idx()];
+                for sq in Squares(now & !*was) {
+                    let row = self.row(base + feature(view, mirror, c, k, sq));
+                    saved.iter_mut().zip(row).for_each(|(a, w)| *a = a.wrapping_add(*w));
+                }
+                for sq in Squares(*was & !now) {
+                    let row = self.row(base + feature(view, mirror, c, k, sq));
+                    saved.iter_mut().zip(row).for_each(|(a, w)| *a = a.wrapping_sub(*w));
+                }
+                *was = now;
+            }
+        }
+        acc.copy_from_slice(saved);
+    }
+
     pub fn refresh(&self, board: &Board) -> Accumulator {
         let mut acc = vec![0; 2 * self.hidden];
         for (view, half) in Color::ALL.into_iter().zip(acc.chunks_exact_mut(self.hidden)) {
@@ -172,7 +219,14 @@ impl Network {
     }
 
     /// Updates `next` from the accumulator of the previous position.
-    pub fn update(&self, prev: &Accumulator, old: &Board, new: &Board, next: &mut Accumulator) {
+    pub fn update(
+        &self,
+        prev: &Accumulator,
+        old: &Board,
+        new: &Board,
+        next: &mut Accumulator,
+        cache: &mut RefreshCache,
+    ) {
         let h = self.hidden;
         next.0.resize(2 * h, 0);
         // A move changes at most four piece squares; null moves change none.
@@ -202,7 +256,7 @@ impl Network {
             let (mirror, base) = (mirrored(new, view), self.base(new, view));
             // A king move into another bucket or half of the board changes every feature.
             if mirror != mirrored(old, view) || base != self.base(old, view) {
-                self.refresh_view(new, view, to);
+                self.refresh_cached(new, view, to, cache);
                 continue;
             }
             let row = |&(c, k, sq): &(Color, Kind, Square)| {
@@ -323,6 +377,7 @@ mod tests {
         ] {
             let mut board = Board::from_fen(fen).unwrap();
             let mut acc = net.refresh(&board);
+            let mut cache = RefreshCache::default();
             for _ in 0..200 {
                 let moves = board.legal_moves();
                 if moves.is_empty() {
@@ -331,7 +386,7 @@ mod tests {
                 let old = board;
                 board.make_move(moves[rng.below(moves.len())]);
                 let mut next = Accumulator::default();
-                net.update(&acc, &old, &board, &mut next);
+                net.update(&acc, &old, &board, &mut next, &mut cache);
                 acc = next;
                 assert_eq!(acc, net.refresh(&board));
             }

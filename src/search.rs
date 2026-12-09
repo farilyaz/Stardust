@@ -3,7 +3,7 @@ use crate::board::Board;
 use crate::clock::Instant;
 use crate::controller::{self, Context, Controller, Sample};
 use crate::eval::{Eval, Evaluator, MAX_EVAL};
-use crate::nnue::Accumulator;
+use crate::nnue::{Accumulator, RefreshCache};
 use crate::pruning::Pruning;
 use crate::tt::{Bound, Table};
 use crate::types::*;
@@ -96,6 +96,7 @@ pub struct Searcher {
     root_depth: i32,
     evals: [i32; MAX_PLY + 2],
     acc: Vec<Accumulator>,
+    refresh: RefreshCache,
     /// Boards on the current line, and which of them have an accumulator.
     line: Vec<Board>,
     ready: Vec<bool>,
@@ -158,6 +159,7 @@ impl Searcher {
             root_depth: 0,
             evals: [0; MAX_PLY + 2],
             acc: vec![Accumulator::default(); MAX_PLY + 2],
+            refresh: RefreshCache::default(),
             line: vec![Board::startpos(); MAX_PLY + 2],
             ready: vec![false; MAX_PLY + 2],
             keys: Vec::new(),
@@ -268,6 +270,8 @@ impl Searcher {
         self.keys.push(board.hash);
         if let Some(net) = self.evaluator.network() {
             self.acc[0] = net.refresh(board);
+            // Saved accumulators may belong to a network loaded since.
+            self.refresh = RefreshCache::default();
             self.line[0] = *board;
             self.ready[0] = true;
         }
@@ -391,7 +395,8 @@ impl Searcher {
             let known = (0..=ply).rev().find(|&p| self.ready[p]).expect("the root is ready");
             for p in known + 1..=ply {
                 let (prev, next) = self.acc.split_at_mut(p);
-                net.update(&prev[p - 1], &self.line[p - 1], &self.line[p], &mut next[0]);
+                let (old, new) = (&self.line[p - 1], &self.line[p]);
+                net.update(&prev[p - 1], old, new, &mut next[0], &mut self.refresh);
                 self.ready[p] = true;
             }
         }
