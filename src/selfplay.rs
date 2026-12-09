@@ -4,6 +4,7 @@ use crate::controller::{Controller, Sample, INPUTS};
 use crate::eval::Evaluator;
 use crate::pruning::{Pruning, WEIGHTS};
 use crate::search::{is_mate, Limits, Recorder, Searcher};
+use crate::syzygy::Wdl;
 use crate::types::*;
 use std::fs::OpenOptions;
 use std::io::{BufWriter, Write};
@@ -107,18 +108,42 @@ fn data_games<S: Send>(
     Ok(())
 }
 
+/// Plays one self-play game for training data. Games end as soon as their result
+/// is clear, because the positions after that teach little and cost as much:
+/// a long winning streak, a long dead-level streak late in the game, or an
+/// endgame the tablebases (when loaded) settle.
 fn play_self(board: Board, s: &mut Searcher, limits: &Limits) -> (f32, Vec<Ply>) {
     let (mut keys, mut plies) = (Vec::new(), Vec::new());
     let mut board = board;
+    let (mut winning, mut level) = (0i32, 0);
     loop {
         if let Some(result) = finished(&board, &keys, plies.len()) {
             return (result, plies);
         }
+        if let Some(wdl) = crate::syzygy::probe_wdl(&board) {
+            let stm = match wdl {
+                Wdl::Win => 1.0,
+                Wdl::Loss => 0.0,
+                _ => 0.5,
+            };
+            return (if board.stm == Color::White { stm } else { 1.0 - stm }, plies);
+        }
         let r = s.search(&board, &keys, limits.clone(), |_| {});
         plies.push(Ply { board, best: r.best, score: r.score });
-        if r.score.abs() > 2500 {
-            let white_wins = (r.score > 0) == (board.stm == Color::White);
-            return (f32::from(white_wins), plies);
+        let white = if board.stm == Color::White { r.score } else { -r.score };
+        winning = match white {
+            w if w > 2500 => 99,
+            w if w < -2500 => -99,
+            w if w > 1000 => winning.max(0) + 1,
+            w if w < -1000 => winning.min(0) - 1,
+            _ => 0,
+        };
+        if winning.abs() >= 6 {
+            return (f32::from(winning > 0), plies);
+        }
+        level = if plies.len() >= 80 && white.abs() <= 10 { level + 1 } else { 0 };
+        if level >= 12 {
+            return (0.5, plies);
         }
         keys.push(board.hash);
         board.make_move(r.best);

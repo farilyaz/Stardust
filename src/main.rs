@@ -19,6 +19,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   bench               fixed search benchmark
   perft <depth> [fen] count legal move sequences
   gen-positions       NNUE data: --out (.bin for binary) --games --nodes --threads --seed --net
+                      --syzygy (tablebase folder: ends games early)
   convert             text positions to binary: --data (- for standard input) --out
   gen-decisions       controller data: as above, plus --rate
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
@@ -96,6 +97,10 @@ impl Options {
 fn run(cmd: &str, o: &Options) -> CliResult {
     let threads = o.get("threads", 4usize)?.max(1);
     let data = |out: &str| -> Result<DataOptions, String> {
+        // Tablebases end self-play games early once few pieces are left.
+        if let Some(path) = o.0.get("syzygy") {
+            stardust::syzygy::init(path)?;
+        }
         Ok(DataOptions {
             output: o.text("out", out),
             games: o.get("games", 100)?,
