@@ -46,11 +46,18 @@ LIMIT = 1.98  # keeps quantised weights inside their integer ranges
 # mirroring onto files a to d). Must match KING_LAYOUT in src/nnue.rs.
 KING_LAYOUT = [0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 6] + [7] * 20
 FLAT = [0] * 32
+STREAM_CHUNK, STREAM_MIX = 1_000_000, 8  # --stream: positions per chunk, chunks mixed
 
 
-def load(paths):
+def load(paths, stream=False):
+    """The files as [N, 32] arrays: read into memory, or mapped from disk to stream."""
     parts = []
     for path in paths:
+        if stream:
+            n = os.path.getsize(path) // RECORD
+            parts.append(np.memmap(path, dtype=np.uint8, mode="r", shape=(n, RECORD)))
+            print(f"{path}: {n:,} positions", flush=True)
+            continue
         raw = np.fromfile(path, dtype=np.uint8)
         raw = raw[: len(raw) - len(raw) % RECORD]
         parts.append(raw.reshape(-1, RECORD))
@@ -246,6 +253,8 @@ def main():
     ap.add_argument("--result-weight", type=float, default=0.1)
     ap.add_argument("--kings", choices=["buckets", "flat"], default="buckets",
                     help="king-bucketed inputs, or one set as before")
+    ap.add_argument("--stream", action="store_true",
+                    help="read data from disk in shuffled chunks instead of loading it all")
     ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
     args = ap.parse_args()
     # A warm start only needs to adjust a trained network; a full rate undoes it.
@@ -259,22 +268,44 @@ def main():
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"device {dev}", flush=True)
 
-    parts = load(args.data.split(","))
+    parts = load(args.data.split(","), args.stream)
     total = sum(len(p) for p in parts)
     held = min(HELD_OUT, total // 40 + 1)
-    test = torch.from_numpy(parts[0][:held].copy()).to(dev)
+    test = torch.from_numpy(np.array(parts[0][:held])).to(dev)
     parts[0] = parts[0][held:]
-    train = torch.from_numpy(np.concatenate(parts))
+    if args.stream:
+        # Shuffled one-million-position chunks, mixed eight at a time: little memory.
+        chunks = [(p, i) for p in parts for i in range(0, len(p), STREAM_CHUNK)]
+        count = total - held
+
+        def batches():
+            order = torch.randperm(len(chunks)).tolist()
+            for g in range(0, len(order), STREAM_MIX):
+                group = [chunks[k] for k in order[g : g + STREAM_MIX]]
+                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group]))
+                block = block[torch.randperm(len(block))]
+                for i in range(0, len(block), args.batch):
+                    yield block[i : i + args.batch].to(dev)
+
+        where = "disk, streamed"
+    else:
+        train = torch.from_numpy(np.concatenate(parts))
+        count = len(train)
+        # Data that fits comfortably goes on the GPU; more stays in pinned host memory
+        # and is copied over a batch at a time.
+        room = torch.cuda.mem_get_info()[0] if dev == "cuda" else 0
+        if dev == "cuda" and train.nbytes < 0.6 * room:
+            train = train.to(dev)
+        elif dev == "cuda":
+            train = train.pin_memory()
+        where = train.device
+
+        def batches():
+            order = torch.randperm(len(train), device=train.device)
+            for i in range(0, len(train), args.batch):
+                yield train[order[i : i + args.batch]].to(dev, non_blocking=True)
     del parts
-    # Data that fits comfortably goes on the GPU; more stays in pinned host memory
-    # and is copied over a batch at a time.
-    room = torch.cuda.mem_get_info()[0] if dev == "cuda" else 0
-    if dev == "cuda" and train.nbytes < 0.6 * room:
-        train = train.to(dev)
-    elif dev == "cuda":
-        train = train.pin_memory()
-    where = train.device
-    print(f"{len(train):,} positions ({train.nbytes / 2**30:.1f} GiB, on {where}), {held:,} held out",
+    print(f"{count:,} positions ({count * RECORD / 2**30:.1f} GiB, on {where}), {held:,} held out",
           flush=True)
 
     layout = KING_LAYOUT if args.kings == "buckets" else FLAT
@@ -331,9 +362,9 @@ def main():
         lr = rate(used / budget if timed else (epoch - 1) / args.epochs)
         for g in opt.param_groups:
             g["lr"] = lr
-        start, order = time.time(), torch.randperm(len(train), device=where)
+        start = time.time()
         tick, last_save = start, start
-        for n, i in enumerate(range(0, len(train), args.batch)):
+        for n, batch in enumerate(batches()):
             if timed and n % 100 == 0:
                 now = time.time()
                 used += now - tick
@@ -350,7 +381,6 @@ def main():
                         hf.send([(args.out, name), (checkpoint, os.path.basename(checkpoint))],
                                 f"During epoch {epoch}: {used / 3600:.2f} h used")
             opt.zero_grad(set_to_none=True)
-            batch = train[order[i : i + args.batch]].to(dev, non_blocking=True)
             loss_of(net, batch, kings).backward()
             opt.step()
             with torch.no_grad():
