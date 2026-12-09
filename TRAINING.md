@@ -13,6 +13,20 @@ One **generation** is: play self-play games, train a network on them, and keep i
 | **Tests stop early.** `scripts/test.sh` uses SPRT, so a clear result ends the match. | Most of the test games |
 | **Reuse what you have.** Earlier data files still help when mixed in, and Kaggle's free GPU (30 hours a week) trains at no cost. | Up to the whole GPU bill |
 
+## Free, on Kaggle
+
+Kaggle gives every phone-verified account free CPU notebooks and 30 GPU hours a week. That is enough for a full generation without spending anything. `kaggle/launch.py` drives it from your own machine with the [Kaggle CLI](https://github.com/Kaggle/kaggle-api):
+
+```bash
+pip install kaggle && kaggle auth login
+python3 kaggle/launch.py data data/*.bin      # your positions, as a private dataset
+python3 kaggle/launch.py gen 1 2 3 4          # four self-play notebooks, 11.5 hours each (CPU)
+python3 kaggle/launch.py status               # check on them
+python3 kaggle/launch.py train 3              # 3 GPU hours on the dataset and all finished self-play
+```
+
+Each self-play notebook makes roughly 40 million positions. Training starts from `nets/stardust.nnue` with king buckets, and the result is in the training notebook's output: download it with `kaggle kernels output <you>/stardust-train`, then test it as below.
+
 ## The $10 plan
 
 Prices from the provider you're using: $0.004 per vCPU-hour, $0.00225 per GiB-hour of memory, RTX 5090 at $0.99 an hour.
@@ -85,10 +99,6 @@ Test `data/tuned.prune` as `scripts/tune.sh` describes, and install it as `nets/
 ### Next generation
 
 Repeat with `NET=nets/stardust.nnue scripts/gen.sh ...`, so the stronger network plays the games. Each generation teaches the network from better play than the last. Older data can be mixed in as well.
-
-### On Kaggle instead of box 2
-
-Upload the data files as a Kaggle dataset, and run `kaggle/train_gpu.py` with the same flags as in `scripts/train.sh`. That makes training free, within Kaggle's 30 GPU hours a week.
 
 ## Things to know
 
