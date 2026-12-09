@@ -31,38 +31,50 @@ These rows assume about 0.5 million positions per vCPU-hour. Measure yours first
 scripts/gen.sh 2000000
 ```
 
-## Step by step
+## Runbook for rented boxes
 
-### 1. Self-play (CPU machine)
+Use **two boxes**: a CPU-only box for self-play, then a GPU box for training. A GPU sitting idle through six hours of self-play would cost more than the self-play itself.
+
+### Box 1: self-play (CPU only, ~96 vCPU, 0.25 GiB per vCPU, ~30 GB disk)
 
 ```bash
 git clone https://github.com/farilyaz/Stardust && cd Stardust
-curl https://sh.rustup.rs -sSf | sh -s -- -y && . ~/.cargo/env
-scripts/gen.sh 300000000
+sh scripts/setup.sh
+scripts/gen.sh 2000000          # a few cents: check positions per thread-hour first
+scripts/gen.sh 300000000        # the real run, ~6 h; prints cost so far
 ```
 
-It writes `data/gen-*.bin` in parts of about 25 million positions; running it again with the same `SEED` adds parts.
-
-### 2. Train (GPU machine)
-
-Copy the data to the GPU machine, ideally with the same provider, since downloading costs $0.02 per GB. Then:
+- Run it inside `tmux` or `screen`, so a dropped SSH connection doesn't stop it.
+- It writes `data/gen-*.bin` in parts of about 25 million positions. Run it again with the same `SEED=...` to add parts after an interruption.
+- Then copy the data to box 2 and **shut box 1 down**:
 
 ```bash
-pip install torch numpy
+rsync -avP data/gen-*.bin USER@GPU-BOX:Stardust/data/
+```
+
+### Box 2: train and test (RTX 5090, 8 vCPU, 32 GiB, ~30 GB disk)
+
+```bash
+git clone https://github.com/farilyaz/Stardust && cd Stardust
+sh scripts/setup.sh             # also installs PyTorch and checks the GPU
 scripts/train.sh new.nnue 2.5 data/gen-*.bin
+THREADS=8 scripts/test.sh new.nnue
 ```
 
-300 million positions take 9.6 GB, which fits in a 5090's memory. Larger sets stay in main memory automatically. On Kaggle, upload the files as a dataset and run `kaggle/train_gpu.py` with the same flags as in `scripts/train.sh`.
-
-### 3. Test (CPU machine)
+- 300 million positions take 9.6 GB, which fits in the 5090's memory. Larger sets stay in main memory automatically.
+- Training saves `new.nnue` and a checkpoint every half hour; the same command resumes after an interruption.
+- `scripts/test.sh` stops once the result is clear and prints `stronger (SPRT passed)` for a winner.
+- Copy the winner home before shutting the box down, since its disk goes with it:
 
 ```bash
-scripts/test.sh new.nnue
+scp USER@GPU-BOX:Stardust/new.nnue .
 ```
 
-Install the network only if it wins: `cp new.nnue nets/stardust.nnue`, then commit.
+### Install a winner
 
-### 4. Retune the search (CPU machine)
+On your own machine: `cp new.nnue nets/stardust.nnue`, commit, and push. Only do this after `stronger (SPRT passed)`.
+
+### Optional: retune the search for the new network (CPU box, ~$0.15)
 
 ```bash
 scripts/tune.sh 40000
@@ -72,7 +84,11 @@ Test `data/tuned.prune` as `scripts/tune.sh` describes, and install it as `nets/
 
 ### Next generation
 
-Repeat with `NET=nets/stardust.nnue scripts/gen.sh ...`, so the stronger network plays the games. Each generation teaches the network from better play than the last.
+Repeat with `NET=nets/stardust.nnue scripts/gen.sh ...`, so the stronger network plays the games. Each generation teaches the network from better play than the last. Older data can be mixed in as well.
+
+### On Kaggle instead of box 2
+
+Upload the data files as a Kaggle dataset, and run `kaggle/train_gpu.py` with the same flags as in `scripts/train.sh`. That makes training free, within Kaggle's 30 GPU hours a week.
 
 ## Things to know
 

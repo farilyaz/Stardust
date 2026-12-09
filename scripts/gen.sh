@@ -16,6 +16,8 @@ SEED=${SEED:-$(date +%s)}
 NODES=${NODES:-5000}
 PER_GAME=85   # quiet positions a game keeps, measured at 5000 nodes
 PART=25000000
+PRICE=${PRICE:-0.004}   # dollars per vCPU-hour, for the running cost estimate
+BEGAN=$(date +%s)
 
 RUSTFLAGS="-C target-cpu=native" cargo build --release -q
 TB=data/syzygy
@@ -45,5 +47,6 @@ while [ "$made" -lt "$WANT" ]; do
   n=$(($(wc -c < "$out") / 32))
   made=$((made + n))
   secs=$(($(date +%s) - start + 1))
-  echo "$out: $n positions in ${secs}s ($((n * 3600 / secs / THREADS)) per thread-hour); $made of $WANT"
+  cost=$(awk "BEGIN { printf \"%.2f\", ($(date +%s) - $BEGAN) / 3600 * $THREADS * $PRICE }")
+  echo "$out: $n positions in ${secs}s ($((n * 3600 / secs / THREADS)) per thread-hour); $made of $WANT; about \$$cost of CPU so far"
 done
