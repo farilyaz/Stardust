@@ -15,6 +15,12 @@ epoch) next to it, and starts again from that checkpoint if one is there. With
 background, and fetches the checkpoint from there when there is none locally,
 so a run that dies can carry on elsewhere. The token comes from HF_TOKEN.
 
+Inputs are king-bucketed by default (--kings buckets, the layout in src/nnue.rs),
+trained with a shared "factor" table that every bucket adds to, so each position
+teaches all buckets what they have in common; the two are merged when saved.
+--init starts from an existing network (a one-bucket file goes into the factor
+table), so a run begins at that network's strength instead of from noise.
+
 With --hours the run is set by time instead: the learning rate falls with the
 time used, epochs go on until it runs out, and a checkpoint is also saved every
 half hour. Data without game results (Stockfish scores from Lichess, say) wants
@@ -36,7 +42,10 @@ RECORD = 32
 HELD_OUT = 200_000
 U = 0.05  # weight of the second output, which learns the first one's error
 LIMIT = 1.98  # keeps quantised weights inside their integer ranges
-PAD = FEATURES  # index of an empty feature slot
+# King bucket for each king square (rank * 4 + file, from that side's view, after
+# mirroring onto files a to d). Must match KING_LAYOUT in src/nnue.rs.
+KING_LAYOUT = [0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 6] + [7] * 20
+FLAT = [0] * 32
 
 
 def load(paths):
@@ -49,8 +58,10 @@ def load(paths):
     return parts
 
 
-def decode(rec):
-    """Records (uint8, [B, 32]) to feature indices for both sides, bucket, score, result."""
+def decode(rec, kings, rows):
+    """Records (uint8, [B, 32]) to bucketed and plain feature indices for both
+    sides, output bucket, score and result. `kings` is a tensor of the layout and
+    `rows` the bucketed feature count, also the bucketed padding index."""
     b = rec.long()
     squares = torch.zeros(len(b), dtype=torch.long, device=b.device)
     for i in range(8):
@@ -61,33 +72,56 @@ def decode(rec):
     nibbles = torch.stack([b[:, 8:24] & 15, b[:, 8:24] >> 4], 2).reshape(-1, 32)
     piece = nibbles.gather(1, rank)  # piece on each square, if any
     flip = b[:, 24:25]
+    empty = bits == 0
     own = piece * 64 + sq
     opp = (piece + 6) % 12 * 64 + (sq ^ flip)
-    empty = bits == 0
-    own = own.masked_fill(empty, PAD)
-    opp = opp.masked_fill(empty, PAD)
+    # Each side's king square in its own view picks its bucket.
+    own_king = ((piece == 5) & ~empty).float().argmax(1, keepdim=True)
+    opp_king = ((piece == 11) & ~empty).float().argmax(1, keepdim=True) ^ flip
+    slot = lambda k: kings[k // 8 * 4 + k % 8] * FEATURES
+    own_b = (own + slot(own_king)).masked_fill(empty, rows)
+    opp_b = (opp + slot(opp_king)).masked_fill(empty, rows)
+    own = own.masked_fill(empty, FEATURES)
+    opp = opp.masked_fill(empty, FEATURES)
     bucket = b[:, 25]
     score = b[:, 26] | (b[:, 27] << 8)
     score = (score - 65536 * (score >= 32768)).float() / SCALE  # signed 16-bit
     result = b[:, 28].float() / 2
-    return own, opp, bucket, score, result
+    return own_b, opp_b, own, opp, bucket, score, result
 
 
 class Net(torch.nn.Module):
-    def __init__(self, hidden):
+    def __init__(self, hidden, kings):
         super().__init__()
         self.h = hidden
-        # Row PAD stays zero and is never used.
-        self.ft = torch.nn.Parameter((torch.rand(FEATURES + 1, hidden) - 0.5) * 0.2)
+        self.kings = list(kings)
+        self.rows = (max(kings) + 1) * FEATURES
+        # Per-bucket weights start at zero, so at first every bucket is the factor.
+        # The last row of each table is padding: always zero, never trained.
+        self.ft = torch.nn.Parameter(torch.zeros(self.rows + 1, hidden))
+        self.factor = torch.nn.Parameter((torch.rand(FEATURES + 1, hidden) - 0.5) * 0.2)
         self.fb = torch.nn.Parameter((torch.rand(hidden) - 0.5) * 0.1)
         self.ow = torch.nn.Parameter((torch.rand(BUCKETS, 2, 2 * hidden) - 0.5) * 0.1)
         self.ob = torch.nn.Parameter((torch.rand(BUCKETS, 2) - 0.5) * 0.1)
-        with torch.no_grad():
-            self.ft[PAD].zero_()
+        self.zero_padding()
 
-    def forward(self, own, opp, bucket):
-        side = lambda idx: F.embedding_bag(idx, self.ft, mode="sum", padding_idx=PAD) + self.fb
-        acc = torch.cat([side(own), side(opp)], 1).clamp(0, 1)
+    def zero_padding(self):
+        with torch.no_grad():
+            self.ft[self.rows].zero_()
+            self.factor[FEATURES].zero_()
+
+    def merged(self):
+        """Feature weights as the engine sees them: bucket plus factor."""
+        buckets = self.rows // FEATURES
+        return self.ft[: self.rows] + self.factor[:FEATURES].repeat(buckets, 1)
+
+    def forward(self, own_b, opp_b, own, opp, bucket):
+        def side(idx_b, idx):
+            bucketed = F.embedding_bag(idx_b, self.ft, mode="sum", padding_idx=self.rows)
+            shared = F.embedding_bag(idx, self.factor, mode="sum", padding_idx=FEATURES)
+            return bucketed + shared + self.fb
+
+        acc = torch.cat([side(own_b, own), side(opp_b, opp)], 1).clamp(0, 1)
         act = acc * acc
         w, bias = self.ow[bucket], self.ob[bucket]  # [B, 2, 2H], [B, 2]
         out = (act.unsqueeze(1) * w).sum(2) + bias
@@ -97,9 +131,9 @@ class Net(torch.nn.Module):
 RESULT_WEIGHT = 0.1  # share of the game result in the target; set by --result-weight
 
 
-def loss_of(net, rec):
-    own, opp, bucket, score, result = decode(rec)
-    x, u = net(own, opp, bucket)
+def loss_of(net, rec, kings):
+    own_b, opp_b, own, opp, bucket, score, result = decode(rec, kings, net.rows)
+    x, u = net(own_b, opp_b, own, opp, bucket)
     target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
     guess = torch.sigmoid(x)
     error = (x - score).abs().clamp(max=1).detach()
@@ -115,15 +149,45 @@ def rounded(x, scale):
 def save(net, path):
     h = net.h
     parts = [
-        b"SDNNUE02",
+        b"SDNNUE03",
         struct.pack("<I", h),
-        rounded(net.ft[:FEATURES], QA).astype("<i2").tobytes(),
+        bytes(net.kings),
+        rounded(net.merged().clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
         rounded(net.fb, QA).astype("<i2").tobytes(),
         rounded(net.ow, QB).astype("<i2").tobytes(),  # bucket, output, stm half then other half
         rounded(net.ob, QA * QB).astype("<i4").tobytes(),
     ]
     with open(path, "wb") as f:
         f.write(b"".join(parts))
+
+
+def load_network(net, path):
+    """Starts from a saved network. One-bucket files fill the shared factor table;
+    files with the same king layout fill the bucket table."""
+    data = open(path, "rb").read()
+    magic, h = data[:8], struct.unpack("<I", data[8:12])[0]
+    if h != net.h:
+        raise SystemExit(f"{path} has {h} neurons, not {net.h}")
+    kings, start = (list(data[12:44]), 44) if magic == b"SDNNUE03" else (FLAT, 12)
+    rows = (max(kings) + 1) * FEATURES
+    shorts = np.frombuffer(data[start:], dtype="<i2", count=rows * h + h + BUCKETS * 4 * h)
+    longs = np.frombuffer(data[start + shorts.nbytes:], dtype="<i4", count=BUCKETS * 2)
+    f = lambda a, q: torch.tensor(a.astype(np.float32) / q, device=net.fb.device)
+    with torch.no_grad():
+        weights = f(shorts[: rows * h], QA).reshape(rows, h)
+        if max(kings) == 0:
+            net.factor[:FEATURES] = weights
+            net.ft.zero_()
+        elif kings == net.kings:
+            net.ft[: net.rows] = weights
+            net.factor.zero_()
+        else:
+            raise SystemExit(f"{path} has a different king layout")
+        net.fb[:] = f(shorts[rows * h : rows * h + h], QA)
+        net.ow[:] = f(shorts[rows * h + h :], QB).reshape(BUCKETS, 2, 2 * h)
+        net.ob[:] = f(longs, QA * QB).reshape(BUCKETS, 2)
+    net.zero_padding()
+    print(f"starting from {path}", flush=True)
 
 
 class Uploader:
@@ -174,13 +238,18 @@ def main():
     ap.add_argument("--out", default="stardust.nnue")
     ap.add_argument("--hidden", type=int, default=512)
     ap.add_argument("--epochs", type=int, default=15)
-    ap.add_argument("--batch", type=int, default=4096)
-    ap.add_argument("--lr", type=float, default=0.001, help="peak learning rate")
+    ap.add_argument("--batch", type=int, default=16384)
+    ap.add_argument("--lr", type=float, default=0, help="peak learning rate (default 0.001, or 0.0003 with --init)")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--hf-repo", default="", help="for example name/stardust-nnue")
     ap.add_argument("--hours", type=float, default=0, help="train for this long instead of --epochs")
     ap.add_argument("--result-weight", type=float, default=0.1)
+    ap.add_argument("--kings", choices=["buckets", "flat"], default="buckets",
+                    help="king-bucketed inputs, or one set as before")
+    ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
     args = ap.parse_args()
+    # A warm start only needs to adjust a trained network; a full rate undoes it.
+    args.lr = args.lr or (0.0003 if args.init else 0.001)
     global RESULT_WEIGHT
     RESULT_WEIGHT = args.result_weight
     timed = args.hours > 0
@@ -195,16 +264,29 @@ def main():
     held = min(HELD_OUT, total // 40 + 1)
     test = torch.from_numpy(parts[0][:held].copy()).to(dev)
     parts[0] = parts[0][held:]
-    train = torch.from_numpy(np.concatenate(parts)).to(dev)
+    train = torch.from_numpy(np.concatenate(parts))
     del parts
-    print(f"{len(train):,} positions, {held:,} held out", flush=True)
+    # Data that fits comfortably goes on the GPU; more stays in pinned host memory
+    # and is copied over a batch at a time.
+    room = torch.cuda.mem_get_info()[0] if dev == "cuda" else 0
+    if dev == "cuda" and train.nbytes < 0.6 * room:
+        train = train.to(dev)
+    elif dev == "cuda":
+        train = train.pin_memory()
+    where = train.device
+    print(f"{len(train):,} positions ({train.nbytes / 2**30:.1f} GiB, on {where}), {held:,} held out",
+          flush=True)
 
-    net = Net(args.hidden).to(dev)
+    layout = KING_LAYOUT if args.kings == "buckets" else FLAT
+    kings = torch.tensor(layout, device=dev)
+    net = Net(args.hidden, layout).to(dev)
+    if args.init:
+        load_network(net, args.init)
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, betas=(0.9, 0.999), eps=1e-8)
 
     def held_out_loss():
         with torch.no_grad():
-            total = sum(loss_of(net, test[i : i + 65536]).item() * len(test[i : i + 65536])
+            total = sum(loss_of(net, test[i : i + 65536], kings).item() * len(test[i : i + 65536])
                         for i in range(0, len(test), 65536))
         return total / len(test)
 
@@ -218,7 +300,7 @@ def main():
     first = 1
     if os.path.exists(checkpoint):
         state = torch.load(checkpoint, map_location=dev)
-        if state["hidden"] != args.hidden or state["epochs"] != args.epochs:
+        if state["hidden"] != args.hidden or state["epochs"] != args.epochs or state.get("kings") != layout:
             raise SystemExit(f"{checkpoint} is for {state['hidden']} neurons and "
                              f"{state['epochs']} epochs (0 for a timed run); move it away to start afresh")
         net.load_state_dict(state["net"])
@@ -238,7 +320,7 @@ def main():
         if hf:
             hf.wait()
         save(net, args.out)
-        torch.save({"hidden": args.hidden, "epochs": args.epochs, "epoch": epoch, "loss": loss,
+        torch.save({"hidden": args.hidden, "kings": layout, "epochs": args.epochs, "epoch": epoch, "loss": loss,
                     "used": used, "net": net.state_dict(), "opt": opt.state_dict(),
                     "rng": torch.get_rng_state()}, checkpoint + ".tmp")
         os.replace(checkpoint + ".tmp", checkpoint)  # never leaves half a checkpoint
@@ -249,7 +331,7 @@ def main():
         lr = rate(used / budget if timed else (epoch - 1) / args.epochs)
         for g in opt.param_groups:
             g["lr"] = lr
-        start, order = time.time(), torch.randperm(len(train), device=dev)
+        start, order = time.time(), torch.randperm(len(train), device=where)
         tick, last_save = start, start
         for n, i in enumerate(range(0, len(train), args.batch)):
             if timed and n % 100 == 0:
@@ -268,12 +350,13 @@ def main():
                         hf.send([(args.out, name), (checkpoint, os.path.basename(checkpoint))],
                                 f"During epoch {epoch}: {used / 3600:.2f} h used")
             opt.zero_grad(set_to_none=True)
-            loss_of(net, train[order[i : i + args.batch]]).backward()
+            batch = train[order[i : i + args.batch]].to(dev, non_blocking=True)
+            loss_of(net, batch, kings).backward()
             opt.step()
             with torch.no_grad():
                 for p in net.parameters():
                     p.clamp_(-LIMIT, LIMIT)
-                net.ft[PAD].zero_()
+            net.zero_padding()
         if timed:
             used += time.time() - tick
         loss = held_out_loss()
