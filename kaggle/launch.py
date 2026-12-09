@@ -6,19 +6,29 @@
                                                  # self-play notebook (GPU)
     python3 kaggle/launch.py status              # what is running
 
-Needs a Kaggle API token in ~/.kaggle/kaggle.json and a phone-verified account
+Needs the Kaggle CLI signed in (kaggle auth login, or a token in ~/.kaggle) and a phone-verified account
 (for internet and GPUs). Everything it makes is private.
 """
 import json, os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-USER = json.load(open(os.path.expanduser("~/.kaggle/kaggle.json")))["username"]
-DATASET = f"{USER}/stardust-positions"
-
-
 def kaggle(*args):
     print("kaggle", *args, flush=True)
     return subprocess.run(["kaggle", *args], check=True, text=True, capture_output=True).stdout
+
+
+def username():
+    legacy = os.path.expanduser("~/.kaggle/kaggle.json")
+    if os.path.exists(legacy):
+        return json.load(open(legacy))["username"]
+    for line in kaggle("config", "view").splitlines():
+        if "username" in line:
+            return line.split(":", 1)[1].strip()
+    sys.exit("not signed in: run  kaggle auth login")
+
+
+USER = username()
+DATASET = f"{USER}/stardust-positions"
 
 
 def notebook(name, settings):
