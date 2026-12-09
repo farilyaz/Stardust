@@ -13,7 +13,7 @@ fi
 if ! command -v cargo >/dev/null && [ ! -x "$HOME/.cargo/bin/cargo" ]; then
   curl -sSf https://sh.rustup.rs | sh -s -- -y -q --profile minimal
 fi
-. "$HOME/.cargo/env"
+[ -f "$HOME/.cargo/env" ] && . "$HOME/.cargo/env"
 RUSTFLAGS="-C target-cpu=native" cargo build --release -q
 echo "built target/release/stardust"
 if command -v nvidia-smi >/dev/null; then
