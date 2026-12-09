@@ -114,9 +114,7 @@ fn sets(b: &Board) -> [u64; 8] {
 /// Can `b` be looked up? Castling rights are never in the tables.
 fn covered(b: &Board) -> bool {
     let n = largest();
-    n > 0
-        && b.occ().count_ones() <= n
-        && b.castling.iter().flatten().all(|c| c.is_none())
+    n > 0 && b.occ().count_ones() <= n && b.castling.iter().flatten().all(|c| c.is_none())
 }
 
 fn wdl_of(code: u32) -> Wdl {
@@ -133,7 +131,18 @@ pub fn probe_wdl(b: &Board) -> Option<Wdl> {
     let s = sets(b);
     let ep = b.ep.map_or(0, |sq| sq.0 as u32);
     let r = unsafe {
-        ffi::tb_probe_wdl_impl(s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7], ep, b.stm == Color::White)
+        ffi::tb_probe_wdl_impl(
+            s[0],
+            s[1],
+            s[2],
+            s[3],
+            s[4],
+            s[5],
+            s[6],
+            s[7],
+            ep,
+            b.stm == Color::White,
+        )
     };
     (r != u32::MAX).then(|| wdl_of(r))
 }

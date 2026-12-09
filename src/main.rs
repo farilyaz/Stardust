@@ -21,7 +21,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   gen-positions       NNUE data: --out (.bin for binary) --games --nodes --threads --seed --net
   convert             text positions to binary: --data (- for standard input) --out
   gen-decisions       controller data: as above, plus --rate
-  train-nnue          --data --out --hidden --epochs --threads
+  train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
   train-controller    --data --out --epochs --threads --penalty
@@ -145,6 +145,11 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             &o.text("data", "positions.txt"),
             &o.text("out", "stardust.nnue"),
             o.get("hidden", 128usize)?.clamp(1, 4096),
+            match o.text("kings", "flat").as_str() {
+                "flat" => stardust::nnue::FLAT,
+                "buckets" => stardust::nnue::KING_LAYOUT,
+                other => return Err(format!("--kings is flat or buckets, not {other}")),
+            },
             o.get("epochs", 10)?,
             threads,
         ),

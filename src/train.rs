@@ -2,7 +2,9 @@
 //! builds and trains with nothing but a Rust toolchain.
 use crate::board::Board;
 use crate::controller::{Controller, HIDDEN, INPUTS, OPTIONS, OUTPUTS};
-use crate::nnue::{bucket, feature, mirrored, Network, BUCKETS, FEATURES, QA, QB, SCALE};
+use crate::nnue::{
+    bucket, feature, king_buckets, mirrored, Network, BUCKETS, FEATURES, QA, QB, SCALE,
+};
 use crate::selfplay::SAMPLE_BYTES;
 use crate::types::*;
 use std::io::BufRead;
@@ -215,14 +217,25 @@ struct Position {
 }
 
 impl Position {
-    /// Features seen by the side to move and by the opponent, and how many.
-    fn features(&self) -> ([[u16; 32]; 2], usize) {
+    /// Features seen by the side to move and by the opponent, and how many,
+    /// with each side's king bucket from `kings` (see `nnue::king_slot`).
+    fn features(&self, kings: &[u8; 32]) -> ([[u16; 32]; 2], usize) {
         let (mut out, mut n) = ([[0; 32]; 2], 0);
+        let slot = |sq: usize| kings[sq / 8 * 4 + sq % 8] as usize * FEATURES;
+        let mut base = [0, 0];
         for sq in Squares(self.squares) {
             let piece = (self.pieces[n / 2] >> (4 * (n % 2)) & 15) as usize;
             out[0][n] = (piece * 64 + sq.idx()) as u16;
             out[1][n] = ((piece + 6) % 12 * 64 + (sq.idx() ^ self.flip as usize)) as u16;
+            match piece {
+                5 => base[0] = slot(sq.idx()),
+                11 => base[1] = slot(sq.idx() ^ self.flip as usize),
+                _ => {}
+            }
             n += 1;
+        }
+        for side in 0..2 {
+            out[side][..n].iter_mut().for_each(|f| *f += base[side] as u16);
         }
         (out, n)
     }
@@ -298,19 +311,24 @@ fn position(board: &Board, score: i32, result: f32) -> Option<Position> {
 /// output weights and the output biases.
 struct FloatNet {
     h: usize,
+    kings: [u8; 32],
     w: Vec<f32>,
 }
 
 impl FloatNet {
-    fn size(h: usize) -> usize {
-        FEATURES * h + h + BUCKETS * (4 * h + 2)
+    fn rows(kings: &[u8; 32]) -> usize {
+        FEATURES * king_buckets(kings)
+    }
+
+    fn size(h: usize, kings: &[u8; 32]) -> usize {
+        Self::rows(kings) * h + h + BUCKETS * (4 * h + 2)
     }
 
     fn gradient(&self, p: &Position, g: &mut [f32]) -> f32 {
         let h = self.h;
-        let bias = FEATURES * h;
+        let bias = Self::rows(&self.kings) * h;
         let out = bias + h + p.bucket as usize * (4 * h + 2);
-        let (feats, count) = p.features();
+        let (feats, count) = p.features(&self.kings);
         let feats = feats.each_ref().map(|f| &f[..count]);
         let mut acc = vec![0.0; 2 * h];
         for (half, feats) in acc.chunks_exact_mut(h).zip(feats) {
@@ -362,11 +380,13 @@ impl FloatNet {
         let short = |r: std::ops::Range<usize>, q: i32| -> Vec<i16> {
             self.w[r].iter().map(|x| (x * q as f32).round() as i16).collect()
         };
-        let (bias, out) = (FEATURES * h, FEATURES * h + h);
+        let bias = Self::rows(&self.kings) * h;
+        let out = bias + h;
         let step = 4 * h + 2;
         let start = |b: usize| out + b * step;
         Network {
             hidden: h,
+            kings: self.kings,
             feature_weights: short(0..bias, QA),
             feature_biases: short(bias..out, QA),
             output_weights: (0..BUCKETS)
@@ -462,14 +482,14 @@ pub fn convert(input: &str, output: &str) -> Result<(), String> {
 /// the way `train-nnue` measures it. Checks networks trained elsewhere.
 pub fn nnue_loss(net: &str, data: &str, count: usize, threads: usize) -> Result<f32, String> {
     let q = Network::load(net)?;
-    let h = q.hidden;
-    let mut w = Vec::with_capacity(FloatNet::size(h));
+    let (h, kings) = (q.hidden, q.kings);
+    let mut w = Vec::with_capacity(FloatNet::size(h, &kings));
     w.extend(q.feature_weights.iter().chain(&q.feature_biases).map(|&x| x as f32 / QA as f32));
     for b in 0..BUCKETS {
         w.extend(q.output_weights[b * 4 * h..][..4 * h].iter().map(|&x| x as f32 / QB as f32));
         w.extend(q.output_biases[b * 2..][..2].iter().map(|&x| x as f32 / (QA * QB) as f32));
     }
-    let net = FloatNet { h, w };
+    let net = FloatNet { h, kings, w };
     let mut file = std::fs::File::open(data).map_err(|e| format!("{data}: {e}"))?;
     let mut bytes = vec![0; count * RECORD];
     let n = read_full(&mut file, &mut bytes).map_err(|e| format!("{data}: {e}"))? / RECORD;
@@ -477,7 +497,8 @@ pub fn nnue_loss(net: &str, data: &str, count: usize, threads: usize) -> Result<
         return Err("no positions".into());
     }
     let test: Vec<Position> = bytes[..n * RECORD].chunks_exact(RECORD).map(read_record).collect();
-    let (_, loss) = batch_gradient(&test, FloatNet::size(h), threads, |p, g| net.gradient(p, g));
+    let size = FloatNet::size(h, &kings);
+    let (_, loss) = batch_gradient(&test, size, threads, |p, g| net.gradient(p, g));
     Ok(loss)
 }
 
@@ -487,6 +508,7 @@ pub fn train_nnue(
     data: &str,
     output: &str,
     hidden: usize,
+    kings: [u8; 32],
     epochs: usize,
     threads: usize,
 ) -> Result<(), String> {
@@ -511,10 +533,11 @@ pub fn train_nnue(
     println!("about {} positions, {held_out} held out", total - held_out);
 
     let mut rng = Rng(1);
-    let n = FloatNet::size(hidden);
-    let spread = |i: usize| if i < FEATURES * hidden { 0.2 } else { 0.1 };
+    let n = FloatNet::size(hidden, &kings);
+    let rows = FloatNet::rows(&kings);
+    let spread = |i: usize| if i < rows * hidden { 0.2 } else { 0.1 };
     let w = (0..n).map(|i| (rng.unit() - 0.5) * spread(i)).collect();
-    let mut net = FloatNet { h: hidden, w };
+    let mut net = FloatNet { h: hidden, kings, w };
     let mut adam = Adam::new(n);
     for epoch in 1..=epochs {
         // Cosine decay.
@@ -547,6 +570,7 @@ pub fn train_nnue(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::nnue::{king_slot, KING_LAYOUT};
 
     /// Compares an analytic gradient with finite differences.
     fn check(w: &[f32], mut loss: impl FnMut(&[f32], &mut [f32]) -> f32, skip: usize) {
@@ -575,9 +599,9 @@ mod tests {
     #[test]
     fn quantised_network_matches_float_network() {
         let mut rng = Rng(9);
-        let h = 8;
-        let w = (0..FloatNet::size(h)).map(|_| rng.unit() * 0.4 - 0.15).collect();
-        let net = FloatNet { h, w };
+        let (h, kings) = (8, KING_LAYOUT);
+        let w = (0..FloatNet::size(h, &kings)).map(|_| rng.unit() * 0.4 - 0.15).collect();
+        let net = FloatNet { h, kings, w };
         let fen = "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1";
         let board = Board::from_fen(fen).unwrap();
         let q = net.quantize();
@@ -585,9 +609,9 @@ mod tests {
         // With a sure-loss target the output bias gradient reveals the output.
         let mut p = parse_position(&format!("{fen}|0|0")).unwrap();
         p.score = quantised;
-        let i = FEATURES * h + h + p.bucket as usize * (4 * h + 2) + 4 * h;
+        let i = FloatNet::rows(&kings) * h + h + p.bucket as usize * (4 * h + 2) + 4 * h;
         p.result = sigmoid(quantised);
-        let mut g = vec![0.0; FloatNet::size(h)];
+        let mut g = vec![0.0; FloatNet::size(h, &kings)];
         net.gradient(&p, &mut g);
         assert!(g[i].abs() < 0.02);
     }
@@ -600,13 +624,15 @@ mod tests {
             "1k6/8/8/8/8/8/5p2/6K1 w - - 0 1",
         ] {
             let board = Board::from_fen(fen).unwrap();
-            let (found, n) = parse_position(&format!("{fen}|0|0")).unwrap().features();
+            let p = parse_position(&format!("{fen}|0|0")).unwrap();
+            let (found, n) = p.features(&KING_LAYOUT);
             for (view, found) in [board.stm, !board.stm].into_iter().zip(found) {
                 let mirror = mirrored(&board, view);
+                let base = KING_LAYOUT[king_slot(&board, view)] as usize * FEATURES;
                 let mut want: Vec<u16> = Squares(board.occ())
                     .map(|sq| {
                         let (c, k) = board.piece_at(sq).unwrap();
-                        feature(view, mirror, c, k, sq) as u16
+                        (base + feature(view, mirror, c, k, sq)) as u16
                     })
                     .collect();
                 let mut found = found[..n].to_vec();
@@ -623,7 +649,7 @@ mod tests {
         let board = Board::from_fen(fen).unwrap();
         let text = parse_position(&format!("{fen}|-150|1")).unwrap();
         let binary = read_record(&record(&board, -150, 1.0).unwrap());
-        assert_eq!(text.features(), binary.features());
+        assert_eq!(text.features(&KING_LAYOUT), binary.features(&KING_LAYOUT));
         assert_eq!((text.flip, text.bucket), (binary.flip, binary.bucket));
         assert_eq!((text.score, text.result), (binary.score, binary.result));
         assert_eq!((binary.score * SCALE as f32, binary.result), (150.0, 0.0));
@@ -632,14 +658,14 @@ mod tests {
     #[test]
     fn nnue_gradient_is_correct() {
         let mut rng = Rng(9);
-        let h = 4;
-        let w: Vec<f32> = (0..FloatNet::size(h)).map(|_| rng.unit() * 0.3 - 0.13).collect();
+        let (h, kings) = (4, KING_LAYOUT);
+        let w: Vec<f32> = (0..FloatNet::size(h, &kings)).map(|_| rng.unit() * 0.3 - 0.13).collect();
         let p = parse_position(
             "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R b KQkq - 0 1|-150|0",
         )
         .unwrap();
         // The uncertainty target is a constant by design, so keep it saturated.
         let p = Position { score: 9.0, ..p };
-        check(&w, |w, g| FloatNet { h, w: w.to_vec() }.gradient(&p, g), 1);
+        check(&w, |w, g| FloatNet { h, kings, w: w.to_vec() }.gradient(&p, g), 1);
     }
 }
