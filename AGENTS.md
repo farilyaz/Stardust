@@ -8,7 +8,7 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 
 **The goal:** an engine stronger than Stockfish. The bet is to pair a compact NNUE with learned pruning, so the search spends its time on the lines that matter and reaches greater depth for the same compute.
 
-**Where it stands (December 2026):** about 3000–3080 on Stockfish's `UCI_Elo` scale, with one thread at 200 ms per move. Full-strength Stockfish is roughly 500–600 Elo stronger. Stardust searches about 3× more nodes per second than Stockfish, but its evaluation is weaker. Evaluation quality is the main gap, not speed.
+**Where it stands (December 2026):** about 3150 on Stockfish's `UCI_Elo` scale, with one thread at 200 ms per move: −45 ± 39 against `UCI_Elo=3190` (100 games) with the king-bucket network, up from −108 ± 53 before it. Full-strength Stockfish is roughly 500–600 Elo stronger. Stardust searches about 3× more nodes per second than Stockfish, but its evaluation is weaker. Evaluation quality is the main gap, not speed.
 
 ## Repository map
 
