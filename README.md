@@ -52,7 +52,7 @@ Contributions are welcome, big or small. You don't need to be a chess expert: a 
 
    A change only goes in if it wins. Most ideas don't, and a well-measured "this didn't work" is a useful result too.
 
-New to the code? [AGENTS.md](AGENTS.md) maps out every file and how the pieces fit together.
+New to the code? [AGENTS.md](AGENTS.md) maps out every file and how the pieces fit together. [CONTRIBUTING.md](CONTRIBUTING.md) has the full guide, and everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Where to help
 
