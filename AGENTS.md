@@ -16,7 +16,7 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 |---|---|
 | `src/board.rs`, `movegen.rs`, `attacks.rs`, `types.rs` | Bitboards, magic sliders, fully legal move generation, FEN, Zobrist hashing, SEE. Supports Chess960. |
 | `src/eval.rs` | The `Evaluator` enum: `Nnue` (default) or `Classic` (hand-written). Every evaluation returns a **score and an uncertainty**. |
-| `src/nnue.rs` | The network: (768 × king buckets → 512) × 2 perspectives → 8 piece-count buckets × 2 outputs (score, uncertainty). Incrementally updated, with a per-thread refresh cache for king moves that change bucket. File format v3 stores the king-bucket layout; v2 files (one bucket, like the built-in network) still load. |
+| `src/nnue.rs` | The network: (768 × king buckets → 512) × 2 perspectives → 8 piece-count buckets × 2 outputs (score, uncertainty). Incrementally updated, with a per-thread refresh cache for king moves that change bucket. File format v3 stores the king-bucket layout; The built-in network uses 8 king buckets; v2 files (one bucket) still load. |
 | `src/search.rs` | Iterative-deepening PVS: aspiration windows, null move, ProbCut, singular extensions, late-move reductions, quiet and capture history, Lazy SMP threads, time management, pondering, Syzygy probing. The largest file. |
 | `src/pruning.rs` | 41 learned weights that adjust the hand-written pruning and reduction rules. All zeros gives the plain rules. |
 | `src/controller.rs` | A tiny network that picks reductions. Experimental and **off by default**, because no version has beaten `pruning.rs`. |
@@ -92,6 +92,7 @@ Playing strength is the only measure that counts.
 | Controller v1 (picks reductions) vs formula | about 0 to −11 |
 | Controller v2: wider options, built on the learned weights | **−40 ± 17**. Its held-out cost was worse than the formula's. The code is in `git stash` on the author's `main` checkout. |
 | Most aggressive learned skip model | −105 |
+| 8 king buckets, warm-started from the 512 network, 85M positions (45M fresh Kaggle self-play), trained on a Kaggle T4 with keep-best | **+56 ± 19** (592 games, SPRT passed). A first try on 43M positions overfit after one epoch. |
 
 **The lesson:** learning from game results (nudged settings played against their opposites) worked. Predicting individual pruning decisions did not, because the signal is too noisy. The next big gain is expected from a stronger network, through more self-play generations or Lichess data, not from pruning tweaks.
 
@@ -100,5 +101,6 @@ Playing strength is the only measure that counts.
 - **Lichess network:** `kaggle/lichess.ipynb` trains `stardust-lichess-512.nnue` on Lichess evaluations. It has not been run yet. Test it against `nets/stardust.nnue` (600+ games) and install it only if it wins.
 - **Live site:** it still runs an older `web/stardust.wasm`, without the bucketed TT and prefetch speed-ups.
 - **Engine-list releases (CCRL and CEGT):** need Windows `.exe` builds (AVX2 and fallback), a tagged GitHub release, and a long stability test at fast time controls.
-- **Iterated self-play:** play the best network → train a new one → match it → keep the winner, repeated over many generations on Kaggle.
+- **Iterated self-play:** play the best network → train a new one → match it → keep the winner, repeated on Kaggle with `kaggle/launch.py`. Generation 1 gave +56. Kaggle's free CPU notebooks make about 11M positions each in 11.5 hours, so run several at once; data, not GPU time, is the limit (a round trains in under an hour before held-out loss stops improving).
+- **Retune the pruning weights for the new network** (`scripts/tune.sh`); they were tuned on the old one.
 - **From PAPER.md:** repeat the key matches at 1000 ms per move, and try targeted verification of the leading root move.
