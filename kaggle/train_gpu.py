@@ -253,6 +253,8 @@ def main():
     ap.add_argument("--result-weight", type=float, default=0.1)
     ap.add_argument("--kings", choices=["buckets", "flat"], default="buckets",
                     help="king-bucketed inputs, or one set as before")
+    ap.add_argument("--patience", type=int, default=3,
+                    help="stop after this many epochs without a better held-out loss")
     ap.add_argument("--stream", action="store_true",
                     help="read data from disk in shuffled chunks instead of loading it all")
     ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
@@ -339,24 +341,32 @@ def main():
         torch.set_rng_state(state["rng"])
         first = state["epoch"] + 1
         used = state.get("used", 0.0)
+        best, stale = state.get("best", float("inf")), state.get("stale", 0)
         print(f"resuming after epoch {state['epoch']}", flush=True)
     else:
         used = 0.0  # seconds of training so far, for a timed run
+        best, stale = float("inf"), 0
     budget = args.hours * 3600
 
     def rate(done):
         return 0.03 * args.lr + args.lr * (1 + math.cos(min(done, 1) * math.pi)) / 2
 
-    def save_all(epoch, loss):
+    def save_all(epoch, loss, improved=False):
+        # The network file always holds the best epoch so far; the checkpoint holds
+        # the latest state, to resume from.
         if hf:
             hf.wait()
-        save(net, args.out)
+        if improved:
+            save(net, args.out)
         torch.save({"hidden": args.hidden, "kings": layout, "epochs": args.epochs, "epoch": epoch, "loss": loss,
-                    "used": used, "net": net.state_dict(), "opt": opt.state_dict(),
+                    "used": used, "best": best, "stale": stale, "net": net.state_dict(), "opt": opt.state_dict(),
                     "rng": torch.get_rng_state()}, checkpoint + ".tmp")
         os.replace(checkpoint + ".tmp", checkpoint)  # never leaves half a checkpoint
 
-    print(f"start: held-out loss {held_out_loss():.5f}", flush=True)
+    start_loss = held_out_loss()
+    print(f"start: held-out loss {start_loss:.5f}", flush=True)
+    if first == 1 and args.init:
+        best = start_loss  # a warm start must beat the network it started from
     epoch = first
     while (used < budget) if timed else (epoch <= args.epochs):
         lr = rate(used / budget if timed else (epoch - 1) / args.epochs)
@@ -390,17 +400,27 @@ def main():
         if timed:
             used += time.time() - tick
         loss = held_out_loss()
-        save_all(epoch, loss)
+        improved = loss < best
+        if improved:
+            best, stale = loss, 0
+        else:
+            stale += 1
+        save_all(epoch, loss, improved)
         lr = opt.param_groups[0]["lr"]
         print(f"epoch {epoch}: held-out loss {loss:.5f}, lr {lr:.6f}, "
-              f"{time.time() - start:.0f} s" + (f", {used / 3600:.2f} h of {args.hours} used" if timed else ""),
-              flush=True)
+              f"{time.time() - start:.0f} s" + (f", {used / 3600:.2f} h of {args.hours} used" if timed else "")
+              + (", best so far" if improved else f", no better for {stale}"), flush=True)
         if hf:
             stem = name.removesuffix(".nnue")
             hf.send([(args.out, name), (args.out, f"epochs/{stem}-epoch{epoch}.nnue"),
                      (checkpoint, os.path.basename(checkpoint))],
                     f"Epoch {epoch}: held-out loss {loss:.5f}")
         epoch += 1
+        if stale >= args.patience:
+            print(f"stopping: no better for {stale} epochs; best held-out loss {best:.5f}", flush=True)
+            break
+    if best == start_loss and first == 1 and args.init:
+        print(f"no epoch beat the starting network; {args.out} was not written", flush=True)
     if hf:
         hf.wait()
         print(f"saved to https://huggingface.co/{args.hf_repo}", flush=True)
