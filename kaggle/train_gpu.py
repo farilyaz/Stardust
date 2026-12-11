@@ -98,9 +98,10 @@ def decode(rec, kings, rows):
 
 
 class Net(torch.nn.Module):
-    def __init__(self, hidden, kings):
+    def __init__(self, hidden, kings, layers=()):
         super().__init__()
         self.h = hidden
+        self.layers = tuple(layers)  # (L1, L2) for a version 4 stack, () for version 3
         self.kings = list(kings)
         self.rows = (max(kings) + 1) * FEATURES
         # Per-bucket weights start at zero, so at first every bucket is the factor.
@@ -110,6 +111,12 @@ class Net(torch.nn.Module):
         self.fb = torch.nn.Parameter((torch.rand(hidden) - 0.5) * 0.1)
         self.ow = torch.nn.Parameter((torch.rand(BUCKETS, 2, 2 * hidden) - 0.5) * 0.1)
         self.ob = torch.nn.Parameter((torch.rand(BUCKETS, 2) - 0.5) * 0.1)
+        if self.layers:
+            l1, l2 = self.layers
+            r = lambda *n: torch.nn.Parameter((torch.rand(*n) - 0.5) * 2 / math.sqrt(n[-1]))
+            self.w1, self.b1 = r(BUCKETS, l1, 2 * hidden), torch.nn.Parameter(torch.zeros(BUCKETS, l1))
+            self.w2, self.b2 = r(BUCKETS, l2, l1), torch.nn.Parameter(torch.zeros(BUCKETS, l2))
+            self.w3, self.b3 = r(BUCKETS, 2, l2), torch.nn.Parameter(torch.zeros(BUCKETS, 2))
         self.zero_padding()
 
     def zero_padding(self):
@@ -130,6 +137,17 @@ class Net(torch.nn.Module):
 
         acc = torch.cat([side(own_b, own), side(opp_b, opp)], 1).clamp(0, 1)
         act = acc * acc
+        if self.layers:
+            l1, l2 = self.layers
+            n = len(bucket)
+            # Every bucket's first layer in one product, then keep each row's own.
+            a = (act @ self.w1.reshape(-1, 2 * self.h).t()).view(n, BUCKETS, l1)
+            a = a[torch.arange(n, device=a.device), bucket] + self.b1[bucket]
+            a = a.clamp(0, 1) ** 2
+            a = torch.bmm(self.w2[bucket], a.unsqueeze(2)).squeeze(2) + self.b2[bucket]
+            a = a.clamp(0, 1) ** 2
+            out = torch.bmm(self.w3[bucket], a.unsqueeze(2)).squeeze(2) + self.b3[bucket]
+            return out[:, 0], out[:, 1]
         w, bias = self.ow[bucket], self.ob[bucket]  # [B, 2, 2H], [B, 2]
         out = (act.unsqueeze(1) * w).sum(2) + bias
         return out[:, 0], out[:, 1]
@@ -155,6 +173,15 @@ def rounded(x, scale):
 
 def save(net, path):
     h = net.h
+    if net.layers:
+        f32 = lambda t: t.detach().float().cpu().numpy().astype("<f4").tobytes()
+        parts = [b"SDNNUE04", struct.pack("<I", h), bytes(net.kings), struct.pack("<II", *net.layers),
+                 rounded(net.merged().clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
+                 rounded(net.fb, QA).astype("<i2").tobytes()]
+        parts += [f32(t) for t in (net.w1, net.b1, net.w2, net.b2, net.w3, net.b3)]
+        with open(path, "wb") as f:
+            f.write(b"".join(parts))
+        return
     parts = [
         b"SDNNUE03",
         struct.pack("<I", h),
@@ -175,6 +202,27 @@ def load_network(net, path):
     magic, h = data[:8], struct.unpack("<I", data[8:12])[0]
     if h != net.h:
         raise SystemExit(f"{path} has {h} neurons, not {net.h}")
+    if (magic == b"SDNNUE04") != bool(net.layers):
+        raise SystemExit(f"{path} has a different layer stack")
+    if net.layers:
+        kings, layers = list(data[12:44]), struct.unpack("<II", data[44:52])
+        if kings != net.kings or tuple(layers) != net.layers:
+            raise SystemExit(f"{path} has a different king layout or layer sizes")
+        rows = net.rows
+        shorts = np.frombuffer(data[52:], dtype="<i2", count=rows * h + h)
+        floats = np.frombuffer(data[52 + shorts.nbytes:], dtype="<f4")
+        dev = net.fb.device
+        with torch.no_grad():
+            net.ft[:rows] = torch.tensor(shorts[: rows * h].astype(np.float32) / QA, device=dev).reshape(rows, h)
+            net.factor.zero_()
+            net.fb[:] = torch.tensor(shorts[rows * h :].astype(np.float32) / QA, device=dev)
+            at = 0
+            for t in (net.w1, net.b1, net.w2, net.b2, net.w3, net.b3):
+                t.copy_(torch.tensor(floats[at : at + t.numel()].copy(), device=dev).reshape(t.shape))
+                at += t.numel()
+        net.zero_padding()
+        print(f"starting from {path}", flush=True)
+        return
     kings, start = (list(data[12:44]), 44) if magic == b"SDNNUE03" else (FLAT, 12)
     rows = (max(kings) + 1) * FEATURES
     shorts = np.frombuffer(data[start:], dtype="<i2", count=rows * h + h + BUCKETS * 4 * h)
@@ -244,6 +292,7 @@ def main():
     ap.add_argument("--data", required=True, help="binary files, separated by commas")
     ap.add_argument("--out", default="stardust.nnue")
     ap.add_argument("--hidden", type=int, default=512)
+    ap.add_argument("--layers", default="", help="hidden layer sizes after the accumulator, e.g. 16,32 (format v4)")
     ap.add_argument("--epochs", type=int, default=15)
     ap.add_argument("--batch", type=int, default=16384)
     ap.add_argument("--lr", type=float, default=0, help="peak learning rate (default 0.001, or 0.0003 with --init)")
@@ -312,7 +361,8 @@ def main():
 
     layout = KING_LAYOUT if args.kings == "buckets" else FLAT
     kings = torch.tensor(layout, device=dev)
-    net = Net(args.hidden, layout).to(dev)
+    layers = tuple(int(x) for x in args.layers.split(",") if x)
+    net = Net(args.hidden, layout, layers).to(dev)
     if args.init:
         load_network(net, args.init)
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, betas=(0.9, 0.999), eps=1e-8)
@@ -333,7 +383,8 @@ def main():
     first = 1
     if os.path.exists(checkpoint):
         state = torch.load(checkpoint, map_location=dev)
-        if state["hidden"] != args.hidden or state["epochs"] != args.epochs or state.get("kings") != layout:
+        if state["hidden"] != args.hidden or state["epochs"] != args.epochs or state.get("kings") != layout \
+                or tuple(state.get("layers", ())) != layers:
             raise SystemExit(f"{checkpoint} is for {state['hidden']} neurons and "
                              f"{state['epochs']} epochs (0 for a timed run); move it away to start afresh")
         net.load_state_dict(state["net"])
@@ -358,7 +409,7 @@ def main():
             hf.wait()
         if improved:
             save(net, args.out)
-        torch.save({"hidden": args.hidden, "kings": layout, "epochs": args.epochs, "epoch": epoch, "loss": loss,
+        torch.save({"hidden": args.hidden, "kings": layout, "layers": layers, "epochs": args.epochs, "epoch": epoch, "loss": loss,
                     "used": used, "best": best, "stale": stale, "net": net.state_dict(), "opt": opt.state_dict(),
                     "rng": torch.get_rng_state()}, checkpoint + ".tmp")
         os.replace(checkpoint + ".tmp", checkpoint)  # never leaves half a checkpoint
