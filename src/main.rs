@@ -22,6 +22,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       --syzygy (tablebase folder: ends games early)
   convert             text positions to binary: --data (- for standard input) --out
   gen-decisions       controller data: as above, plus --rate
+  gen-volatility      search-worthiness data: --out --count --depth --seed --net
   gen-ranks           ranker labels from deeper searches: as gen-decisions
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
@@ -149,6 +150,14 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             selfplay::generate_decisions(&data("decisions.bin")?, rate, false)
                 .map_err(|e| e.to_string())
         }
+        "gen-volatility" => stardust::volatility::generate(
+            &o.text("out", "volatility.csv"),
+            o.get("count", 1000usize)?,
+            o.get("depth", 10)?,
+            o.get("seed", 1)?,
+            o.evaluator("net")?,
+        )
+        .map_err(|e| e.to_string()),
         "gen-ranks" => {
             let rate = o.get("rate", 16usize)?.max(1);
             selfplay::generate_decisions(&data("ranks.bin")?, rate, true).map_err(|e| e.to_string())
