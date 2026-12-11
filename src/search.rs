@@ -74,6 +74,9 @@ pub struct Recorder {
     pub ranks: bool,
 }
 
+/// Entries in each thread's evaluation cache (a power of two).
+const EVAL_CACHE: usize = 1 << 16;
+
 pub struct Searcher {
     pub tt: Arc<Table>,
     /// Extra searchers that share the table, one per extra thread.
@@ -116,6 +119,10 @@ pub struct Searcher {
     /// Root culling: drop root moves that scored far below the best for a few
     /// iterations, then bring them all back (see `cull_root`).
     pub cull: bool,
+    /// Raw evaluations by position hash; see `evaluate`.
+    eval_cache: Vec<(u64, Eval)>,
+    /// The network the cached scores came from (0 for the classic evaluation).
+    cache_owner: usize,
     culled: Vec<Move>,
     root_scores: Vec<(Move, i32)>,
 }
@@ -157,6 +164,8 @@ impl Searcher {
             pruning: Pruning::builtin(),
             ranker: None,
             cull: false,
+            eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
+            cache_owner: usize::MAX,
             culled: Vec::new(),
             root_scores: Vec::new(),
             recorder: None,
@@ -284,6 +293,11 @@ impl Searcher {
         self.excluded = [Move::NONE; MAX_PLY + 2];
         self.keys = history.to_vec();
         self.keys.push(board.hash);
+        let owner = self.evaluator.network().map_or(0, |n| n as *const _ as usize);
+        if owner != self.cache_owner {
+            self.eval_cache.iter_mut().for_each(|e| e.0 = 0);
+            self.cache_owner = owner;
+        }
         if let Some(net) = self.evaluator.network() {
             self.acc[0] = net.refresh(board);
             // Saved accumulators may belong to a network loaded since.
@@ -433,6 +447,24 @@ impl Searcher {
     }
 
     fn evaluate(&mut self, board: &Board, ply: usize) -> Eval {
+        // Positions recur through transpositions and every iteration, so raw
+        // network scores are kept by hash: a hit skips the network entirely.
+        let slot = board.hash as usize & (EVAL_CACHE - 1);
+        let mut e = match self.eval_cache[slot] {
+            (key, e) if key == board.hash => e,
+            _ => {
+                let e = self.network_eval(board, ply);
+                self.eval_cache[slot] = (board.hash, e);
+                e
+            }
+        };
+        e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
+        let c = self.correction[pawn_slot(board)][board.stm.idx()];
+        e.score = (e.score + c as i32 / 32).clamp(-MAX_EVAL, MAX_EVAL);
+        e
+    }
+
+    fn network_eval(&mut self, board: &Board, ply: usize) -> Eval {
         // Accumulators are brought up to date only when a score is needed.
         if let Evaluator::Nnue(net) = &self.evaluator {
             let known = (0..=ply).rev().find(|&p| self.ready[p]).expect("the root is ready");
@@ -443,11 +475,7 @@ impl Searcher {
                 self.ready[p] = true;
             }
         }
-        let mut e = self.evaluator.evaluate(board, &self.acc[ply]);
-        e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
-        let c = self.correction[pawn_slot(board)][board.stm.idx()];
-        e.score = (e.score + c as i32 / 32).clamp(-MAX_EVAL, MAX_EVAL);
-        e
+        self.evaluator.evaluate(board, &self.acc[ply])
     }
 
     fn enter(&mut self, new: &Board, ply: usize) {
