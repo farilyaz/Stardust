@@ -30,6 +30,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       (--net classic is the hand-written evaluation)
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
                       --a-net --a-controller --a-ranker --b-net --b-controller --b-ranker
+                      --a-ranker-depth log, --a-cull 1 (and the same for b)
   versus              two UCI programs: --a --a-options --b --b-options, rest as above;
                       --tc 10+0.1 plays with clocks instead
                       (options look like Threads=1,UCI_Elo=2000)";
@@ -89,8 +90,11 @@ impl Options {
     fn player(&self, name: &str) -> Result<Player, String> {
         let controller = self.0.get(&format!("{name}-controller"));
         let ranker = self.0.get(&format!("{name}-ranker"));
+        let log_depth = self.0.get(&format!("{name}-ranker-depth")).is_some_and(|v| v == "log");
+        let ranker = ranker.map(|p| stardust::ranker::Ranker::load(p)).transpose()?;
         Ok(Player {
-            ranker: ranker.map(|p| stardust::ranker::Ranker::load(p).map(Arc::new)).transpose()?,
+            ranker: ranker.map(|r| Arc::new(stardust::ranker::Ranker { log_depth, ..r })),
+            cull: self.0.get(&format!("{name}-cull")).is_some_and(|v| v == "1"),
             evaluator: self.evaluator(&format!("{name}-net"))?,
             controller: controller.map(|p| Controller::load(p).map(Arc::new)).transpose()?,
         })

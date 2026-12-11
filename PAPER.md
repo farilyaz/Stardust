@@ -15,6 +15,8 @@ Alpha-beta engines spend most of their time deciding which moves not to look at 
 - [ ] Repeat the key matches at 1000 ms per move
 - [ ] Measured search trees for real positions, to replace the illustration in Figure 1
 - [ ] Targeted verification of the leading root move, as proposed in section 6
+- [ ] Move ranker trained on deeper reference searches (section 8; training on Kaggle)
+- [ ] Probability depth and root culling against plain search (section 8)
 
 ## 1. What makes a branch worth searching?
 
@@ -137,3 +139,54 @@ Section 3 suggests decision-level labels fail because they ignore whether the mo
 - **How many settings can be learned at once?** Forty-one worked. Move ordering, time management and extension rules still use hand-written constants.
 - **Can game results train a network?** Simultaneous perturbation scales poorly with the number of weights. A small network whose outputs feed the learned thresholds might be trainable with more games.
 - **When is a quiet move worth rescuing?** An audit that occasionally reopens skipped moves could measure what pruning hides, especially in zugzwang and defensive positions.
+
+## 8. A learned move ranker and probability depth
+
+Sections 3 and 4 learned *whether to cut*. The ranker instead learns *how likely each move is to matter*, and lets that probability set its depth. It is built and training; no match results yet.
+
+**Model.** One network (15 inputs, 16 hidden, 1 output) is shared by every late move, so a node with any number of moves costs one tiny evaluation per move. The inputs are the decision features of section 3: depth, move number, node type, check, history, margin to alpha and the network's uncertainty.
+
+**Labels from deeper searches.** During self-play, a sampled late move is searched again two plies deeper than the real search, with a null window 25 centipawns below alpha. The move is *valuable* if that search clears the window. In a first sample of 86,250 moves, 4.2% were valuable.
+
+**Asymmetric loss.** Cross-entropy, with valuable moves weighted 8 times, and up to 4 times more again the further they beat the window. Cutting a move that mattered loses games; searching a useless one only loses time.
+
+**Use in search.** Two modes, both off by default:
+
+1. *Steps:* likely moves (p ≥ 0.6) are reduced one ply less; confident non-moves one to three plies more.
+2. *Probability depth*, from realization probability search in shogi (Tsuruoka, Yokoyama and Imai, 2002): a move costs −log2(p) plies instead of one, after undoing the 8× training weight. Forced and obvious moves cost a fraction of a ply, so forcing lines are searched far deeper, while unlikely moves are checked shallowly rather than dropped.
+
+In both, checks, check evasions and winning captures are never reduced further, and a reduced move that beats alpha is searched again at full depth.
+
+**Why depth cannot simply be bought.** Reported depth is roughly log(nodes) / log(b), where b is the effective branching factor:
+
+| b | nodes for depth 40 | nodes for depth 100 |
+|---|---|---|
+| 2.0 | 10^12 | 10^30 |
+| 1.6 | 10^8 | 10^20 |
+| 1.3 | 3.6 × 10^4 | 2.5 × 10^11 |
+| 1.2 | 1.5 × 10^3 | 8 × 10^7 |
+
+More threads or a faster network multiply nodes by 10 to 60, worth 3 to 6 plies. Only a lower b reaches depths like 100, which is what the ranker targets. Depth reached this way is not comparable with another engine's, so results are reported as Elo and tactical-suite accuracy alongside depth.
+
+**Root culling.** A test of hard forward pruning (Shannon's "type B" search): from depth 6, root moves scoring more than 150 + 25 × depth centipawns below the best are left out, and every fourth iteration searches all of them again so a sacrifice can return. We expect it to lose to reductions, and measure it to show why.
+
+## 9. Ideas from other games
+
+Techniques from other game engines that could transfer to chess, and where each stands in Stardust.
+
+| Idea | From | Status in Stardust |
+|---|---|---|
+| Realization probability search: depth set by move probability | Shogi (Tsuruoka et al., 2002) | Built: probability depth (section 8) |
+| Beam / type B search: keep only the best few moves | Early chess programs (Shannon, 1950) | Built as root culling, for comparison |
+| ProbCut: cut when a shallow search predicts the deep one | Othello (Buro, 1995) | In the engine, weights learned (section 4) |
+| Multi-ProbCut: several depth pairs, learned confidence per game stage | Othello (Buro, 1999) | Proposal: fit the ranker's data per depth pair |
+| Policy priors (PUCT): a learned prior on each move guides the search | Go (AlphaZero, 2017) | Proposal: use the ranker's p for quiet-move ordering |
+| Sequential halving at the root: spend time on fewer and fewer candidates | Go (Gumbel AlphaZero, 2022) | Proposal: time allocation among root moves |
+| Proof-number search: best-first search for forced wins | Go-moku, tsume shogi (Allis, 1994) | Proposal: a mate solver run beside the main search |
+| Conspiracy numbers: how many leaves must change to change the result | Checkers, chess (McAllester, 1988) | Proposal: a stopping rule for the root verification of section 6 |
+| MCTS–alpha-beta hybrids: shallow alpha-beta inside tree search | Amazons, Lines of Action (Baier and Winands, 2015) | Proposal |
+| Comparison training: tune the evaluation so the deep search's move scores best | Shogi (Bonanza, 2006) | Proposal: a second loss for the NNUE trainer |
+| Auxiliary outputs that predict more than the score | Go (KataGo, 2019) | In the engine: the network also predicts its own error, used by pruning |
+| Shared-table parallel search (Lazy SMP) | Chess, shogi | In the engine (`Threads`) |
+| Endgame databases | Checkers (Chinook, 1994) | In the engine: Syzygy tablebases |
+
