@@ -31,7 +31,7 @@ const save = (key, value) => {
   try { localStorage.setItem('stardust.' + key, JSON.stringify(value)); } catch { /* storage is optional */ }
 };
 
-const prefs = { tc: document.documentElement.classList.contains('from-x') ? 'none' : '10+0', min: 10, inc: 5, side: 'w', theme: 'onebit', sound: true, eval: true, ...load('prefs', {}) };
+const prefs = { tc: document.documentElement.classList.contains('from-x') ? 'none' : '10+0', min: 10, inc: 5, side: 'w', theme: 'onebit', sound: true, eval: true, tilt: true, ...load('prefs', {}) };
 // Themes that no longer exist fall back on the first one.
 // 1-bit became the default board; move saved settings that only had the old one.
 if (prefs.look !== 2) { if (prefs.theme === 'dither') prefs.theme = 'onebit'; prefs.look = 2; }
@@ -552,6 +552,8 @@ function draw() {
   document.body.classList.toggle('no-eval', !prefs.eval);
   $('navEval').setAttribute('aria-checked', prefs.eval);
   $('navSound').setAttribute('aria-checked', prefs.sound);
+  $('navTilt').setAttribute('aria-checked', prefs.tilt);
+  $('board').classList.toggle('tilt', prefs.tilt);
   drawSquares(); drawPieces(); drawMarks(); drawPlayers(); drawMoves(); drawEval(); drawBadges(); drawSpeech(); drawReview();
   $('statusText').textContent = game?.result?.text ?? '';
   document.querySelectorAll('[data-go]').forEach(b => b.disabled = !state || (['first', 'prev'].includes(b.dataset.go) ? here().at === 0 : here().at === here().fens.length - 1));
@@ -854,12 +856,19 @@ function newGame(opts) {
 }
 // ---- Board input ----
 function squareAt(e) {
+  // A tilted board is hit-tested by the browser, which knows where each square landed in 3D.
+  if (prefs.tilt) {
+    const el = document.elementsFromPoint(e.clientX, e.clientY).find(n => n.classList.contains('sq'));
+    return el ? squares.indexOf(el) : null;
+  }
   const r = $('board').getBoundingClientRect();
   const x = Math.floor((e.clientX - r.left) / r.width * 8), y = Math.floor((e.clientY - r.top) / r.height * 8);
   if (x < 0 || y < 0 || x > 7 || y > 7) return null;
   return flipped ? y * 8 + 7 - x : (7 - y) * 8 + x;
 }
 function dragTo(e) {
+  // On a tilted board the held piece hops from square to square under the pointer.
+  if (prefs.tilt) { const i = squareAt(e); if (i !== null) { const [x, y] = place(i); drag.piece.el.style.transform = `translate(${x * 100}%, ${y * 100}%)`; } return; }
   const r = $('board').getBoundingClientRect(), s = r.width / 8;
   drag.piece.el.style.transform = `translate(${e.clientX - r.left - s / 2}px, ${e.clientY - r.top - s / 2}px)`;
 }
@@ -976,6 +985,7 @@ document.querySelectorAll('dialog').forEach(d => d.addEventListener('click', e =
 $('navFlip').onclick = () => { flipped = !flipped; draw(); };
 $('navEval').onclick = () => toggle('eval');
 $('navSound').onclick = () => toggle('sound');
+$('navTilt').onclick = () => toggle('tilt');
 $('rematch').onclick = () => { $('result').close(); newGame(game); };
 const openReview = async () => {
   $('result').close();

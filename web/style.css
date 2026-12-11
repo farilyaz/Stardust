@@ -132,6 +132,13 @@ main { width: max-content; min-height: calc(100vh - var(--header)); margin: 0 au
 .piece .art { display: block; filter: drop-shadow(0 calc(var(--sq) * .03) 0 #0000004d); }
 .piece.drag { transition: none; z-index: 7; }
 .piece.drag .art { filter: drop-shadow(calc(var(--sq) * .06) calc(var(--sq) * .08) 0 #00000059); transform: scale(1.06); }
+/* 3D board: the board leans back and the pieces stand up on it, like toy soldiers on a 1-bit table. */
+.board { --tilt: 38deg; transition: transform .45s cubic-bezier(.2, .9, .3, 1), margin .45s cubic-bezier(.2, .9, .3, 1); }
+.board.tilt { margin-top: calc(var(--size) * -.2); transform: perspective(calc(var(--size) * 2.4)) rotateX(var(--tilt)); transform-origin: 50% 100%; transform-style: preserve-3d; box-shadow: 0 0 0 2px var(--shadow), 0 calc(var(--sq) * .5) 0 calc(var(--sq) * -.1) #0006; }
+.board.tilt .piece { transform-style: preserve-3d; }
+.board.tilt .piece .art { transform-origin: 50% 88%; transform: rotateX(calc(var(--tilt) * -1)) scale(1.3); filter: drop-shadow(calc(var(--sq) * .05) 0 0 #0000004d); }
+.board.tilt .piece.drag .art { transform: rotateX(calc(var(--tilt) * -1)) translateY(calc(var(--sq) * -.25)) scale(1.4); }
+.board.tilt #arrows, .board.tilt #badges { transform: translateZ(1px); }
 .art { width: 100%; height: 100%; stroke: #000; stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
 .art.white { fill: #fff; } .art.black { fill: #000; }
 .art .n { fill: none; } .art .f { fill: #000; } .art.black .l { stroke: #ececec; }
