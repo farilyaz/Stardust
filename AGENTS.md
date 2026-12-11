@@ -20,6 +20,7 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 | `src/search.rs` | Iterative-deepening PVS: aspiration windows, null move, ProbCut, singular extensions, late-move reductions, quiet and capture history, Lazy SMP threads, time management, pondering, Syzygy probing. The largest file. |
 | `src/pruning.rs` | 41 learned weights that adjust the hand-written pruning and reduction rules. All zeros gives the plain rules. |
 | `src/controller.rs` | A tiny network that picks reductions. Experimental and **off by default**, because no version has beaten `pruning.rs`. |
+| `src/ranker.rs` | Move ranker: one tiny network shared by every late move predicts whether it is still valuable (labels from searches two plies deeper, `gen-ranks`), and adds up to 3 plies of reduction to moves it is sure about. Checks, evasions and winning captures are never reduced further. **Off by default** until it wins a match (`--a-ranker`, UCI `RankerFile`). Trained by `kaggle/ranker.ipynb` and `train_ranker.py`. |
 | `src/tt.rs` | Lock-free transposition table, with four slots per 64-byte bucket and XOR-checked entries, prefetched during `make_move`. |
 | `src/syzygy.rs`, `fathom/`, `build.rs` | Syzygy tablebases through vendored Fathom (C, MIT), behind the `syzygy` Cargo feature, which is on by default. |
 | `src/uci.rs` | UCI front end. Options: `Hash`, `Threads`, `Ponder`, `UCI_Chess960`, `EvalFile`, `PruningFile`, `ControllerFile`, `SyzygyPath`. |
@@ -32,7 +33,7 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 | `web/` | The static website (plain JS modules, no bundler). `web/stardust.wasm` is the browser engine and **is committed**. |
 | `wasm/` | A separate crate that builds `web/stardust.wasm` without the `syzygy` feature. |
 | `scripts/`, `TRAINING.md` | One script per phase of a training generation (`gen.sh`, `train.sh`, `test.sh`, `tune.sh`) for rented machines, and the budget plan. |
-| `kaggle/` | Notebooks for free cloud compute: `generate.ipynb` (self-play data), `train.ipynb` and `train_gpu.py` (the main PyTorch trainer: king buckets with a shared factor, `--init` warm start), and `lichess.ipynb` (trains on the Lichess evaluation database). |
+| `kaggle/` | Notebooks for free cloud compute: `generate.ipynb` (self-play data), `train.ipynb` and `train_gpu.py` (the main PyTorch trainer: king buckets with a shared factor, `--init` warm start), and `lichess.ipynb` (trains on the Lichess evaluation database), `ranker.ipynb` (move ranker). `train_gpu.py --layers 16,32` writes format v4 (a small layer stack after the accumulator). |
 | `tests/` | `perft.rs` checks move generation against published counts; `search.rs` holds search sanity tests. |
 | `PAPER.md` | A working paper on the learned-pruning research: what was tried, what worked, what failed. |
 | `data/` | Local scratch space (git-ignored): logs, training data, match scripts, and `limit.sh`. |

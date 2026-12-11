@@ -22,13 +22,14 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       --syzygy (tablebase folder: ends games early)
   convert             text positions to binary: --data (- for standard input) --out
   gen-decisions       controller data: as above, plus --rate
+  gen-ranks           ranker labels from deeper searches: as gen-decisions
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
   train-controller    --data --out --epochs --threads --penalty
                       (--net classic is the hand-written evaluation)
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
-                      --a-net --a-controller --b-net --b-controller
+                      --a-net --a-controller --a-ranker --b-net --b-controller --b-ranker
   versus              two UCI programs: --a --a-options --b --b-options, rest as above;
                       --tc 10+0.1 plays with clocks instead
                       (options look like Threads=1,UCI_Elo=2000)";
@@ -87,7 +88,9 @@ impl Options {
     }
     fn player(&self, name: &str) -> Result<Player, String> {
         let controller = self.0.get(&format!("{name}-controller"));
+        let ranker = self.0.get(&format!("{name}-ranker"));
         Ok(Player {
+            ranker: ranker.map(|p| stardust::ranker::Ranker::load(p).map(Arc::new)).transpose()?,
             evaluator: self.evaluator(&format!("{name}-net"))?,
             controller: controller.map(|p| Controller::load(p).map(Arc::new)).transpose()?,
         })
@@ -139,7 +142,12 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         }
         "gen-decisions" => {
             let rate = o.get("rate", 64usize)?.max(1);
-            selfplay::generate_decisions(&data("decisions.bin")?, rate).map_err(|e| e.to_string())
+            selfplay::generate_decisions(&data("decisions.bin")?, rate, false)
+                .map_err(|e| e.to_string())
+        }
+        "gen-ranks" => {
+            let rate = o.get("rate", 16usize)?.max(1);
+            selfplay::generate_decisions(&data("ranks.bin")?, rate, true).map_err(|e| e.to_string())
         }
         "learn-pruning" => {
             let rate = o.get("rate", 0.008)?;

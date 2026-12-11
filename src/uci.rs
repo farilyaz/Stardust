@@ -75,6 +75,7 @@ pub fn run() {
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
                 say("option name ControllerFile type string default <empty>");
+                say("option name RankerFile type string default <empty>");
                 say("option name PruningFile type string default <empty>");
                 say("option name SyzygyPath type string default <empty>");
                 say("uciok");
@@ -150,6 +151,13 @@ impl Uci {
             "controllerfile" if unset => {
                 s.controller = None;
                 Ok(())
+            }
+            "rankerfile" if unset => {
+                s.ranker = None;
+                Ok(())
+            }
+            "rankerfile" => {
+                crate::ranker::Ranker::load(value).map(|r| s.ranker = Some(Arc::new(r)))
             }
             "controllerfile" => Controller::load(value).map(|c| s.controller = Some(Arc::new(c))),
             "syzygypath" => crate::syzygy::init(if unset { "" } else { value }).map(|n| {

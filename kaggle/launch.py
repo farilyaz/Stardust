@@ -2,6 +2,7 @@
 
     python3 kaggle/launch.py data   FILE...      # upload positions as a private dataset
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
+    python3 kaggle/launch.py ranker [SEED...]    # label moves and train the move ranker
     python3 kaggle/launch.py train-wide [HOURS]  # 1024 wide, v3 output layer
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
@@ -85,6 +86,10 @@ elif what == "gen":
     for seed in sys.argv[2:]:
         push(f"stardust-gen-{seed}", f"stardust-gen-{seed}",
              notebook("generate.ipynb", {"SEED": int(seed)}), gpu=False)
+elif what == "ranker":
+    for seed in sys.argv[2:] or ["1"]:
+        push(f"stardust-ranker-{seed}", f"stardust-ranker-{seed}",
+             notebook("ranker.ipynb", {"SEED": int(seed)}), gpu=False)
 elif what in ("train", "train-wide"):
     # train: the v4 layer stack; train-wide: the same width with the v3 single output layer.
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 3.0

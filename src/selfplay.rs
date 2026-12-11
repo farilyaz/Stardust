@@ -199,12 +199,13 @@ pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
 
 /// Writes controller samples: the features, the option tried, the work it took
 /// what it missed and the size of the full search, as f32.
-pub fn generate_decisions(o: &DataOptions, rate: usize) -> std::io::Result<()> {
+/// With `ranks`, writes ranker labels in the same layout instead (see `Recorder`).
+pub fn generate_decisions(o: &DataOptions, rate: usize, ranks: bool) -> std::io::Result<()> {
     data_games(
         o,
         |seed| {
             let mut s = Searcher::new(8, o.evaluator.clone());
-            s.recorder = Some(Recorder { samples: Vec::new(), rng: Rng(seed), rate });
+            s.recorder = Some(Recorder { samples: Vec::new(), rng: Rng(seed), rate, ranks });
             s
         },
         |out, s, _, _| {
@@ -226,12 +227,14 @@ pub const SAMPLE_BYTES: usize = (INPUTS + 4) * 4;
 pub struct Player {
     pub evaluator: Evaluator,
     pub controller: Option<Arc<Controller>>,
+    pub ranker: Option<Arc<crate::ranker::Ranker>>,
 }
 
 impl Player {
     fn searcher(&self) -> Searcher {
         let mut s = Searcher::new(16, self.evaluator.clone());
         s.controller = self.controller.clone();
+        s.ranker = self.ranker.clone();
         s
     }
 }
