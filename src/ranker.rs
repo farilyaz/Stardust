@@ -38,9 +38,6 @@ const NET: usize = (INPUTS + 1) * HIDDEN + HIDDEN + 1;
 pub struct Ranker {
     /// Hidden weights [HIDDEN][INPUTS], hidden biases, output weights, output bias.
     pub w: Vec<f32>,
-    /// Probability depth: a move costs -log2(p) plies instead of one, as in
-    /// realization probability search (Tsuruoka et al., 2002, for shogi).
-    pub log_depth: bool,
 }
 
 impl Ranker {
@@ -48,15 +45,30 @@ impl Ranker {
         if w.len() != NET || w.iter().any(|x| !x.is_finite()) {
             return Err("invalid ranker weights".into());
         }
-        Ok(Ranker { w, log_depth: false })
+        Ok(Ranker { w })
     }
 
     pub fn load(path: &str) -> Result<Self, String> {
-        let data = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+        Self::from_bytes(&std::fs::read(path).map_err(|e| format!("{path}: {e}"))?)
+    }
+
+    pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         let body = data.strip_prefix(MAGIC.as_slice()).ok_or("not a Stardust ranker")?;
         Ranker::new(
             body.chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect(),
         )
+    }
+
+    /// The trained ranker that ships with the engine, if there is one: it
+    /// works together with the built-in network.
+    pub fn builtin() -> Option<std::sync::Arc<Self>> {
+        #[cfg(builtin_ranker)]
+        {
+            let r = Self::from_bytes(include_bytes!("../nets/stardust.rank"));
+            Some(std::sync::Arc::new(r.expect("the built-in ranker is valid")))
+        }
+        #[cfg(not(builtin_ranker))]
+        None
     }
 
     /// Probability that the move is valuable.
@@ -89,16 +101,9 @@ impl Ranker {
     /// skipping always misses it; one ply more costs `BRANCHING` times the work
     /// and finds a little more. A miss costs `MISS_COST` searches, times the
     /// chance p that the move is valuable. The cheapest choice wins.
-    ///
-    /// With `log_depth`, the move instead costs -log2(p) plies: one for a coin
-    /// flip, about five for a 1-in-30 move, a fraction of one for forced moves.
     pub fn decide(&self, ctx: &Context, usual: i32) -> Option<i32> {
         let p = self.probability(ctx);
         let protected = ctx.gives_check || ctx.in_check || (!ctx.quiet && ctx.good_see);
-        if self.log_depth {
-            let r = (-p.max(1e-4).log2()).round() as i32 - 1;
-            return Some(if protected { r.min(usual) } else { r });
-        }
         let usual = usual.max(0);
         let cost = |extra: i32| -> f32 {
             let r = usual + extra;
@@ -141,10 +146,6 @@ mod tests {
         assert_eq!(with(-1.5).decide(&ctx, 2), Some(5));
         assert_eq!(with(-9.0).decide(&ctx, 2), None);
         assert_eq!(with(-9.0).decide(&check, 2), Some(2));
-        let mut r = with(-5.0);
-        r.log_depth = true; // p = 0.00084 calibrated: 10 plies, a reduction of 9
-        assert_eq!(r.decide(&ctx, 2), Some(9));
-        assert_eq!(r.decide(&check, 2), Some(2));
         assert!(Ranker::new(vec![0.0; 3]).is_err());
     }
 }

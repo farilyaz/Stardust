@@ -11,12 +11,6 @@
 //! i16 feature weights [768 K][H], i16 feature biases [H], i16 output weights
 //! [8][2][2H], i32 output biases [8][2]. Older files without the king buckets
 //! load as one bucket.
-//!
-//! Version 4 ("SDNNUE04") replaces the output layer with a small stack per
-//! output bucket, 2H -> L1 -> L2 -> 2, in f32 after the i16 feature layer:
-//! magic, u32 H, kings, u32 L1, u32 L2, feature weights and biases as above,
-//! then f32 [8][L1][2H], [8][L1], [8][L2][L1], [8][L2], [8][2][L2], [8][2].
-//! The stack is tiny next to the accumulator, so it costs little speed.
 use crate::board::Board;
 use crate::eval::{Eval, MAX_EVAL};
 use crate::types::*;
@@ -24,7 +18,6 @@ use crate::types::*;
 pub const MAGIC: &[u8; 8] = b"SDNNUE03";
 /// Files from before king buckets: the same, without the bucket table.
 const MAGIC_V2: &[u8; 8] = b"SDNNUE02";
-pub const MAGIC_V4: &[u8; 8] = b"SDNNUE04";
 /// Piece-square features in one king bucket.
 pub const FEATURES: usize = 768;
 /// King buckets for new networks. Fine near the home corner, where kings live
@@ -56,23 +49,6 @@ pub struct Network {
     pub feature_biases: Vec<i16>,
     pub output_weights: Vec<i16>,
     pub output_biases: Vec<i32>,
-    /// Hidden layers of a version 4 network; empty output weights then.
-    pub stack: Option<Stack>,
-}
-
-/// The layers after the accumulator, one set per output bucket.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Stack {
-    pub l1: usize,
-    /// In memory [8][2H][L1], so each active input adds one row; the file
-    /// stores [8][L1][2H], as the trainer does.
-    pub l2: usize,
-    pub w1: Vec<f32>,
-    pub b1: Vec<f32>,
-    pub w2: Vec<f32>,
-    pub b2: Vec<f32>,
-    pub w3: Vec<f32>,
-    pub b3: Vec<f32>,
 }
 
 /// Hidden layer values seen from White and from Black, stored back to back.
@@ -119,21 +95,6 @@ pub fn bucket(board: &Board) -> usize {
 
 impl Network {
     pub fn to_bytes(&self) -> Vec<u8> {
-        if let Some(s) = &self.stack {
-            let mut out = MAGIC_V4.to_vec();
-            out.extend((self.hidden as u32).to_le_bytes());
-            out.extend(self.kings);
-            out.extend((s.l1 as u32).to_le_bytes());
-            out.extend((s.l2 as u32).to_le_bytes());
-            for part in [&self.feature_weights, &self.feature_biases] {
-                out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
-            }
-            let w1 = transpose(&s.w1, BUCKETS, 2 * self.hidden, s.l1);
-            for part in [&w1, &s.b1, &s.w2, &s.b2, &s.w3, &s.b3] {
-                out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
-            }
-            return out;
-        }
         let mut out = MAGIC.to_vec();
         out.extend((self.hidden as u32).to_le_bytes());
         out.extend(self.kings);
@@ -145,9 +106,6 @@ impl Network {
     }
 
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
-        if data.len() >= 8 && &data[..8] == MAGIC_V4 {
-            return Self::from_v4(data);
-        }
         if data.len() < 12 || (&data[..8] != MAGIC && &data[..8] != MAGIC_V2) {
             return Err("not a Stardust network".into());
         }
@@ -189,63 +147,6 @@ impl Network {
             feature_biases,
             output_weights,
             output_biases,
-            stack: None,
-        })
-    }
-
-    fn from_v4(data: &[u8]) -> Result<Self, String> {
-        let wrong = || "network file has the wrong length".to_string();
-        if data.len() < 52 {
-            return Err(wrong());
-        }
-        let u = |i: usize| u32::from_le_bytes(data[i..i + 4].try_into().unwrap()) as usize;
-        let (hidden, l1, l2) = (u(8), u(44), u(48));
-        let kings: [u8; 32] = data[12..44].try_into().unwrap();
-        if hidden == 0 || hidden > MAX_HIDDEN || l1 == 0 || l1 > 256 || l2 == 0 || l2 > 256 {
-            return Err("unsupported layer sizes".into());
-        }
-        if king_buckets(&kings) > 32 {
-            return Err("too many king buckets".into());
-        }
-        let rows = FEATURES * king_buckets(&kings);
-        let shorts = rows * hidden + hidden;
-        let sizes = [
-            BUCKETS * l1 * 2 * hidden,
-            BUCKETS * l1,
-            BUCKETS * l2 * l1,
-            BUCKETS * l2,
-            BUCKETS * 2 * l2,
-            BUCKETS * 2,
-        ];
-        if data.len() != 52 + shorts * 2 + sizes.iter().sum::<usize>() * 4 {
-            return Err(wrong());
-        }
-        let mut w =
-            data[52..52 + shorts * 2].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
-        let feature_weights = w.by_ref().take(rows * hidden).collect();
-        let feature_biases = w.collect();
-        let mut f = data[52 + shorts * 2..]
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()));
-        let mut take = |n: usize| f.by_ref().take(n).collect::<Vec<f32>>();
-        let stack = Stack {
-            l1,
-            l2,
-            w1: transpose(&take(sizes[0]), BUCKETS, l1, 2 * hidden),
-            b1: take(sizes[1]),
-            w2: take(sizes[2]),
-            b2: take(sizes[3]),
-            w3: take(sizes[4]),
-            b3: take(sizes[5]),
-        };
-        Ok(Network {
-            hidden,
-            kings,
-            feature_weights,
-            feature_biases,
-            output_weights: Vec::new(),
-            output_biases: Vec::new(),
-            stack: Some(stack),
         })
     }
 
@@ -389,9 +290,6 @@ impl Network {
 
     pub fn evaluate(&self, acc: &Accumulator, board: &Board) -> Eval {
         let (h, b) = (self.hidden, bucket(board));
-        if let Some(s) = &self.stack {
-            return s.evaluate(acc, board, h, b);
-        }
         // Both outputs share the activations, so each is computed once.
         let mut sums = [0i64; 2];
         for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
@@ -418,50 +316,6 @@ impl Network {
     }
 }
 
-/// [b][rows][cols] to [b][cols][rows].
-fn transpose(w: &[f32], b: usize, rows: usize, cols: usize) -> Vec<f32> {
-    let mut out = vec![0.0; w.len()];
-    for (i, &x) in w.iter().enumerate().take(b * rows * cols) {
-        let (k, r, c) = (i / (rows * cols), i / cols % rows, i % cols);
-        out[(k * cols + c) * rows + r] = x;
-    }
-    out
-}
-
-impl Stack {
-    fn evaluate(&self, acc: &Accumulator, board: &Board, h: usize, b: usize) -> Eval {
-        let (n, l1, l2) = (2 * h, self.l1, self.l2);
-        // Squared clipped ReLU, as in training, side to move first. Most inputs
-        // are zero, so only active ones add their row of the first layer.
-        let mut a = [0f32; 256];
-        a[..l1].copy_from_slice(&self.b1[b * l1..][..l1]);
-        let rows = &self.w1[b * n * l1..][..n * l1];
-        for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
-            for (k, &v) in acc.0[view.idx() * h..][..h].iter().enumerate() {
-                if v > 0 {
-                    let x = v.min(QA as i16) as f32 / QA as f32;
-                    let x = x * x;
-                    for (s, w) in a[..l1].iter_mut().zip(&rows[(i * h + k) * l1..][..l1]) {
-                        *s += x * w;
-                    }
-                }
-            }
-        }
-        let squash = |y: f32| y.clamp(0.0, 1.0) * y.clamp(0.0, 1.0);
-        let mut c = [0f32; 256];
-        for (j, row) in self.w2[b * l2 * l1..][..l2 * l1].chunks_exact(l1).enumerate() {
-            let y = row.iter().zip(&a[..l1]).map(|(w, x)| w * squash(*x)).sum::<f32>();
-            c[j] = squash(y + self.b2[b * l2 + j]);
-        }
-        let out = |o: usize| {
-            let row = &self.w3[(b * 2 + o) * l2..][..l2];
-            let y = row.iter().zip(&c[..l2]).map(|(w, x)| w * x).sum::<f32>() + self.b3[b * 2 + o];
-            (y * SCALE as f32).round() as i32
-        };
-        Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -478,34 +332,7 @@ mod tests {
             feature_biases: v(16, 40),
             output_weights: v(64 * BUCKETS, 60),
             output_biases: vec![100; 2 * BUCKETS],
-            stack: None,
         }
-    }
-
-    #[test]
-    fn stacked_network_round_trips_and_evaluates() {
-        let mut net = random_net();
-        let f = |n: usize| {
-            (0..n).map(|i| ((i * 7919) % 200) as f32 / 1000.0 - 0.1).collect::<Vec<f32>>()
-        };
-        let (l1, l2) = (4, 8);
-        net.stack = Some(Stack {
-            l1,
-            l2,
-            w1: f(BUCKETS * l1 * 32),
-            b1: f(BUCKETS * l1),
-            w2: f(BUCKETS * l2 * l1),
-            b2: f(BUCKETS * l2),
-            w3: f(BUCKETS * 2 * l2),
-            b3: f(BUCKETS * 2),
-        });
-        net.output_weights.clear();
-        net.output_biases.clear();
-        let back = Network::from_bytes(&net.to_bytes()).unwrap();
-        assert_eq!(back, net);
-        let board = Board::startpos();
-        let e = back.evaluate(&back.refresh(&board), &board);
-        assert!(e.score.abs() < MAX_EVAL && e.uncertainty >= 0);
     }
 
     #[test]

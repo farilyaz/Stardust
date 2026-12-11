@@ -228,7 +228,6 @@ pub struct Player {
     pub evaluator: Evaluator,
     pub controller: Option<Arc<Controller>>,
     pub ranker: Option<Arc<crate::ranker::Ranker>>,
-    pub cull: bool,
 }
 
 impl Player {
@@ -236,7 +235,6 @@ impl Player {
         let mut s = Searcher::new(16, self.evaluator.clone());
         s.controller = self.controller.clone();
         s.ranker = self.ranker.clone();
-        s.cull = self.cull;
         s
     }
 }

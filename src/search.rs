@@ -116,15 +116,10 @@ pub struct Searcher {
     seldepth: usize,
     aborted: bool,
     shadow: bool,
-    /// Root culling: drop root moves that scored far below the best for a few
-    /// iterations, then bring them all back (see `cull_root`).
-    pub cull: bool,
     /// Raw evaluations by position hash; see `evaluate`.
     eval_cache: Vec<(u64, Eval)>,
     /// The network the cached scores came from (0 for the classic evaluation).
     cache_owner: usize,
-    culled: Vec<Move>,
-    root_scores: Vec<(Move, i32)>,
 }
 
 pub fn is_mate(score: i32) -> bool {
@@ -162,12 +157,9 @@ impl Searcher {
             evaluator,
             controller: None,
             pruning: Pruning::builtin(),
-            ranker: None,
-            cull: false,
+            ranker: crate::ranker::Ranker::builtin(),
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
             cache_owner: usize::MAX,
-            culled: Vec::new(),
-            root_scores: Vec::new(),
             recorder: None,
             stop: Arc::new(AtomicBool::new(false)),
             ponder: Arc::new(AtomicBool::new(false)),
@@ -260,7 +252,6 @@ impl Searcher {
                 h.evaluator = self.evaluator.clone();
                 h.controller = self.controller.clone();
                 h.ranker = self.ranker.clone();
-                h.cull = self.cull;
                 h.pruning = self.pruning;
                 h.stop = done.clone();
                 let depth = limits.depth;
@@ -311,10 +302,8 @@ impl Searcher {
         report.best = first;
         let max_depth = self.limits.depth.unwrap_or(100).clamp(1, 100);
         let (mut stable, mut best_before, mut last_score) = (0usize, Move::NONE, 0);
-        self.culled.clear();
         for depth in 1..=max_depth {
             self.root_depth = depth;
-            self.root_scores.clear();
             let score = self.aspiration(board, depth, report.score);
             // A partial iteration is still usable: it starts with the old best move.
             if let Some(&best) = self.pv[0].first() {
@@ -333,7 +322,6 @@ impl Searcher {
                 break;
             }
             info(&report);
-            self.cull_root(depth, report.score, report.best);
             // With a clock, spend less when the best move keeps its place and
             // more when it changes or the score drops.
             let (clock, soft) = (self.limits.soft != self.limits.hard, self.limits.soft);
@@ -355,30 +343,6 @@ impl Searcher {
             }
         }
         report
-    }
-
-    /// Beam-style forward pruning at the root, tested against plain search:
-    /// from depth 6, a root move whose bound is more than 150 + 25 x depth
-    /// centipawns below the best is left out of the next iterations. Every
-    /// fourth iteration searches all of them again, so a move that only looked
-    /// bad at low depth (a sacrifice) can come back.
-    fn cull_root(&mut self, depth: i32, best: i32, best_move: Move) {
-        if !self.cull || depth < 6 || depth % 4 == 3 || is_mate(best) {
-            self.culled.clear();
-            return;
-        }
-        let margin = 150 + 25 * depth;
-        // The last score of each move counts (aspiration re-searches repeat them).
-        let mut seen = Vec::new();
-        for &(m, s) in self.root_scores.iter().rev() {
-            if seen.contains(&m) {
-                continue;
-            }
-            seen.push(m);
-            if m != best_move && s < best - margin && !self.culled.contains(&m) {
-                self.culled.push(m);
-            }
-        }
     }
 
     fn aspiration(&mut self, board: &Board, depth: i32, prev: i32) -> i32 {
@@ -708,7 +672,7 @@ impl Searcher {
         let mut index = 0;
 
         while let Some(m) = picker.next() {
-            if m == excluded || (ply == 0 && self.culled.contains(&m)) {
+            if m == excluded {
                 continue;
             }
             let quiet = m.is_quiet();
@@ -832,9 +796,6 @@ impl Searcher {
                 return 0;
             }
             index += 1;
-            if ply == 0 {
-                self.root_scores.push((m, s));
-            }
 
             if s > best {
                 best = s;

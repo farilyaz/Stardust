@@ -4,7 +4,6 @@
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
     python3 kaggle/launch.py ranker [SEED...]    # label moves and train the move ranker
-    python3 kaggle/launch.py train-wide [HOURS]  # 1024 wide, v3 output layer
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
     python3 kaggle/launch.py status              # what is running
@@ -93,12 +92,10 @@ elif what == "ranker":
     for seed in sys.argv[2:] or ["1"]:
         push(f"stardust-ranker-{seed}", f"stardust-ranker-{seed}",
              notebook("ranker.ipynb", {"SEED": int(seed)}), gpu=False)
-elif what in ("train", "train-wide"):
-    # train: the v4 layer stack; train-wide: the same width with the v3 single output layer.
+elif what == "train":
+    # Continues the installed network on all the data so far.
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 3.0
-    settings = {"HOURS": hours} if what == "train" else {"HOURS": hours, "LAYERS": ""}
-    slug = "stardust-train" if what == "train" else "stardust-train-wide"
-    push(slug, slug, notebook("train.ipynb", settings), gpu=True,
+    push("stardust-train", "stardust-train", notebook("train.ipynb", {"HOURS": hours}), gpu=True,
          sources=[DATASET], kernels=[k for k in mine("stardust-gen-") if "COMPLETE" in kaggle("kernels", "status", k)])
 else:
     for k in mine("stardust-"):

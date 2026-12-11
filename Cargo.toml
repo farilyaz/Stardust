@@ -1,6 +1,6 @@
 [package]
 name = "stardust"
-version = "0.1.0"
+version = "1.0.0"
 edition = "2021"
 description = "A chess engine built from first principles"
 repository = "https://github.com/farilyaz/Stardust"

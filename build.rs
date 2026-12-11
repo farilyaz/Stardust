@@ -1,6 +1,12 @@
 // Compiles Fathom, the Syzygy tablebase prober, when the `syzygy` feature is on.
+// Also marks whether a trained move ranker ships in nets/.
 fn main() {
     println!("cargo:rerun-if-changed=fathom");
+    println!("cargo:rerun-if-changed=nets/stardust.rank");
+    println!("cargo::rustc-check-cfg=cfg(builtin_ranker)");
+    if std::path::Path::new("nets/stardust.rank").exists() {
+        println!("cargo:rustc-cfg=builtin_ranker");
+    }
     #[cfg(feature = "syzygy")]
     {
         let mut build = cc::Build::new();

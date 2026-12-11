@@ -396,7 +396,6 @@ impl FloatNet {
                 .flat_map(|b| [start(b) + 4 * h, start(b) + 4 * h + 1])
                 .map(|i| (self.w[i] * (QA * QB) as f32).round() as i32)
                 .collect(),
-            stack: None,
         }
     }
 }
@@ -483,9 +482,6 @@ pub fn convert(input: &str, output: &str) -> Result<(), String> {
 /// the way `train-nnue` measures it. Checks networks trained elsewhere.
 pub fn nnue_loss(net: &str, data: &str, count: usize, threads: usize) -> Result<f32, String> {
     let q = Network::load(net)?;
-    if q.stack.is_some() {
-        return Err("version 4 networks are measured by the Python trainer".into());
-    }
     let (h, kings) = (q.hidden, q.kings);
     let mut w = Vec::with_capacity(FloatNet::size(h, &kings));
     w.extend(q.feature_weights.iter().chain(&q.feature_biases).map(|&x| x as f32 / QA as f32));

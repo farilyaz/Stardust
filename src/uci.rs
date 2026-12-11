@@ -76,8 +76,6 @@ pub fn run() {
                 say("option name EvalFile type string default <empty>");
                 say("option name ControllerFile type string default <empty>");
                 say("option name RankerFile type string default <empty>");
-                say("option name RankerDepth type check default false");
-                say("option name RootCulling type check default false");
                 say("option name PruningFile type string default <empty>");
                 say("option name SyzygyPath type string default <empty>");
                 say("uciok");
@@ -155,22 +153,15 @@ impl Uci {
                 Ok(())
             }
             "rankerfile" if unset => {
+                s.ranker = crate::ranker::Ranker::builtin();
+                Ok(())
+            }
+            "rankerfile" if value.eq_ignore_ascii_case("none") => {
                 s.ranker = None;
                 Ok(())
             }
             "rankerfile" => {
                 crate::ranker::Ranker::load(value).map(|r| s.ranker = Some(Arc::new(r)))
-            }
-            // Set after RankerFile: a newly loaded ranker starts without it.
-            "rankerdepth" => {
-                if let Some(r) = &mut s.ranker {
-                    Arc::make_mut(r).log_depth = value == "true";
-                }
-                Ok(())
-            }
-            "rootculling" => {
-                s.cull = value == "true";
-                Ok(())
             }
             "controllerfile" => Controller::load(value).map(|c| s.controller = Some(Arc::new(c))),
             "syzygypath" => crate::syzygy::init(if unset { "" } else { value }).map(|n| {

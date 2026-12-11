@@ -1,0 +1,49 @@
+# Builds the engine for rating lists. A run started by hand only keeps the
+# files as artifacts; pushing a tag like v1.0.0 also publishes a release.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-latest, name: linux-x86-64, flags: "-C target-cpu=x86-64-v2" }
+          - { os: ubuntu-latest, name: linux-x86-64-avx2, flags: "-C target-cpu=x86-64-v3" }
+          - { os: windows-latest, name: windows-x86-64, flags: "-C target-cpu=x86-64-v2", exe: .exe }
+          - { os: windows-latest, name: windows-x86-64-avx2, flags: "-C target-cpu=x86-64-v3", exe: .exe }
+          - { os: macos-latest, name: macos-arm64, flags: "" }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+      - run: cargo build --release
+        env:
+          RUSTFLAGS: ${{ matrix.flags }}
+      - name: Check it plays
+        shell: bash
+        run: printf 'uci\nisready\ngo depth 8\nquit\n' | target/release/stardust${{ matrix.exe }} | grep bestmove
+      - shell: bash
+        run: |
+          mkdir out
+          cp target/release/stardust${{ matrix.exe }} "out/stardust-${GITHUB_REF_NAME//\//-}-${{ matrix.name }}${{ matrix.exe }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: out/*
+  publish:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Stardust $GITHUB_REF_NAME" --generate-notes
+        env:
+          GH_TOKEN: ${{ github.token }}
