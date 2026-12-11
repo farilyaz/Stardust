@@ -152,7 +152,7 @@ Sections 3 and 4 learned *whether to cut*. The ranker instead learns *how likely
 
 **Use in search.** Two modes, both off by default:
 
-1. *Steps:* likely moves (p ≥ 0.6) are reduced one ply less; confident non-moves one to three plies more.
+1. *Expected-cost decision:* for each move the search picks the cheapest of one ply deeper than normal, the usual reduction, one to three plies more, or skipping the move. A choice costs its work (about 1.6 times less per ply removed) plus 60 searches times the chance of missing a valuable move: p times the share of valuable moves a reduction of r misses (1 − 0.85^r, as re-searches catch most), all of it for a skip. One ply deeper is taken to recover 30% of a miss. With these starting constants, moves with calibrated p above about 10% are searched one ply deeper, moves near 3% five plies shallower, and moves under about 0.7% are skipped.
 2. *Probability depth*, from realization probability search in shogi (Tsuruoka, Yokoyama and Imai, 2002): a move costs −log2(p) plies instead of one, after undoing the 8× training weight. Forced and obvious moves cost a fraction of a ply, so forcing lines are searched far deeper, while unlikely moves are checked shallowly rather than dropped.
 
 In both, checks, check evasions and winning captures are never reduced further, and a reduced move that beats alpha is searched again at full depth.

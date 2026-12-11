@@ -778,6 +778,7 @@ impl Searcher {
                 s = -self.negamax(&next, -beta, -alpha, new_depth, ply + 1, !pv_node && !cut_node);
             } else {
                 let mut r = 0;
+                let mut skip = false;
                 let good_see = quiet || board.see_ge(m, 0);
                 if depth >= 3 && index >= 2 && (quiet || !good_see) {
                     let ctx = Context {
@@ -802,12 +803,21 @@ impl Searcher {
                         Some(c) if depth >= controller::MIN_DEPTH => c.reduction(&ctx),
                         _ => self.pruning.reduction(&ctx),
                     };
+                    let mut lowest = 0;
                     if let Some(k) = &self.ranker {
                         if depth >= ranker::MIN_DEPTH {
-                            r = k.reduce(&ctx, r);
+                            match k.decide(&ctx, r) {
+                                Some(x) => (r, lowest) = (x, -1),
+                                None => skip = true,
+                            }
                         }
                     }
-                    r = r.clamp(0, new_depth - 1);
+                    r = r.clamp(lowest, (new_depth - 1).max(lowest));
+                }
+                if skip {
+                    self.keys.pop();
+                    index += 1;
+                    continue;
                 }
                 s = -self.negamax(&next, -alpha - 1, -alpha, new_depth - r, ply + 1, true);
                 if s > alpha && r > 0 {
