@@ -190,3 +190,17 @@ Techniques from other game engines that could transfer to chess, and where each 
 | Shared-table parallel search (Lazy SMP) | Chess, shogi | In the engine (`Threads`) |
 | Endgame databases | Checkers (Chinook, 1994) | In the engine: Syzygy tablebases |
 
+
+## 10. Can a network tell which positions deserve more depth?
+
+A second idea: rather than ranking moves, judge positions. A network reads the board, as the evaluation network does, and predicts whether searching deeper will change the score (a hidden sacrifice or defence), or whether the position is settled, quiet, won or lost. Settled positions could then be searched shallower and volatile ones deeper.
+
+**First test.** `gen-volatility` searched 49,645 self-play positions to depth 12 from an empty table, keeping the score at each depth. A position *swings* if its depth-12 score differs from its depth-6 score by more than 75 centipawns; 32.6% did, and the median change was 39 centipawns. On a held-out fifth (`kaggle/volatility.py`), how well each signal predicts a swing (ROC AUC; 0.5 is guessing):
+
+| Signal | AUC |
+|---|---|
+| The evaluation network's own predicted error (its second output) | **0.826** |
+| Gap between static score and depth-6 search | 0.724 |
+| New network on the 768 piece-square inputs, plus both signals above | 0.824 |
+
+The new network adds nothing: the evaluation network's error output, trained on 140 million positions, already predicts where search changes its mind about as well as anything we trained here, and its top fifth of positions holds 46% of all swings. Two conclusions. The signal exists and is strong, so the idea is sound. But the cheapest way to use it is the output the engine already computes at every node: spending more depth where predicted error is high and less where it is low, which today only adjusts a few pruning margins. A fair test of a dedicated model would train it as a third output of the evaluation network on Kaggle-scale data, labelled by search swings rather than by evaluation error.
