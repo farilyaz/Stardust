@@ -13,5 +13,5 @@ shift 2
 FILES=$(echo "$@" | tr ' ' ',')
 PY=python3
 [ -x .venv/bin/python ] && PY=.venv/bin/python
-$PY kaggle/train_gpu.py --data "$FILES" --out "$OUT" --hidden 512 --hours "$HOURS" \
+$PY kaggle/train_gpu.py --data "$FILES" --out "$OUT" --hidden 1024 --hours "$HOURS" \
   --init "${INIT:-nets/stardust.nnue}" ${HF_REPO:+--hf-repo "$HF_REPO"}

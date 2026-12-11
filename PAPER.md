@@ -1,10 +1,12 @@
-# Learning where a chess engine should prune
+# Two networks: one judges positions, one judges which lines are worth searching
 
-*Working paper on Stardust's search. Results are from Stardust's own matches on one Apple M2; margins are 95%.*
+*Working paper on Stardust. Results are from Stardust's own matches on one Apple M2; margins are 95%.*
 
 ## Abstract
 
-Alpha-beta engines spend most of their time deciding which moves not to look at closely. Those decisions are usually hand-written rules with hand-picked constants. We tried four ways to learn them in Stardust, a chess engine written from scratch in Rust. Three trained small networks to predict, decision by decision, whether a shortened or skipped move would have mattered. Their predictions improved on held-out data, yet none made the engine stronger at equal time, and the most aggressive lost 105 Elo. The fourth learned 26 weights inside the existing rules directly from game results, by playing nudged settings against their opposites. It gained **+43 ± 20 Elo** at equal time over the hand-written settings. Learning twelve more search limits the same way added **+91 ± 20**, and +62 ± 28 at four times the thinking time; three more for ProbCut and capture ordering added +26 ± 17. All are built in. The lesson so far: accuracy on individual pruning decisions is a poor stand-in for playing strength, and learning from the games themselves is what worked.
+Stardust is built from two learned models working together. The first is an evaluation network (NNUE, 1024 neurons per side) that scores a position and estimates its own error. The second is a small search-worthiness network that looks at every late move in the search tree and predicts whether it is worth searching deeply; it learns this by comparing the engine's real search trees with deeper reference searches of the same positions, then decides for each move to search it deeper, reduce it, or skip it. The goal is to beat Stockfish at its 3190 Elo setting and then enter the public rating lists.
+
+The work below led here. Alpha-beta engines spend most of their time deciding which moves not to look at closely. Those decisions are usually hand-written rules with hand-picked constants. We tried four ways to learn them in Stardust, a chess engine written from scratch in Rust. Three trained small networks to predict, decision by decision, whether a shortened or skipped move would have mattered. Their predictions improved on held-out data, yet none made the engine stronger at equal time, and the most aggressive lost 105 Elo. The fourth learned 26 weights inside the existing rules directly from game results, by playing nudged settings against their opposites. It gained **+43 ± 20 Elo** at equal time over the hand-written settings. Learning twelve more search limits the same way added **+91 ± 20**, and +62 ± 28 at four times the thinking time; three more for ProbCut and capture ordering added +26 ± 17. All are built in. The lesson so far: accuracy on individual pruning decisions is a poor stand-in for playing strength, and learning from the games themselves is what worked.
 
 ## Status and next steps
 
@@ -15,8 +17,11 @@ Alpha-beta engines spend most of their time deciding which moves not to look at 
 - [ ] Repeat the key matches at 1000 ms per move
 - [ ] Measured search trees for real positions, to replace the illustration in Figure 1
 - [ ] Targeted verification of the leading root move, as proposed in section 6
-- [ ] Move ranker trained on deeper reference searches (section 8; training on Kaggle)
-- [ ] Probability depth and root culling against plain search (section 8)
+- [x] 1024-wide evaluation network trained (held-out loss 0.00488; the 512 network it replaces, archived in `nets/archive/`, had 0.00464 after far more training)
+- [ ] Train the 1024 network further until it beats the 512 network
+- [ ] Search-worthiness network trained on deeper reference searches (section 8; training on Kaggle)
+- [ ] The full stack (1024 network + search-worthiness network) against Stockfish at 3190
+- [ ] Release 1.0.0 for CCRL and CEGT
 
 ## 1. What makes a branch worth searching?
 
@@ -30,7 +35,7 @@ Selective depth and the risks of forward pruning have a long history in chess, a
 
 ## 2. The engine
 
-Stardust has legal move generation, principal variation search with a shared transposition table, several threads, and an incrementally updated neural evaluator (NNUE). The evaluator returns a score and an estimate of its own error, and pruning margins widen when that error is large. The network is trained only on Stardust's own games. [Evaluator](src/nnue.rs) · [Search](src/search.rs)
+Stardust has legal move generation, principal variation search with a shared transposition table, several threads, an incrementally updated neural evaluator (NNUE), and the search-worthiness network of section 8. The evaluator returns a score and an estimate of its own error, and pruning margins widen when that error is large. The network is trained only on Stardust's own games. [Evaluator](src/nnue.rs) · [Search](src/search.rs)
 
 Late moves are shortened by a reduction formula, and at low depth they can be skipped outright by five rules: a move-count limit, a futility margin, a history threshold, an exchange threshold and a check on positions far above or below the bounds. Null-move pruning, singular extensions and quiescence add their own limits. Every one of these has constants that are normally chosen by hand.
 
@@ -140,22 +145,17 @@ Section 3 suggests decision-level labels fail because they ignore whether the mo
 - **Can game results train a network?** Simultaneous perturbation scales poorly with the number of weights. A small network whose outputs feed the learned thresholds might be trainable with more games.
 - **When is a quiet move worth rescuing?** An audit that occasionally reopens skipped moves could measure what pruning hides, especially in zugzwang and defensive positions.
 
-## 8. A learned move ranker and probability depth
+## 8. The search-worthiness network
 
-Sections 3 and 4 learned *whether to cut*. The ranker instead learns *how likely each move is to matter*, and lets that probability set its depth. It is built and training; no match results yet.
+Sections 3 and 4 learned *whether to cut*. This network instead learns *how likely each move is to matter*, and lets that probability set how much search the move gets. With the evaluation network, it is the second half of Stardust.
 
-**Model.** One network (15 inputs, 16 hidden, 1 output) is shared by every late move, so a node with any number of moves costs one tiny evaluation per move. The inputs are the decision features of section 3: depth, move number, node type, check, history, margin to alpha and the network's uncertainty.
+**Model.** One network (15 inputs, 16 hidden, 1 output) is shared by every late move, so a node with any number of moves costs one tiny evaluation per move. The inputs are the decision features of section 3: depth, move number, node type, check, history, margin to alpha and the evaluation network's predicted error.
 
-**Labels from deeper searches.** During self-play, a sampled late move is searched again two plies deeper than the real search, with a null window 25 centipawns below alpha. The move is *valuable* if that search clears the window. In a first sample of 86,250 moves, 4.2% were valuable.
+**Learning from search trees.** During self-play, sampled late moves from the engine's real search tree are searched again two plies deeper, with a null window 25 centipawns below alpha. A move is *valuable* if that deeper search clears the window: the shallow tree would have been wrong to dismiss it. So the network learns, from full trees of real games, which lines are worthless to ponder and which deserve depth. In a first sample of 86,250 moves, 4.2% were valuable.
 
 **Asymmetric loss.** Cross-entropy, with valuable moves weighted 8 times, and up to 4 times more again the further they beat the window. Cutting a move that mattered loses games; searching a useless one only loses time.
 
-**Use in search.** Two modes, both off by default:
-
-1. *Expected-cost decision:* for each move the search picks the cheapest of one ply deeper than normal, the usual reduction, one to three plies more, or skipping the move. A choice costs its work (about 1.6 times less per ply removed) plus 60 searches times the chance of missing a valuable move: p times the share of valuable moves a reduction of r misses (1 − 0.85^r, as re-searches catch most), all of it for a skip. One ply deeper is taken to recover 30% of a miss. With these starting constants, moves with calibrated p above about 10% are searched one ply deeper, moves near 3% five plies shallower, and moves under about 0.7% are skipped.
-2. *Probability depth*, from realization probability search in shogi (Tsuruoka, Yokoyama and Imai, 2002): a move costs −log2(p) plies instead of one, after undoing the 8× training weight. Forced and obvious moves cost a fraction of a ply, so forcing lines are searched far deeper, while unlikely moves are checked shallowly rather than dropped.
-
-In both, checks, check evasions and winning captures are never reduced further, and a reduced move that beats alpha is searched again at full depth.
+**Deciding depth.** For each move the search picks the cheapest of: one ply deeper than normal, the usual reduction, one to three plies more, or skipping the move. A choice costs its work (about 1.6 times less per ply removed) plus 60 searches times the chance of missing a valuable move: p times the share of valuable moves a reduction of r misses (1 − 0.85^r, as re-searches catch most), all of it for a skip. One ply deeper is taken to recover 30% of a miss. With these constants, moves with calibrated p above about 10% are searched one ply deeper, moves near 3% five plies shallower, and moves under about 0.7% are skipped. Checks, check evasions and winning captures are never reduced further, and a reduced move that beats alpha is searched again at full depth.
 
 **Why depth cannot simply be bought.** Reported depth is roughly log(nodes) / log(b), where b is the effective branching factor:
 
@@ -166,9 +166,9 @@ In both, checks, check evasions and winning captures are never reduced further, 
 | 1.3 | 3.6 × 10^4 | 2.5 × 10^11 |
 | 1.2 | 1.5 × 10^3 | 8 × 10^7 |
 
-More threads or a faster network multiply nodes by 10 to 60, worth 3 to 6 plies. Only a lower b reaches depths like 100, which is what the ranker targets. Depth reached this way is not comparable with another engine's, so results are reported as Elo and tactical-suite accuracy alongside depth.
+More threads or a faster network multiply nodes by 10 to 60, worth 3 to 6 plies. Only a lower b reaches much greater depth, which is what this network targets. Depth reached this way is not comparable with another engine's, so results are reported as Elo.
 
-**Root culling.** A test of hard forward pruning (Shannon's "type B" search): from depth 6, root moves scoring more than 150 + 25 × depth centipawns below the best are left out, and every fourth iteration searches all of them again so a sacrifice can return. We expect it to lose to reductions, and measure it to show why.
+**Status.** The network ships built in once `nets/stardust.rank` exists, and only after it wins a match. Two simpler variants, probability depth (−log2 p plies per move, from shogi) and root culling (beam search at the root), were built and removed to keep the engine to these two models.
 
 ## 9. Ideas from other games
 
@@ -176,11 +176,11 @@ Techniques from other game engines that could transfer to chess, and where each 
 
 | Idea | From | Status in Stardust |
 |---|---|---|
-| Realization probability search: depth set by move probability | Shogi (Tsuruoka et al., 2002) | Built: probability depth (section 8) |
-| Beam / type B search: keep only the best few moves | Early chess programs (Shannon, 1950) | Built as root culling, for comparison |
+| Realization probability search: depth set by move probability | Shogi (Tsuruoka et al., 2002) | Built, then removed to focus on section 8 |
+| Beam / type B search: keep only the best few moves | Early chess programs (Shannon, 1950) | Built, then removed to focus on section 8 |
 | ProbCut: cut when a shallow search predicts the deep one | Othello (Buro, 1995) | In the engine, weights learned (section 4) |
-| Multi-ProbCut: several depth pairs, learned confidence per game stage | Othello (Buro, 1999) | Proposal: fit the ranker's data per depth pair |
-| Policy priors (PUCT): a learned prior on each move guides the search | Go (AlphaZero, 2017) | Proposal: use the ranker's p for quiet-move ordering |
+| Multi-ProbCut: several depth pairs, learned confidence per game stage | Othello (Buro, 1999) | Proposal: fit the search-worthiness data per depth pair |
+| Policy priors (PUCT): a learned prior on each move guides the search | Go (AlphaZero, 2017) | Proposal: use the search-worthiness network's p for quiet-move ordering |
 | Sequential halving at the root: spend time on fewer and fewer candidates | Go (Gumbel AlphaZero, 2022) | Proposal: time allocation among root moves |
 | Proof-number search: best-first search for forced wins | Go-moku, tsume shogi (Allis, 1994) | Proposal: a mate solver run beside the main search |
 | Conspiracy numbers: how many leaves must change to change the result | Checkers, chess (McAllester, 1988) | Proposal: a stopping rule for the root verification of section 6 |
@@ -195,7 +195,7 @@ Techniques from other game engines that could transfer to chess, and where each 
 
 A second idea: rather than ranking moves, judge positions. A network reads the board, as the evaluation network does, and predicts whether searching deeper will change the score (a hidden sacrifice or defence), or whether the position is settled, quiet, won or lost. Settled positions could then be searched shallower and volatile ones deeper.
 
-**First test.** `gen-volatility` searched 49,645 self-play positions to depth 12 from an empty table, keeping the score at each depth. A position *swings* if its depth-12 score differs from its depth-6 score by more than 75 centipawns; 32.6% did, and the median change was 39 centipawns. On a held-out fifth (`kaggle/volatility.py`), how well each signal predicts a swing (ROC AUC; 0.5 is guessing):
+**First test.** A one-off tool (since removed) searched 49,645 self-play positions to depth 12 from an empty table, keeping the score at each depth. A position *swings* if its depth-12 score differs from its depth-6 score by more than 75 centipawns; 32.6% did, and the median change was 39 centipawns. On a held-out fifth, how well each signal predicts a swing (ROC AUC; 0.5 is guessing):
 
 | Signal | AUC |
 |---|---|
@@ -203,4 +203,4 @@ A second idea: rather than ranking moves, judge positions. A network reads the b
 | Gap between static score and depth-6 search | 0.724 |
 | New network on the 768 piece-square inputs, plus both signals above | 0.824 |
 
-The new network adds nothing: the evaluation network's error output, trained on 140 million positions, already predicts where search changes its mind about as well as anything we trained here, and its top fifth of positions holds 46% of all swings. Two conclusions. The signal exists and is strong, so the idea is sound. But the cheapest way to use it is the output the engine already computes at every node: spending more depth where predicted error is high and less where it is low, which today only adjusts a few pruning margins. A fair test of a dedicated model would train it as a third output of the evaluation network on Kaggle-scale data, labelled by search swings rather than by evaluation error.
+The new network adds nothing: the evaluation network's error output, trained on 140 million positions, already predicts where search changes its mind about as well as anything we trained here, and its top fifth of positions holds 46% of all swings. Two conclusions. The signal exists and is strong, so the idea is sound. But the cheapest way to use it is the output the engine already computes at every node: spending more depth where predicted error is high and less where it is low, which today only adjusts a few pruning margins. This is why the search-worthiness network (section 8) works per move inside the tree, where it can see the search itself, rather than per position. Another option is a third output of the evaluation network on Kaggle-scale data, labelled by search swings rather than by evaluation error.

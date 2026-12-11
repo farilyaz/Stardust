@@ -4,11 +4,10 @@ Humans and AI agents are both welcome. Start with [AGENTS.md](AGENTS.md), which 
 
 ## Things to work on
 
-- **Search ideas:** new pruning, reductions or extensions in `src/search.rs`
 - **Speed:** profile `stardust bench` and make the hot paths faster
 - **Training data:** run self-play on Kaggle ([TRAINING.md](TRAINING.md))
-- **Network experiments:** sizes, buckets and training settings in `kaggle/train_gpu.py`
-- **The pruning ranker:** better features or labels in `src/ranker.rs`
+- **The evaluation network:** more training and better settings in `kaggle/train_gpu.py`
+- **The search-worthiness network:** better features, labels or training in `src/ranker.rs`
 - **Time management:** smarter use of the clock in `src/search.rs`
 - **Tests:** more coverage for search and the web server
 - **Website:** features and polish in `web/`

@@ -11,7 +11,12 @@
 
 ---
 
-Stardust judges positions with a neural network trained only on its own games, and uses a learned pruning system to decide which moves deserve a deeper look. It plays at roughly 3000 Elo on Stockfish's strength scale.
+Stardust is two neural networks working together:
+
+- **The evaluator** (NNUE, 1024 neurons per side) scores each position and estimates its own error.
+- **The search-worthiness network** looks at every move in the search tree and decides whether to search it deeper, reduce it, or skip it. It learns by comparing real search trees with deeper searches of the same positions.
+
+Both are trained only on Stardust's own games. The goal: beat Stockfish at 3190 Elo, then enter the rating lists.
 
 ## Run it
 

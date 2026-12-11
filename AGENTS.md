@@ -6,7 +6,13 @@ A guide for AI agents (and new contributors) working on Stardust. Read it before
 
 Stardust is a chess engine written from scratch in Rust by one author, released under the MIT license. It is playable at <https://stardustchess.online>.
 
-**The goal:** an engine stronger than Stockfish. The bet is to pair a compact NNUE with learned pruning, so the search spends its time on the lines that matter and reaches greater depth for the same compute.
+**The goal:** beat Stockfish at `UCI_Elo=3190`, then enter the CCRL and CEGT rating lists.
+
+**The stack (the project's research focus; keep all work on it):**
+1. **Evaluator:** a 1024-wide NNUE (`src/nnue.rs`, `nets/stardust.nnue`). Train it further on Kaggle (`kaggle/train.ipynb`, warm start from the installed file) until it beats the archived 512 network, then keep growing it as data allows.
+2. **Search-worthiness network:** `src/ranker.rs`, learned from search trees compared with deeper searches. It decides per move: deeper, reduce, or skip. Ships built in once `nets/stardust.rank` wins a match.
+
+Older networks live in `nets/archive/` for comparison. Side experiments (root culling, probability depth, layer-stack networks, position volatility) were removed; don't revive them.
 
 **Where it stands (December 2026):** about 3150 on Stockfish's `UCI_Elo` scale, with one thread at 200 ms per move: −45 ± 39 against `UCI_Elo=3190` (100 games) with the king-bucket network, up from −108 ± 53 before it. Full-strength Stockfish is roughly 500–600 Elo stronger. Stardust searches about 3× more nodes per second than Stockfish, but its evaluation is weaker. Evaluation quality is the main gap, not speed.
 
@@ -16,7 +22,7 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 |---|---|
 | `src/board.rs`, `movegen.rs`, `attacks.rs`, `types.rs` | Bitboards, magic sliders, fully legal move generation, FEN, Zobrist hashing, SEE. Supports Chess960. |
 | `src/eval.rs` | The `Evaluator` enum: `Nnue` (default) or `Classic` (hand-written). Every evaluation returns a **score and an uncertainty**. |
-| `src/nnue.rs` | The network: (768 × king buckets → 512) × 2 perspectives → 8 piece-count buckets × 2 outputs (score, uncertainty). Incrementally updated, with a per-thread refresh cache for king moves that change bucket. File format v3 stores the king-bucket layout; The built-in network uses 8 king buckets; v2 files (one bucket) still load. |
+| `src/nnue.rs` | The network: (768 × king buckets → 1024) × 2 perspectives → 8 piece-count buckets × 2 outputs (score, uncertainty). Incrementally updated, with a per-thread refresh cache for king moves that change bucket. File format v3 stores the king-bucket layout; The built-in network uses 8 king buckets; v2 files (one bucket) still load. |
 | `src/search.rs` | Iterative-deepening PVS: aspiration windows, null move, ProbCut, singular extensions, late-move reductions, quiet and capture history, Lazy SMP threads, time management, pondering, Syzygy probing. The largest file. |
 | `src/pruning.rs` | 41 learned weights that adjust the hand-written pruning and reduction rules. All zeros gives the plain rules. |
 | `src/controller.rs` | A tiny network that picks reductions. Experimental and **off by default**, because no version has beaten `pruning.rs`. |
@@ -99,9 +105,9 @@ Playing strength is the only measure that counts.
 
 ## Open threads
 
-- **Lichess network:** `kaggle/lichess.ipynb` trains `stardust-lichess-512.nnue` on Lichess evaluations. It has not been run yet. Test it against `nets/stardust.nnue` (600+ games) and install it only if it wins.
+- **Lichess network:** `kaggle/lichess.ipynb` trains `stardust-lichess-1024.nnue` on Lichess evaluations. It has not been run yet. Test it against `nets/stardust.nnue` (600+ games) and install it only if it wins.
 - **Live site:** it still runs an older `web/stardust.wasm`, without the bucketed TT and prefetch speed-ups.
-- **Engine-list releases (CCRL and CEGT):** need Windows `.exe` builds (AVX2 and fallback), a tagged GitHub release, and a long stability test at fast time controls.
+- **Engine-list releases (CCRL and CEGT):** `.github/workflows/release.yml` builds Windows, Linux and macOS (AVX2 and fallback). Pushing tag `v1.0.0` publishes the release; do it after the stack beats `UCI_Elo=3190`.
 - **Iterated self-play:** play the best network → train a new one → match it → keep the winner, repeated on Kaggle with `kaggle/launch.py`. Generation 1 gave +56. Kaggle's free CPU notebooks make about 11M positions each in 11.5 hours, so run several at once; data, not GPU time, is the limit (a round trains in under an hour before held-out loss stops improving).
 - **Retune the pruning weights for the new network** (`scripts/tune.sh`); they were tuned on the old one.
 - **From PAPER.md:** repeat the key matches at 1000 ms per move, and try targeted verification of the leading root move.
