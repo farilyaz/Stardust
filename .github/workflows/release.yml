@@ -20,7 +20,7 @@ jobs:
           - { os: macos-latest, name: macos-arm64, flags: "" }
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
       - run: cargo build --release
         env:
@@ -32,7 +32,7 @@ jobs:
         run: |
           mkdir out
           cp target/release/stardust${{ matrix.exe }} "out/stardust-${GITHUB_REF_NAME//\//-}-${{ matrix.name }}${{ matrix.exe }}"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.name }}
           path: out/*
@@ -41,7 +41,7 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           path: out
           merge-multiple: true
