@@ -1,5 +1,5 @@
 // Stardust on an isometric board drawn like a pen-and-ink print: black outlines,
-// halftone dots for shading, warm paper behind, and a red pen arrow for the last move.
+// halftone dots for shading, and warm paper behind.
 // Every material is an ordinary lit Three.js material whose final colour is turned
 // into ink dots, so real lighting and cast shadows come out as halftone.
 import * as THREE from 'three';
@@ -32,7 +32,7 @@ renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
-const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 100);
+const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
 scene.add(new THREE.AmbientLight(0xffffff, 1.5));
 const sun = new THREE.DirectionalLight(0xffffff, 3.4);
 sun.position.set(-6, 11, 5);
@@ -118,8 +118,8 @@ function makePiece(code) {
     mesh.castShadow = mesh.receiveShadow = true;
     body.add(mesh, new THREE.Mesh(outlineOf(g), outlineMat));
   }
-  // Knights look across the board at the other army.
-  if (code[1] === 'n') body.rotation.y = code[0] === 'w' ? Math.PI / 2 : -Math.PI / 2;
+  // Knights look toward the other army, turned so their profile shows.
+  if (code[1] === 'n') body.rotation.y = code[0] === 'w' ? Math.PI / 4 : -3 * Math.PI / 4;
   scene.add(group);
   return { code, group, body };
 }
@@ -140,7 +140,7 @@ for (let i = 0; i < 64; i++) {
   scene.add(sq);
 }
 
-// ---- Marks drawn on the board: move dots, the selection, check, and the red pen arrow ----
+// ---- Marks drawn on the board: move dots, the selection and check ----
 const marks = new THREE.Group();
 scene.add(marks);
 function ring(i, inner, outer, color) {
@@ -149,59 +149,28 @@ function ring(i, inner, outer, color) {
   m.renderOrder = 2;
   marks.add(m);
 }
-// A pen stroke: a thin ribbon along a path, a little unsteady like a real hand.
-function stroke(points, width, color) {
-  const pos = [], idx = [];
-  points.forEach((p, k) => {
-    const a = points[Math.max(0, k - 1)], b = points[Math.min(points.length - 1, k + 1)];
-    const n = new THREE.Vector3(-(b.z - a.z), 0, b.x - a.x).normalize().multiplyScalar(width / 2);
-    pos.push(p.x + n.x, .02, p.z + n.z, p.x - n.x, .02, p.z - n.z);
-    if (k) idx.push(2 * k - 2, 2 * k - 1, 2 * k, 2 * k - 1, 2 * k + 1, 2 * k);
-  });
-  const g = new THREE.BufferGeometry();
-  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-  g.setIndex(idx);
-  const m = new THREE.Mesh(g, flat(color));
-  m.renderOrder = 3;
-  return m;
-}
-let arrow = null;
-function penArrow(from, to) {
-  if (arrow) scene.remove(arrow);
-  arrow = new THREE.Group();
-  const a = at(from), b = at(to), d = b.clone().sub(a), len = d.length();
-  const side = new THREE.Vector3(-d.z, 0, d.x).normalize();
-  const seed = from * 7 + to * 13, wob = k => Math.sin(seed + k * 9.1) * .018;
-  // A gently bowed line from a little scribble at the start to an arrowhead at the end.
-  const line = [];
-  for (let k = 0; k <= 24; k++) {
-    const t = k / 24, bow = Math.sin(Math.PI * t) * Math.min(.35, len * .12);
-    line.push(a.clone().lerp(b, .08 + t * .8).addScaledVector(side, bow + wob(k)));
-  }
-  const tip = line.at(-1), back = tip.clone().sub(line.at(-3)).normalize();
-  const head = s => [tip.clone().addScaledVector(back, -.24).addScaledVector(side, s * .14), tip.clone().addScaledVector(back, .02)];
-  const fwd = d.clone().normalize(), start = line[0];
-  const scribble = Array.from({ length: 9 }, (_, k) => start.clone().addScaledVector(fwd, (k - 8) * .035).addScaledVector(side, (k % 2 ? 1 : -1) * (.05 + (k % 3) * .02)));
-  arrow.add(stroke(line, .06, RED), stroke(head(1), .06, RED), stroke(head(-1), .06, RED), stroke(scribble, .04, RED));
-  scene.add(arrow);
-}
-
-// ---- Camera: an isometric view that drifts a little, like a print held in the hand ----
-let flipped = false, pointer = { x: 0, y: 0 };
-const azimuth = { now: Math.PI / 4, want: Math.PI / 4 };
+// ---- Camera: fixed, sitting behind White's pieces and looking down the board ----
+const SLOPE = Math.tan(THREE.MathUtils.degToRad(15)); // half of a 30° view
 function frame() {
   const w = innerWidth, h = innerHeight, aspect = w / h;
   renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
   renderer.setSize(w, h, false);
-  cell.value = 5 * renderer.getPixelRatio();
-  const half = Math.max(6.2 / aspect, 4.9);
-  // A little more room at the bottom for the buttons and the status line.
-  Object.assign(camera, { left: -half * aspect, right: half * aspect, top: half * .9, bottom: -half * 1.1 });
+  // Finer dots on small screens, where the squares are small too.
+  cell.value = (w < 600 ? 3.5 : 5) * renderer.getPixelRatio();
+  // On a tall phone screen the view widens to keep 30° across, and looks down more steeply,
+  // so the board stays big instead of the camera backing far away.
+  const tall = Math.min(1, aspect), slope = SLOPE / tall, tilt = .78 + (1 - tall) * .45;
+  camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(slope));
+  // Back off until the whole board fits both across and up and down the screen.
+  const far = Math.max(5.4 / slope, 5.2 / (slope * aspect));
+  camera.aspect = aspect;
+  camera.position.set(0, Math.sin(tilt) * far, Math.cos(tilt) * far);
+  // Aim a little in front of the middle, which lifts the board clear of the buttons.
+  camera.lookAt(0, 0, .35);
   camera.updateProjectionMatrix();
 }
 addEventListener('resize', frame);
 frame();
-addEventListener('pointermove', e => { pointer = { x: e.clientX / innerWidth - .5, y: e.clientY / innerHeight - .5 }; });
 
 // ---- Motion ----
 const tweens = [];
@@ -261,7 +230,8 @@ function sync(fen, uci, instant = false) {
 }
 
 // ---- Game ----
-let moves = [], st = null, mine = 'w', selected = null, thinking = false, over = false, token = 0;
+const mine = 'w';
+let moves = [], st = null, selected = null, thinking = false, over = false, token = 0;
 const body = () => `${START}\n${moves.join(' ')}\n0`;
 const play = name => { try { sounds[name](); } catch { /* sound is optional */ } };
 
@@ -297,7 +267,6 @@ async function refresh(me, instant = false) {
   st = s;
   const last = moves.at(-1);
   const took = sync(st.fens.at(-1), last, instant);
-  if (last) penArrow(index(last), index(last.slice(2))); else if (arrow) { scene.remove(arrow); arrow = null; }
   if (last && !instant) play(/[+#]$/.test(st.sans.at(-1)) ? 'check' : took ? 'capture' : st.turn === mine ? 'reply' : 'move');
   over = st.status !== 'playing';
   if (over) play(st.status === 'checkmate' ? (st.turn === mine ? 'lost' : 'won') : 'draw');
@@ -319,16 +288,13 @@ async function think(me) {
 function newGame() {
   const me = ++token;
   moves = []; selected = null; over = false; thinking = false;
-  mine = flipped ? 'b' : 'w';
   for (const p of pieces.values()) scene.remove(p.group);
   pieces.clear();
-  if (arrow) { scene.remove(arrow); arrow = null; }
   // Set the pieces out at once; the engine answers a moment later, once it has loaded.
   sync(START, null, true);
   refresh(me, true);
 }
 $('new').onclick = newGame;
-$('flip').onclick = () => { flipped = !flipped; azimuth.want += Math.PI; };
 
 // ---- Input: tap a piece, then tap where it goes ----
 const ray = new THREE.Raycaster();
@@ -367,11 +333,6 @@ function loop(now) {
   }
   // The picked-up piece floats a little above its square.
   for (const [sq, p] of pieces) p.body.position.y += ((sq === selected ? .14 : 0) - p.body.position.y) * .2;
-  azimuth.now += (azimuth.want - azimuth.now) * .06;
-  const az = azimuth.now + Math.sin(now / 4000) * .035 + pointer.x * .08;
-  const el = .6155 + Math.sin(now / 5300) * .015 - pointer.y * .05;
-  camera.position.set(Math.sin(az) * Math.cos(el) * 20, Math.sin(el) * 20, Math.cos(az) * Math.cos(el) * 20);
-  camera.lookAt(0, .35, 0);
   renderer.render(scene, camera);
   requestAnimationFrame(loop);
 }
