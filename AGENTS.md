@@ -10,7 +10,7 @@ Stardust is a chess engine written from scratch in Rust by one author, released 
 
 **The stack (the project's research focus; keep all work on it):**
 1. **Evaluator:** a 1024-wide NNUE (`src/nnue.rs`, `nets/stardust.nnue`). Train it further on Kaggle (`kaggle/train.ipynb`, warm start from the installed file) until it beats the archived 512 network, then keep growing it as data allows.
-2. **Search-worthiness network:** `src/ranker.rs`, learned from search trees compared with deeper searches. It decides per move: deeper, reduce, or skip. Ships built in once `nets/stardust.rank` wins a match.
+2. **Search-worthiness model:** `src/worth.rs`. A small head on the evaluator's accumulator answers one question per position: does a deliberately deep search find much more here than the static score (a hidden sacrifice or defence)? Labels from `gen-worth` (self-play positions searched to depth 16 from an empty table), trained by `kaggle/train_worth.py` on Kaggle (`kaggle/worth.ipynb`). It starts strict: it only vetoes pruning in positions it flags (UCI `WorthFile`), and is allowed to prune more as it improves. The older per-move ranker (`src/ranker.rs`) lost −130 to −149 Elo and is kept only for comparison.
 
 Older networks live in `nets/archive/` for comparison. Side experiments (root culling, probability depth, layer-stack networks, position volatility) were removed; don't revive them.
 
@@ -26,6 +26,7 @@ Older networks live in `nets/archive/` for comparison. Side experiments (root cu
 | `src/search.rs` | Iterative-deepening PVS: aspiration windows, null move, ProbCut, singular extensions, late-move reductions, quiet and capture history, Lazy SMP threads, time management, pondering, Syzygy probing. The largest file. |
 | `src/pruning.rs` | 41 learned weights that adjust the hand-written pruning and reduction rules. All zeros gives the plain rules. |
 | `src/controller.rs` | A tiny network that picks reductions. Experimental and **off by default**, because no version has beaten `pruning.rs`. |
+| `src/worth.rs` | The search-worthiness model (see the stack above): file format, inference on the accumulator, and `gen-worth` labelling. |
 | `src/ranker.rs` | The search-worthiness network, Stardust's second model. One tiny network (15 → 16 → 1) shared by every late move predicts whether the move is still worth searching (labels from searches two plies deeper, `gen-ranks`), then picks the cheapest choice: search deeper, reduce, or skip. Checks, evasions and winning captures are never reduced further. Ships built in once `nets/stardust.rank` exists (it must win a match first); UCI `RankerFile` loads another, `none` turns it off. Trained by `kaggle/ranker.ipynb` and `train_ranker.py`. |
 | `src/tt.rs` | Lock-free transposition table, with four slots per 64-byte bucket and XOR-checked entries, prefetched during `make_move`. |
 | `src/syzygy.rs`, `fathom/`, `build.rs` | Syzygy tablebases through vendored Fathom (C, MIT), behind the `syzygy` Cargo feature, which is on by default. |

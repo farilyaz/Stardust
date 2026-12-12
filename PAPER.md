@@ -19,7 +19,8 @@ The work below led here. Alpha-beta engines spend most of their time deciding wh
 - [ ] Targeted verification of the leading root move, as proposed in section 6
 - [x] 1024-wide evaluation network trained (held-out loss 0.00488; the 512 network it replaces, archived in `nets/archive/`, had 0.00464 after far more training)
 - [ ] Train the 1024 network further until it beats the 512 network
-- [ ] Search-worthiness network trained on deeper reference searches (section 8; training on Kaggle)
+- [x] Per-move ranker trained on 12.8M labelled moves: −149 and −130 Elo in check matches; letting it search likely moves deeper tripled the tree (section 8)
+- [ ] Position-level search-worthiness model: deep-search labels, strict pruning veto (section 8; labelling on Kaggle)
 - [ ] The full stack (1024 network + search-worthiness network) against Stockfish at 3190
 - [ ] Release 1.0.0 for CCRL and CEGT
 
@@ -168,7 +169,11 @@ Sections 3 and 4 learned *whether to cut*. This network instead learns *how like
 
 More threads or a faster network multiply nodes by 10 to 60, worth 3 to 6 plies. Only a lower b reaches much greater depth, which is what this network targets. Depth reached this way is not comparable with another engine's, so results are reported as Elo.
 
-**Status.** The network ships built in once `nets/stardust.rank` exists, and only after it wins a match. Two simpler variants, probability depth (−log2 p plies per move, from shogi) and root culling (beam search at the root), were built and removed to keep the engine to these two models.
+**First result.** Trained on 12.8 million labelled moves (8.9% valuable), the ranker separated moves well on held-out data: reducing by two or more plies would have touched 31% of useless moves and 1.6% of valuable ones. Yet it lost 149 and 130 Elo in two check matches. At a fixed depth the tree was three times larger: about 9% of moves are valuable, so many moves had a high enough probability to be searched a ply deeper, and depth grew everywhere. Allowed only to reduce or skip, the tree returned to normal size.
+
+**A position-level model.** The design that replaced it asks one strict question per position: does a deliberately deep search find much more here than the static score? Self-play positions are each searched to depth 16 from an empty table (`gen-worth`); a position is *worthy* when the deep score beats the static score by 100 centipawns. That is exactly the case where pruning on the static score throws away a sacrifice or a hidden defence. The model is a small head (2 × 1024 → 8 → 1) on the evaluation network's frozen accumulator, so it reads the position as the evaluator does and costs one tiny layer. Its threshold is set to catch 90% of worthy positions, and at first it may only veto pruning, never add any. As data grows, it can be allowed to prune more in positions it calls dead.
+
+**Status.** The per-move network ships built in once `nets/stardust.rank` exists, and only after it wins a match. Two simpler variants, probability depth (−log2 p plies per move, from shogi) and root culling (beam search at the root), were built and removed to keep the engine to these two models.
 
 ## 9. Ideas from other games
 
