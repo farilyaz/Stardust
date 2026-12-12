@@ -410,3 +410,50 @@ mod tests {
         assert!(better.elo().0 > 20.0 && better.llr(0.0, 10.0) > 2.9);
     }
 }
+
+/// Scores positions from other games, such as human games from Lichess, with
+/// Stardust's own search. Reads `fen|result` lines (result for White: 0, 0.5
+/// or 1) from standard input and writes binary records like `gen-positions`:
+/// the search score and the game's result, quiet positions only.
+pub fn score_games(o: &DataOptions) -> std::io::Result<()> {
+    use std::io::BufRead;
+    let input = Mutex::new(std::io::BufReader::new(std::io::stdin()).lines());
+    let out = Mutex::new(BufWriter::new(std::fs::File::create(&o.output)?));
+    let done = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        for _ in 0..o.threads.max(1) {
+            scope.spawn(|| {
+                let mut searcher = Searcher::new(8, o.evaluator.clone());
+                let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
+                loop {
+                    let Some(Ok(line)) = input.lock().unwrap().next() else { break };
+                    let mut parts = line.split('|');
+                    let (Some(fen), Some(result)) = (parts.next(), parts.next()) else { continue };
+                    let (Ok(board), Ok(result)) = (Board::from_fen(fen), result.trim().parse::<f32>())
+                    else {
+                        continue;
+                    };
+                    if board.in_check() || board.legal_moves().is_empty() {
+                        continue;
+                    }
+                    let found = searcher.search(&board, &[], limits.clone(), |_| {});
+                    if !found.best.is_quiet() || is_mate(found.score) {
+                        continue;
+                    }
+                    let score = if board.stm == Color::White { found.score } else { -found.score };
+                    if let Some(r) = crate::train::record(&board, score, result) {
+                        let mut out = out.lock().unwrap();
+                        out.write_all(&r).ok();
+                        let n = done.fetch_add(1, Ordering::Relaxed) + 1;
+                        if n.is_multiple_of(100_000) {
+                            out.flush().ok();
+                            eprintln!("{n} positions");
+                        }
+                    }
+                }
+            });
+        }
+    });
+    println!("{} positions", done.load(Ordering::Relaxed));
+    out.into_inner().unwrap().flush()
+}

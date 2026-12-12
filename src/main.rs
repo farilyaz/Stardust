@@ -20,6 +20,8 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   perft <depth> [fen] count legal move sequences
   gen-positions       NNUE data: --out (.bin for binary) --games --nodes --threads --seed --net
                       --syzygy (tablebase folder: ends games early)
+  score-games         score fen|result lines from standard input with Stardust's search:
+                      --out --nodes --threads --net (quiet positions, binary)
   convert             text positions to binary: --data (- for standard input) --out
   gen-decisions       controller data: as above, plus --rate
   gen-ranks           ranker labels from deeper searches: as gen-decisions
@@ -138,6 +140,9 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         }
         "gen-positions" => {
             selfplay::generate_positions(&data("positions.txt")?).map_err(|e| e.to_string())
+        }
+        "score-games" => {
+            selfplay::score_games(&data("scored.bin")?).map_err(|e| e.to_string())
         }
         "convert" => {
             train::convert(&o.text("data", "positions.txt"), &o.text("out", "positions.bin"))
