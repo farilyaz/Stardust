@@ -8,8 +8,10 @@
 #   SF=3190 scripts/quick.sh new.nnue w.worth # against Stockfish at that Elo
 #
 # BASE=other.nnue picks another baseline; THREADS=4 limits the cores; MS=50
-# changes the time per move (default 20).
+# changes the time per move (default 20, or 200 against Stockfish, whose Elo
+# setting plays far below its rating in very fast games).
 set -e
+MS=${MS:-${SF:+200}}; MS=${MS:-20}
 cd "$(dirname "$0")/.."
 NET=$(realpath "${1:-nets/stardust.nnue}")
 WORTH=${2:+$(realpath "$2")}
@@ -25,5 +27,5 @@ fi
 echo "A: stardust $A"
 echo "B: $B_BIN $B"
 ./target/release/stardust versus --a ./target/release/stardust --a-options "$A" \
-  --b "$B_BIN" --b-options "$B" --movetime "${MS:-20}" --pairs 2000 \
+  --b "$B_BIN" --b-options "$B" --movetime "$MS" --pairs 2000 \
   --threads "$THREADS" --elo0 -10 --elo1 10 --seed "$(date +%s)"
