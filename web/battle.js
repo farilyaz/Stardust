@@ -48,15 +48,32 @@ const canvas = document.getElementById('board');
 // feet in the drawing's own pixels, and `scale` turns drawing pixels into
 // stage units. Like the original game, a piece is the same size on every row.
 const SPRITES = {
-  black_pawn: { src: '/pieces/black_pawn.png', ax: 195, ay: 810, scale: .14 },
+  black_pawn_drawn: { src: '/pieces/black_pawn.png', ax: 195, ay: 810, scale: .14 },
 };
-// Only hand-drawn pieces go on the board; more are added here as they're drawn.
-const SETUP = [...'abcdefgh'].map(f => ({ sq: f + '7', sprite: 'black_pawn' }));
-for (const s of Object.values(SPRITES)) {
+// The experimental set: one sheet of line-art sprites, cut out per piece and
+// view (front, back, side), in a white version and an inverted black one.
+// pieces/sheet/sprites.json holds each one's feet point.
+const SHEET_SCALE = .47;
+const BACK = ['rook', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook'];
+// White is seen from behind at the bottom; black faces the viewer at the top.
+const SETUP = [...'abcdefgh'].flatMap((f, i) => [
+  { sq: f + '8', sprite: `black_${BACK[i]}_front` },
+  { sq: f + '7', sprite: 'black_pawn_front' },
+  { sq: f + '2', sprite: 'white_pawn_back' },
+  { sq: f + '1', sprite: `white_${BACK[i]}_back` },
+]);
+function load(s) {
   s.img = new Image();
   s.img.onload = () => { clearTimeout(pending); pending = setTimeout(draw, 30); };
   s.img.src = s.src;
 }
+Object.values(SPRITES).forEach(load);
+fetch('/pieces/sheet/sprites.json').then(r => r.json()).then(meta => {
+  for (const [name, m] of Object.entries(meta)) {
+    SPRITES[name] = { src: `/pieces/sheet/${name}.png`, ax: m.ax, ay: m.ay, scale: SHEET_SCALE };
+    load(SPRITES[name]);
+  }
+});
 
 function drawPieces(x) {
   x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
@@ -64,7 +81,7 @@ function drawPieces(x) {
   const placed = SETUP.map(p => ({ ...p, at: square(p.sq).foot })).sort((a, b) => a.at.y - b.at.y);
   for (const p of placed) {
     const s = SPRITES[p.sprite];
-    if (!s.img.complete || !s.img.naturalWidth) continue;
+    if (!s || !s.img.complete || !s.img.naturalWidth) continue;
     const { x: fx, y: fy } = p.at;
     // A soft ink shadow on the square, flattened to the board's tilt.
     x.save(); x.fillStyle = 'rgba(23,21,19,.18)';
