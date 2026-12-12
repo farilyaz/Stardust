@@ -46,7 +46,7 @@ LIMIT = 1.98  # keeps quantised weights inside their integer ranges
 # mirroring onto files a to d). Must match KING_LAYOUT in src/nnue.rs.
 KING_LAYOUT = [0, 1, 2, 3, 4, 4, 5, 5, 6, 6, 6, 6] + [7] * 20
 FLAT = [0] * 32
-STREAM_CHUNK, STREAM_MIX = 1_000_000, 8  # --stream: positions per chunk, chunks mixed
+STREAM_CHUNK, STREAM_MIX = 4096, 2048  # --stream: positions per chunk, chunks mixed (8M a block)
 
 
 def load(paths, stream=False):
@@ -319,9 +319,10 @@ def main():
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"device {dev}", flush=True)
 
-    # A T4 has 15 GiB: past about 4 GiB of positions (125M), read them from disk
-    # in chunks instead, so the data can grow to billions.
-    if not args.stream and sum(os.path.getsize(p) for p in args.data.split(",")) > 4 << 30:
+    # Data that does not fit in half the machine's memory is read from disk in
+    # small shuffled chunks instead, so it can grow to billions of positions.
+    ram = os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES")
+    if not args.stream and sum(os.path.getsize(p) for p in args.data.split(",")) > ram // 2:
         args.stream = True
         print("large data: streaming from disk", flush=True)
     parts = load(args.data.split(","), args.stream)
@@ -330,7 +331,7 @@ def main():
     test = torch.from_numpy(np.array(parts[0][:held])).to(dev)
     parts[0] = parts[0][held:]
     if args.stream:
-        # Shuffled one-million-position chunks, mixed eight at a time: little memory.
+        # Small chunks from all over the data, shuffled together: near a full shuffle.
         chunks = [(p, i) for p in parts for i in range(0, len(p), STREAM_CHUNK)]
         count = total - held
 
@@ -350,7 +351,7 @@ def main():
         # Data that fits comfortably goes on the GPU; more stays in pinned host memory
         # and is copied over a batch at a time.
         room = torch.cuda.mem_get_info()[0] if dev == "cuda" else 0
-        if dev == "cuda" and train.nbytes < 0.6 * room:
+        if dev == "cuda" and train.nbytes < 0.3 * room:  # room for the shuffle and the network
             train = train.to(dev)
         elif dev == "cuda":
             train = train.pin_memory()
