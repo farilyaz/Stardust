@@ -43,6 +43,36 @@ window.BattleBoard = { width: STAGE_W, height: STAGE_H, project, unproject, squa
 const PAPER = '#f2eee3', INK = '#171513';
 const canvas = document.getElementById('board');
 
+// ---- Pieces ----
+// Each drawing is placed by its feet: (ax, ay) is the point between the
+// feet in the drawing's own pixels, and `scale` turns drawing pixels into
+// stage units. Like the original game, a piece is the same size on every row.
+const SPRITES = {
+  black_pawn: { src: '/pieces/black_pawn.png', ax: 195, ay: 810, scale: .14 },
+};
+const SETUP = [...'abcdefgh'].map(f => ({ sq: f + '7', sprite: 'black_pawn' }));
+for (const s of Object.values(SPRITES)) {
+  s.img = new Image();
+  s.img.onload = () => draw();
+  s.img.src = s.src;
+}
+
+function drawPieces(x) {
+  x.imageSmoothingEnabled = true; x.imageSmoothingQuality = 'high';
+  // Back rows first, so nearer pieces overlap the ones behind them.
+  const placed = SETUP.map(p => ({ ...p, at: square(p.sq).foot })).sort((a, b) => a.at.y - b.at.y);
+  for (const p of placed) {
+    const s = SPRITES[p.sprite];
+    if (!s.img.complete || !s.img.naturalWidth) continue;
+    const { x: fx, y: fy } = p.at;
+    // A soft ink shadow on the square, flattened to the board's tilt.
+    x.save(); x.fillStyle = 'rgba(23,21,19,.18)';
+    x.beginPath(); x.ellipse(fx, fy + 2, 24, 7, 0, 0, 6.283); x.fill(); x.restore();
+    const w = s.img.naturalWidth * s.scale, h = s.img.naturalHeight * s.scale;
+    x.drawImage(s.img, fx - s.ax * s.scale, fy - s.ay * s.scale + 4, w, h);
+  }
+}
+
 // Seeded randomness, so the hand-drawn wobble is the same on every redraw.
 let seed = 1;
 const rand = () => ((seed = (seed * 16807) % 2147483647) - 1) / 2147483646;
@@ -135,6 +165,8 @@ function draw() {
   // The lip's front edge, a little shadow under it.
   const fl = project(-.16, 8.16), fr = project(8.16, 8.16);
   ink(x, [{ x: fl.x, y: fl.y + 7 }, { x: fr.x, y: fr.y + 7 }], 2.2, .4);
+
+  drawPieces(x);
 
   // ---- Light: a soft falloff toward the window's corners ----
   x.setTransform(dpr, 0, 0, dpr, 0, 0);
