@@ -50,22 +50,8 @@ const canvas = document.getElementById('board');
 const SPRITES = {
   black_pawn: { src: '/pieces/black_pawn.png', ax: 195, ay: 810, scale: .14 },
 };
-// Stand-ins for pieces not drawn yet: cut-outs from the original game, kept
-// on this machine only (pieces/ref is not in git), so the page simply skips
-// them anywhere else. Each is a 512 x 512 cell with the feet at (256, 496),
-// at 4x the recording's pixels.
-const REF = .472; // stage units per cut-out pixel
-for (const p of ['pawn', 'knight', 'bishop', 'rook_tower', 'queen', 'king']) {
-  SPRITES['white_' + p] = { src: `/pieces/ref/white_${p}_back.png`, ax: 256, ay: 496, scale: REF };
-  SPRITES['ref_black_' + p] = { src: `/pieces/ref/black_${p}_front.png`, ax: 256, ay: 496, scale: REF };
-}
-const BACK = ['rook_tower', 'knight', 'bishop', 'queen', 'king', 'bishop', 'knight', 'rook_tower'];
-const SETUP = [...'abcdefgh'].flatMap((f, i) => [
-  { sq: f + '8', sprite: 'ref_black_' + BACK[i] },
-  { sq: f + '7', sprite: 'black_pawn' },          // your own drawing
-  { sq: f + '2', sprite: 'white_pawn' },
-  { sq: f + '1', sprite: 'white_' + BACK[i] },
-]);
+// Only hand-drawn pieces go on the board; more are added here as they're drawn.
+const SETUP = [...'abcdefgh'].map(f => ({ sq: f + '7', sprite: 'black_pawn' }));
 for (const s of Object.values(SPRITES)) {
   s.img = new Image();
   s.img.onload = () => { clearTimeout(pending); pending = setTimeout(draw, 30); };
