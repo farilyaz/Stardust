@@ -111,7 +111,9 @@ impl Ranker {
             BRANCHING.powi(-extra) + MISS_COST * p * miss
         };
         let mut best = (cost(0), Some(usual));
-        for extra in [-3, -2, -1, 1, 2, 3] {
+        // Only more reduction or a skip: searching likely moves deeper than
+        // usual tripled the tree in tests, as about 9% of moves are valuable.
+        for extra in [1, 2, 3] {
             if usual + extra < -1 || protected && extra > 0 {
                 continue;
             }
@@ -140,9 +142,9 @@ mod tests {
             w[NET - 1] = bias;
             Ranker::new(w.clone()).unwrap()
         };
-        // Likely: one ply deeper than normal. Unlikely: reduced further.
+        // Likely: the usual reduction. Unlikely: reduced further.
         // Hopeless: skipped, but a check never is.
-        assert_eq!(with(8.0).decide(&ctx, 2), Some(-1));
+        assert_eq!(with(8.0).decide(&ctx, 2), Some(2));
         assert_eq!(with(-1.5).decide(&ctx, 2), Some(5));
         assert_eq!(with(-9.0).decide(&ctx, 2), None);
         assert_eq!(with(-9.0).decide(&check, 2), Some(2));

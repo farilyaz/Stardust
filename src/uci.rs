@@ -76,6 +76,7 @@ pub fn run() {
                 say("option name EvalFile type string default <empty>");
                 say("option name ControllerFile type string default <empty>");
                 say("option name RankerFile type string default <empty>");
+                say("option name WorthFile type string default <empty>");
                 say("option name PruningFile type string default <empty>");
                 say("option name SyzygyPath type string default <empty>");
                 say("uciok");
@@ -152,6 +153,11 @@ impl Uci {
                 s.controller = None;
                 Ok(())
             }
+            "worthfile" if unset || value.eq_ignore_ascii_case("none") => {
+                s.worth = None;
+                Ok(())
+            }
+            "worthfile" => crate::worth::Worth::load(value).map(|w| s.worth = Some(Arc::new(w))),
             "rankerfile" if unset => {
                 s.ranker = crate::ranker::Ranker::builtin();
                 Ok(())

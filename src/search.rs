@@ -24,6 +24,8 @@ const PLACES: usize = 12 * 64;
 const NO_PLACE: usize = usize::MAX;
 const CORRECTION_SIZE: usize = 1 << 14;
 const CORRECTION_MAX: i32 = 64 * 32;
+/// Correction tables: pawns, each side's other pieces, and the last two moves.
+const CORRECTIONS: usize = 4;
 
 #[derive(Clone, Debug, Default)]
 pub struct Limits {
@@ -84,6 +86,8 @@ pub struct Searcher {
     pub evaluator: Evaluator,
     pub controller: Option<Arc<Controller>>,
     pub pruning: Pruning,
+    /// The search-worthiness model: positions it calls worthy are never pruned.
+    pub worth: Option<Arc<crate::worth::Worth>>,
     pub ranker: Option<Arc<Ranker>>,
     pub recorder: Option<Recorder>,
     pub stop: Arc<AtomicBool>,
@@ -103,6 +107,8 @@ pub struct Searcher {
     excluded: [Move; MAX_PLY + 2],
     root_depth: i32,
     evals: [i32; MAX_PLY + 2],
+    /// The late-move reduction each node was searched with (0 if none).
+    reductions: [i32; MAX_PLY + 2],
     acc: Vec<Accumulator>,
     refresh: RefreshCache,
     /// Boards on the current line, and which of them have an accumulator.
@@ -158,6 +164,7 @@ impl Searcher {
             controller: None,
             pruning: Pruning::builtin(),
             ranker: crate::ranker::Ranker::builtin(),
+            worth: None,
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
             cache_owner: usize::MAX,
             recorder: None,
@@ -167,12 +174,13 @@ impl Searcher {
             history: Box::new([[[0; 64]; 64]; 2]),
             captures: vec![0; PLACES * 6],
             follow: vec![0; 2 * PLACES * PLACES],
-            correction: vec![[0; 2]; CORRECTION_SIZE],
+            correction: vec![[0; 2]; CORRECTIONS * CORRECTION_SIZE],
             killers: [[Move::NONE; 2]; MAX_PLY + 2],
             places: [NO_PLACE; MAX_PLY + 2],
             excluded: [Move::NONE; MAX_PLY + 2],
             root_depth: 0,
             evals: [0; MAX_PLY + 2],
+            reductions: [0; MAX_PLY + 2],
             acc: vec![Accumulator::default(); MAX_PLY + 2],
             refresh: RefreshCache::default(),
             line: vec![Board::startpos(); MAX_PLY + 2],
@@ -252,6 +260,7 @@ impl Searcher {
                 h.evaluator = self.evaluator.clone();
                 h.controller = self.controller.clone();
                 h.ranker = self.ranker.clone();
+                h.worth = self.worth.clone();
                 h.pruning = self.pruning;
                 h.stop = done.clone();
                 let depth = limits.depth;
@@ -423,13 +432,17 @@ impl Searcher {
             }
         };
         e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
-        let c = self.correction[pawn_slot(board)][board.stm.idx()];
-        e.score = (e.score + c as i32 / 32).clamp(-MAX_EVAL, MAX_EVAL);
+        e.score = (e.score + self.correction_value(board, ply)).clamp(-MAX_EVAL, MAX_EVAL);
         e
     }
 
     fn network_eval(&mut self, board: &Board, ply: usize) -> Eval {
-        // Accumulators are brought up to date only when a score is needed.
+        self.sync_accumulators(ply);
+        self.evaluator.evaluate(board, &self.acc[ply])
+    }
+
+    /// Accumulators are brought up to date only when something reads them.
+    fn sync_accumulators(&mut self, ply: usize) {
         if let Evaluator::Nnue(net) = &self.evaluator {
             let known = (0..=ply).rev().find(|&p| self.ready[p]).expect("the root is ready");
             for p in known + 1..=ply {
@@ -439,7 +452,19 @@ impl Searcher {
                 self.ready[p] = true;
             }
         }
-        self.evaluator.evaluate(board, &self.acc[ply])
+    }
+
+    /// Whether the search-worthiness model sees something here that only a
+    /// deep search would find, so nothing should be pruned. Asked only where
+    /// pruning could happen: shallow, non-PV nodes whose score is below alpha.
+    fn worthy(&mut self, board: &Board, ply: usize) -> bool {
+        let Some(w) = self.worth.clone() else { return false };
+        let Evaluator::Nnue(net) = &self.evaluator else { return false };
+        if net.hidden != w.hidden {
+            return false;
+        }
+        self.sync_accumulators(ply);
+        w.worthy(&self.acc[ply], board)
     }
 
     fn enter(&mut self, new: &Board, ply: usize) {
@@ -449,12 +474,48 @@ impl Searcher {
         self.ready[ply + 1] = false;
     }
 
-    /// Moves the correction for this pawn structure towards what search found.
-    fn correct(&mut self, board: &Board, error: i32, depth: i32) {
-        let c = &mut self.correction[pawn_slot(board)][board.stm.idx()];
+    /// Where this position's entries sit in the correction tables: its pawn
+    /// structure, White's and Black's other pieces, and the two moves that led
+    /// here (slot 0 of the last table when they are unknown).
+    fn correction_slots(&self, board: &Board, ply: usize) -> [usize; CORRECTIONS] {
+        let others =
+            |c| (board.color(c) & !board.bb(c, Kind::Pawn)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        let mix = |h: u64| ((h ^ h >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 50) as usize;
+        let moves = match (
+            ply.checked_sub(2).map(|p| self.places[p]),
+            ply.checked_sub(1).map(|p| self.places[p]),
+        ) {
+            (Some(a), Some(b)) if a != NO_PLACE && b != NO_PLACE => {
+                mix((a * PLACES + b) as u64 ^ 0xA5A5_5A5A)
+            }
+            _ => 0,
+        };
+        [
+            pawn_slot(board),
+            CORRECTION_SIZE + mix(others(Color::White)),
+            2 * CORRECTION_SIZE + mix(others(Color::Black).rotate_left(17)),
+            3 * CORRECTION_SIZE + moves,
+        ]
+    }
+
+    /// The learned correction to the network's score, in centipawns: pawns count
+    /// double, the other three tables once each.
+    fn correction_value(&self, board: &Board, ply: usize) -> i32 {
+        let stm = board.stm.idx();
+        let [p, w, b, m] =
+            self.correction_slots(board, ply).map(|i| self.correction[i][stm] as i32);
+        (2 * p + w + b + m) / 128
+    }
+
+    /// Moves every correction for this position towards what search found.
+    fn correct(&mut self, board: &Board, ply: usize, error: i32, depth: i32) {
         let weight = (depth + 1).min(16);
         let target = (error * 32).clamp(-CORRECTION_MAX, CORRECTION_MAX);
-        *c = ((*c as i32 * (256 - weight) + target * weight) / 256) as i16;
+        let stm = board.stm.idx();
+        for i in self.correction_slots(board, ply) {
+            let c = &mut self.correction[i][stm];
+            *c = ((*c as i32 * (256 - weight) + target * weight) / 256) as i16;
+        }
     }
 
     fn place(board: &Board, m: Move) -> usize {
@@ -562,6 +623,17 @@ impl Searcher {
         };
         self.evals[ply] = if in_check { -INF } else { eval.score };
         let improving = !in_check && ply >= 2 && eval.score > self.evals[ply - 2];
+        // Hindsight: the parent reduced this node, and the static scores now say
+        // whether that move turned out better or worse for it than expected.
+        let reduced = self.reductions[ply];
+        if reduced > 0 && !in_check && self.evals[ply - 1] != -INF {
+            let delta = eval.score + self.evals[ply - 1];
+            if reduced >= 2 && delta < 0 {
+                depth += 1;
+            } else if !pv_node && depth >= 2 && delta > 60 {
+                depth -= 1;
+            }
+        }
 
         // A search result is a better guess than the static score.
         let static_score = eval.score;
@@ -671,6 +743,14 @@ impl Searcher {
         let (mut tried_captures, mut n_captures) = ([Move::NONE; 32], 0);
         let mut index = 0;
 
+        // Asked once per node, before any move is pruned.
+        let worthy = self.worth.is_some()
+            && ply > 0
+            && !pv_node
+            && !in_check
+            && depth <= 8
+            && eval.score <= alpha
+            && self.worthy(board, ply);
         while let Some(m) = picker.next() {
             if m == excluded {
                 continue;
@@ -682,7 +762,7 @@ impl Searcher {
             self.tt.prefetch(next.hash);
             let gives_check = next.in_check();
 
-            if ply > 0 && best > -MATE_BOUND && !in_check && !gives_check {
+            if ply > 0 && best > -MATE_BOUND && !in_check && !gives_check && !worthy {
                 if quiet {
                     let count = self.pruning.move_count(depth, improving);
                     if self.pruning.reaches(depth, 2) && index as i32 > count {
@@ -783,7 +863,9 @@ impl Searcher {
                     index += 1;
                     continue;
                 }
+                self.reductions[ply + 1] = r.max(0);
                 s = -self.negamax(&next, -alpha - 1, -alpha, new_depth - r, ply + 1, true);
+                self.reductions[ply + 1] = 0;
                 if s > alpha && r > 0 {
                     s = -self.negamax(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                 }
@@ -846,7 +928,7 @@ impl Searcher {
             _ => true,
         };
         if !in_check && quiet_best && useful && !is_mate(best) && !self.shadow {
-            self.correct(board, best - static_score, depth);
+            self.correct(board, ply, best - static_score, depth);
         }
         best
     }

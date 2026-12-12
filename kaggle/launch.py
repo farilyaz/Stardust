@@ -4,6 +4,7 @@
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
     python3 kaggle/launch.py ranker [SEED...]    # label moves and train the move ranker
+    python3 kaggle/launch.py worth  [SEED...]    # deep-search labels, then the search-worthiness model
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
     python3 kaggle/launch.py status              # what is running
@@ -88,6 +89,10 @@ elif what == "gen":
              notebook("generate.ipynb", {"SEED": int(seed)}), gpu=False)
 elif what == "tune":
     push("stardust-tune", "stardust-tune", notebook("tune.ipynb", {}), gpu=False)
+elif what == "worth":
+    for seed in sys.argv[2:] or ["1"]:
+        push(f"stardust-worth-{seed}", f"stardust-worth-{seed}",
+             notebook("worth.ipynb", {"SEED": int(seed)}), gpu=False)
 elif what == "ranker":
     for seed in sys.argv[2:] or ["1"]:
         push(f"stardust-ranker-{seed}", f"stardust-ranker-{seed}",

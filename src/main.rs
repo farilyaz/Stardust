@@ -23,6 +23,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   convert             text positions to binary: --data (- for standard input) --out
   gen-decisions       controller data: as above, plus --rate
   gen-ranks           ranker labels from deeper searches: as gen-decisions
+  gen-worth           search-worthiness labels: --out --count --depth --seed --threads --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
@@ -146,6 +147,15 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             selfplay::generate_decisions(&data("decisions.bin")?, rate, false)
                 .map_err(|e| e.to_string())
         }
+        "gen-worth" => stardust::worth::generate(
+            &o.text("out", "worth.bin"),
+            o.get("count", 1000usize)?,
+            o.get("depth", 16)?,
+            o.get("seed", 1)?,
+            o.get("threads", 1usize)?,
+            o.evaluator("net")?,
+        )
+        .map_err(|e| e.to_string()),
         "gen-ranks" => {
             let rate = o.get("rate", 16usize)?.max(1);
             selfplay::generate_decisions(&data("ranks.bin")?, rate, true).map_err(|e| e.to_string())
