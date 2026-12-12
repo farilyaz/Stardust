@@ -33,9 +33,10 @@ renderer.shadowMap.type = THREE.PCFShadowMap;
 document.body.prepend(renderer.domElement);
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 100);
-scene.add(new THREE.AmbientLight(0xffffff, 1.5));
-const sun = new THREE.DirectionalLight(0xffffff, 3.4);
-sun.position.set(-6, 11, 5);
+scene.add(new THREE.AmbientLight(0xffffff, 1.2));
+// Light from the upper left, so every piece has a lit left side and a black right side.
+const sun = new THREE.DirectionalLight(0xffffff, 3.2);
+sun.position.set(-9, 10, 4);
 sun.castShadow = true;
 sun.shadow.mapSize.set(2048, 2048);
 Object.assign(sun.shadow.camera, { left: -7, right: 7, top: 7, bottom: -7, near: 1, far: 30 });
@@ -43,25 +44,28 @@ sun.shadow.bias = -0.0006;
 sun.shadow.normalBias = 0.02;
 scene.add(sun);
 
-// Halftone: darker light becomes bigger dots on a 45° screen, the way print does it.
-// The paper itself is the page behind the canvas, so light areas are left transparent.
+// The print look: each surface has a flat tone (bare paper, or a field of dots), and the
+// light only decides between that tone and shadow. On a piece, shadow is solid ink with
+// a thin band of dots at the edge, like a hard-shaded pen drawing; on the board a shadow
+// just thickens the dots. The paper is the page behind the canvas, so it stays transparent.
 const cell = { value: 5 };
 const HALFTONE = `
   float lum = dot(gl_FragColor.rgb, vec3(.299, .587, .114));
-  float dark = clamp((1. - lum - .1) / .76, 0., 1.);
+  float dark = uPiece > .5
+    ? (lum > .84 ? uTone : lum > .76 ? max(uTone, .5) : 1.)
+    : (lum > .8 ? uTone : min(.7, uTone + .26));
   vec2 p = mat2(.7071, -.7071, .7071, .7071) * (gl_FragCoord.xy / uCell);
   float d = length(fract(p) - .5);
   float r = sqrt(dark) * .74;
   float aa = fwidth(d) * .8;
-  float ink = 1. - smoothstep(r - aa, r + aa, d);
-  if (dark > .86) ink = 1.;
+  float ink = dark < .02 ? 0. : 1. - smoothstep(r - aa, r + aa, d);
+  if (dark > .9) ink = 1.;
   gl_FragColor = vec4(uInk * ink, ink);`;
-function inked(color) {
-  const m = new THREE.MeshLambertMaterial({ color });
+function inked(tone, piece = false) {
+  const m = new THREE.MeshLambertMaterial({ color: 0xffffff });
   m.onBeforeCompile = s => {
-    s.uniforms.uCell = cell;
-    s.uniforms.uInk = { value: INK };
-    s.fragmentShader = 'uniform float uCell;\nuniform vec3 uInk;\n' +
+    Object.assign(s.uniforms, { uCell: cell, uInk: { value: INK }, uTone: { value: tone }, uPiece: { value: +piece } });
+    s.fragmentShader = 'uniform float uCell, uTone, uPiece;\nuniform vec3 uInk;\n' +
       s.fragmentShader.replace('#include <dithering_fragment>', '#include <dithering_fragment>\n' + HALFTONE);
   };
   return m;
@@ -69,11 +73,14 @@ function inked(color) {
 // Outlines: a slightly fattened copy of each shape, drawn inside out in solid ink.
 const outlineMat = new THREE.MeshBasicMaterial({ color: INK, side: THREE.BackSide });
 outlineMat.onBeforeCompile = s => {
-  s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = position + normal * .03;');
+  s.vertexShader = s.vertexShader.replace('#include <begin_vertex>', 'vec3 transformed = position + normal * .022;');
 };
-const flat = color => new THREE.MeshBasicMaterial({ color, depthWrite: false, side: THREE.DoubleSide });
+// Flat ink for marks. Move targets are drawn over everything, so a piece standing in
+// front never hides where you can go; square frames stay under the pieces.
+const flat = (color, onTop = false, opacity = 1) => new THREE.MeshBasicMaterial({ color, depthWrite: false, depthTest: !onTop, transparent: true, opacity, side: THREE.DoubleSide });
 
-const MAT = { w: inked('#f6f3ec'), b: inked('#6b675e'), light: inked('#ffffff'), dark: inked('#8e8a81'), slab: inked('#e4e0d6') };
+// White's pieces are bare paper; Black's are a field of dots. Both throw solid black shade.
+const MAT = { w: inked(0, true), b: inked(.42, true), light: inked(0), dark: inked(.3), slab: inked(0) };
 
 // ---- Pieces, turned on a lathe like real ones ----
 const lathe = pts => new THREE.LatheGeometry(pts.map(([r, y]) => new THREE.Vector2(r, y)), 40);
@@ -112,10 +119,11 @@ const geoCache = {};
 function makePiece(code) {
   const group = new THREE.Group(), body = new THREE.Group();
   group.add(body);
-  body.scale.setScalar(1.18);
+  body.scale.setScalar(1.08);
   for (const g of (geoCache[code[1]] ??= SHAPES[code[1]]())) {
     const mesh = new THREE.Mesh(g, MAT[code[0]]);
-    mesh.castShadow = mesh.receiveShadow = true;
+    // Pieces throw shadows on the board but not on each other, which keeps their shading clean.
+    mesh.castShadow = true;
     body.add(mesh, new THREE.Mesh(outlineOf(g), outlineMat));
   }
   // Knights look toward the other army, turned so their profile shows.
@@ -125,7 +133,7 @@ function makePiece(code) {
 }
 
 // ---- The board: a thick slab with 64 squares on top ----
-const slab = new THREE.Mesh(new THREE.BoxGeometry(8.5, .32, 8.5).translate(0, -.16, 0), MAT.slab);
+const slab = new THREE.Mesh(new THREE.BoxGeometry(8.5, .2, 8.5).translate(0, -.1, 0), MAT.slab);
 slab.receiveShadow = true;
 const slabLines = new THREE.LineSegments(new THREE.EdgesGeometry(slab.geometry), new THREE.LineBasicMaterial({ color: INK }));
 const rim = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.PlaneGeometry(8, 8).rotateX(-Math.PI / 2).translate(0, .003, 0)), new THREE.LineBasicMaterial({ color: INK }));
@@ -144,11 +152,24 @@ for (let i = 0; i < 64; i++) {
 const marks = new THREE.Group();
 scene.add(marks);
 function ring(i, inner, outer, color) {
-  const m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 40).rotateX(-Math.PI / 2), flat(color));
+  const m = new THREE.Mesh(new THREE.RingGeometry(inner, outer, 40).rotateX(-Math.PI / 2), flat(color, true));
   m.position.copy(at(i)).setY(.01);
   m.renderOrder = 2;
   marks.add(m);
 }
+// A frame just inside a square's edge.
+const v2 = pts => pts.map(([x, y]) => new THREE.Vector2(x, y));
+function frameOf(i, width, opacity = 1) {
+  const h = .5 - width, shape = new THREE.Shape(v2([[-.5, -.5], [.5, -.5], [.5, .5], [-.5, .5]]));
+  shape.holes.push(new THREE.Path(v2([[-h, -h], [-h, h], [h, h], [h, -h]])));
+  const m = new THREE.Mesh(new THREE.ShapeGeometry(shape).rotateX(-Math.PI / 2), flat(INK, false, opacity));
+  m.position.copy(at(i)).setY(.006);
+  m.renderOrder = 1;
+  return m;
+}
+// The square under the pointer, while it is your move.
+const hover = new THREE.Group();
+scene.add(hover);
 // ---- Camera: fixed, sitting behind White's pieces and looking down the board ----
 const SLOPE = Math.tan(THREE.MathUtils.degToRad(15)); // half of a 30° view
 function frame() {
@@ -159,7 +180,7 @@ function frame() {
   cell.value = (w < 600 ? 3.5 : 5) * renderer.getPixelRatio();
   // On a tall phone screen the view widens to keep 30° across, and looks down more steeply,
   // so the board stays big instead of the camera backing far away.
-  const tall = Math.min(1, aspect), slope = SLOPE / tall, tilt = .78 + (1 - tall) * .45;
+  const tall = Math.min(1, aspect), slope = SLOPE / tall, tilt = .9 + (1 - tall) * .35;
   camera.fov = THREE.MathUtils.radToDeg(2 * Math.atan(slope));
   // Back off until the whole board fits both across and up and down the screen.
   const far = Math.max(5.4 / slope, 5.2 / (slope * aspect));
@@ -241,8 +262,11 @@ function drawMarks() {
   if (/[+#]$/.test(last)) {
     for (const [sq, p] of pieces) if (p.code === st.turn + 'k') ring(sq, .36, .46, RED);
   }
+  // The last move: both of its squares framed, like a pencil box around them.
+  const lastUci = moves.at(-1);
+  if (lastUci) for (const sq of [index(lastUci), index(lastUci.slice(2))]) marks.add(frameOf(sq, .05, .75));
   if (selected === null) return;
-  ring(selected, .38, .46, INK);
+  marks.add(frameOf(selected, .09));
   for (const m of st.legal) {
     if (index(m) !== selected) continue;
     const to = index(m.slice(2));
@@ -321,6 +345,17 @@ renderer.domElement.addEventListener('pointerdown', e => {
   const own = options.find(sq => pieces.get(sq)?.code[0] === mine);
   selected = own !== undefined && own !== selected ? own : null;
   drawMarks();
+});
+
+// Frame the square under the pointer, and show a hand over anything you can pick or play to.
+renderer.domElement.addEventListener('pointermove', e => {
+  hover.clear();
+  const ready = st && !over && !thinking && st.turn === mine;
+  const options = ready ? under(e) : [];
+  const target = selected !== null && options.some(sq => st.legal.some(m => index(m) === selected && index(m.slice(2)) === sq));
+  const own = options.some(sq => pieces.get(sq)?.code[0] === mine);
+  if (options.length) hover.add(frameOf(options[0], .04, .45));
+  renderer.domElement.style.cursor = target || own ? 'pointer' : '';
 });
 
 // ---- Loop ----
