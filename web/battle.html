@@ -5,15 +5,26 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Stardust: Battle Board</title>
   <meta name="robots" content="noindex">
-  <meta name="theme-color" content="#f2eee3">
+  <meta name="theme-color" content="#1a140e">
   <link rel="icon" type="image/png" href="/favicon.png">
   <style>
-    html, body { margin: 0; height: 100%; background: #f2eee3; overflow: hidden; }
-    canvas { display: block; position: fixed; inset: 0; }
+    html, body { margin: 0; height: 100%; background: #2a221a; overflow: hidden; }
+    canvas { display: block; position: fixed; inset: 0; touch-action: none; }
+    .plate {
+      position: fixed; z-index: 1; font: italic 17px/1 Georgia, 'Times New Roman', serif; letter-spacing: .04em;
+      color: #171513; background: #f2eee3; border: 2px solid #171513; border-radius: 3px;
+      box-shadow: 3px 3px 0 #171513; padding: 9px 16px 10px;
+    }
+    #status { left: 50%; bottom: 18px; transform: translateX(-50%); white-space: nowrap; pointer-events: none; }
+    #status[hidden] { display: none; }
+    #sound { top: 16px; right: 16px; cursor: pointer; font-size: 14px; padding: 7px 12px 8px; }
+    #sound:active { transform: translate(2px, 2px); box-shadow: 1px 1px 0 #171513; }
   </style>
 </head>
 <body>
-  <canvas id="board" role="img" aria-label="Chess board in a stone room, seen from a fixed tilted view"></canvas>
+  <canvas id="board" role="img" aria-label="Chess board in a torch-lit stone room, seen from a fixed tilted view. Click a piece, then a square to move it."></canvas>
+  <div id="status" class="plate" role="status" aria-live="polite"></div>
+  <button id="sound" class="plate" type="button" aria-pressed="true">Sound on</button>
   <script src="/battle.js"></script>
 </body>
 </html>
