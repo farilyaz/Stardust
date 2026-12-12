@@ -1,12 +1,14 @@
 use stardust::arena::{self, Arena, Limit, Spec, VersusOptions};
 use stardust::board::{Board, START_FEN};
 use stardust::eval::Evaluator;
+use stardust::game;
 use stardust::movegen::perft;
 use stardust::nnue::Network;
 use stardust::pruning::Pruning;
 use stardust::search::{Limits, Searcher};
 use stardust::selfplay::{self, DataOptions, MatchOptions, Player, Tally};
 use stardust::train;
+use stardust::worth::Worth;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -228,6 +230,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             report(&t, options.elo0, options.elo1);
             Ok(())
         }
+        "epd" => run_epd(cmd, &o),
         _ => Err(format!("unknown command {cmd}\n{USAGE}")),
     }
 }
@@ -261,6 +264,100 @@ fn run_perft(args: &[String]) -> CliResult {
     }
     let secs = start.elapsed().as_secs_f64();
     println!("\n{total} nodes in {secs:.3}s ({:.0} Mnps)", total as f64 / secs / 1e6);
+    Ok(())
+}
+
+fn run_epd(_cmd: &str, o: &Options) -> CliResult {
+    let file = o.text("file", "");
+    if file.is_empty() {
+        return Err("file is required".into());
+    }
+    let movetime: u64 = o.get("movetime", 1000)?;
+    let threads: usize = o.get("threads", 1)?;
+    let worth_file = o.text("worth", "");
+    let worth_model =
+        if !worth_file.is_empty() { Some(Arc::new(Worth::load(&worth_file)?)) } else { None };
+
+    let content = std::fs::read_to_string(&file).map_err(|e| format!("cannot read {file}: {e}"))?;
+    let lines = content.lines();
+    let mut solved = 0usize;
+    let mut total = 0usize;
+
+    let evaluator = Evaluator::builtin();
+
+    for line in lines {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        // FEN is first 6 tokens
+        if tokens.len() < 6 {
+            println!("skipping line with fewer than 6 tokens");
+            continue;
+        }
+        let fen = tokens[..6].join(" ");
+        let ops = &tokens[6..];
+        let board = Board::from_fen(&fen)?;
+
+// Parse operations: bm <move>
+        let mut ep_bm: Option<String> = None;
+        let mut i = 0;
+        while i + 1 < ops.len() {
+            let key = ops[i];
+            let value = ops[i + 1];
+            if key == "bm" {
+                ep_bm = Some(value.to_string());
+            }
+            i += 2;
+        }
+
+        // Set up searcher
+        let mut searcher = Searcher::new(64, evaluator.clone());
+        searcher.set_threads(threads);
+        if let Some(ref w) = worth_model {
+            searcher.worth = Some(w.clone());
+        }
+        let limits = Limits::movetime(movetime);
+
+        // Search
+        let report = searcher.search(&board, &[], limits, |_| {});
+
+        let best_move_uci = report.best.uci(board.chess960);
+        let best_move_san = game::san(&board, report.best);
+
+        // Check if best move matches bm
+        let mut passed = false;
+        if let Some(ref bm) = ep_bm {
+            // Compare SAN
+            if best_move_san == *bm {
+                passed = true;
+            } else {
+                // Try UCI comparison as fallback
+                if best_move_uci == *bm {
+                    passed = true;
+                }
+            }
+        }
+
+        total += 1;
+        if passed {
+            solved += 1;
+        }
+
+        let status = if passed { "PASS" } else { "FAIL" };
+        println!(
+            "{}: {} (bm={}, found={}) [{}]",
+            total,
+            status,
+            ep_bm.as_deref().unwrap_or(""),
+            best_move_san,
+            best_move_uci
+        );
+    }
+
+    println!("\nsolved {solved} / {total}");
     Ok(())
 }
 
