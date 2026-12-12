@@ -4,6 +4,7 @@
   "installCommand": "",
   "buildCommand": "",
   "outputDirectory": "web",
+  "rewrites": [{ "source": "/bc", "destination": "/bc/index.html" }],
   "headers": [
     {
       "source": "/(.*)",

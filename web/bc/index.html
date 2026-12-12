@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#101010">
+  <meta name="robots" content="noindex">
+  <title>Battle Chess</title>
+  <link rel="preconnect" href="https://cors.archive.org" crossorigin>
+  <link rel="preconnect" href="https://emularity-bios.ux-b.archive.org" crossorigin>
+  <link rel="preload" as="script" href="https://emularity-engine.ux-b.archive.org/pce-macplus.js.gz">
+  <script defer src="https://archive.org/services/emularity/engine/browserfs.min.js"></script>
+  <script defer src="https://emularity-config.ux-b.archive.org/loader.js"></script>
+  <script type="module" src="/bc/player.js"></script>
+  <style>
+    :root { color-scheme: dark; font: 14px system-ui, sans-serif; background: #101010 }
+    body { margin: 0; height: 100vh; height: 100dvh; display: grid; grid-template-rows: 1fr; overflow: hidden }
+    .source { position: absolute; z-index: 1; top: max(6px, env(safe-area-inset-top)); right: max(10px, env(safe-area-inset-right));
+      padding: 8px 12px; border: 1px solid #555; border-radius: 100px; background: #161616; color: #ddd;
+      text-decoration: none; font-size: .85rem }
+    .source:hover, .source:focus-visible { border-color: #ddd; color: white }
+    main { min-height: 0; padding-top: max(48px, calc(env(safe-area-inset-top) + 44px)); display: grid; place-items: center }
+    #screen { grid-area: 1 / 1; position: relative; background: #000; overflow: hidden }
+    canvas { display: block; width: min(100vw, (100vh - 48px) * 512 / 342) !important;
+      width: min(100vw, (100dvh - max(48px, calc(env(safe-area-inset-top) + 44px))) * 512 / 342) !important;
+      height: auto !important; touch-action: none; image-rendering: pixelated }
+    canvas:focus { outline: none }
+    .emularity-splash-screen, [hidden] { display: none !important }
+    #status { position: absolute; inset: 0; background: #000 }
+    #status img { width: 100%; height: 100%; display: block; image-rendering: pixelated }
+    progress { position: absolute; bottom: 0; left: 0; width: 100%; height: 3px; border: 0; accent-color: #eee }
+    progress::-webkit-progress-bar { background: #4a4a4a }
+    progress::-webkit-progress-value { background: #eee }
+    #error { z-index: 1; grid-area: 1 / 1; text-align: center; padding: 1rem; background: #161616 }
+    #error a { color: inherit }
+  </style>
+</head>
+<body>
+  <a class="source" href="https://archive.org/details/BattleChessMacintosh" target="_blank" rel="noopener">Internet Archive ↗</a>
+  <main>
+    <div id="screen">
+      <canvas id="canvas" width="512" height="342" tabindex="0" aria-label="Battle Chess on Macintosh"></canvas>
+      <div id="status">
+        <img src="https://archive.org/serve/BattleChessMacintosh/00_coverscreenshot.png" alt="" fetchpriority="high">
+        <progress aria-label="Starting Battle Chess" max="5" value="0"></progress>
+      </div>
+    </div>
+    <div id="error" role="alert" hidden>Couldn’t start the game. <a href="/bc">Retry</a></div>
+  </main>
+</body>
+</html>

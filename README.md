@@ -43,6 +43,7 @@ Open <http://localhost:8080>. For a chess GUI, run `cargo build --release` and a
 
 - [AGENTS.md](AGENTS.md): a map of the code
 - [TRAINING.md](TRAINING.md): train networks on Kaggle for free
+- [ROADMAP.md](ROADMAP.md): the checklist toward 3600+ and full-strength Stockfish
 - [PAPER.md](PAPER.md): the research and results
 
 ## License

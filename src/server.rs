@@ -101,6 +101,12 @@ fn handle(mut stream: TcpStream, engine: &Engine) -> std::io::Result<()> {
 fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
     match (method, path) {
         ("GET", "/") => ok("text/html; charset=utf-8", include_str!("../web/index.html")),
+        ("GET", "/bc" | "/bc/" | "/bc/index.html") => {
+            ok("text/html; charset=utf-8", include_str!("../web/bc/index.html"))
+        }
+        ("GET", "/bc/player.js") => {
+            ok("text/javascript; charset=utf-8", include_str!("../web/bc/player.js"))
+        }
         ("GET", "/style.css") => ok("text/css; charset=utf-8", include_str!("../web/style.css")),
         ("GET", "/app.js") => ok("text/javascript; charset=utf-8", include_str!("../web/app.js")),
         ("GET", "/arena.js") => {
