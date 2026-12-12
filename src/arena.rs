@@ -3,7 +3,7 @@
 use crate::board::{Board, START_FEN};
 use crate::eval::Evaluator;
 use crate::game;
-use crate::search::{mate_in, Limits, Searcher};
+use crate::search::{mate_in, Limits, Searcher, DEFAULT_MOVE_OVERHEAD_MS};
 use crate::selfplay::{random_opening, Tally};
 use crate::types::*;
 use std::io::{BufRead, BufReader, Write};
@@ -191,7 +191,12 @@ impl Player {
                         ..Default::default()
                     },
                     Limit::Nodes(n) => Limits { nodes: Some(n), ..Default::default() },
-                    Limit::Clock(_, inc) => Limits::clock(g.clocks[g.board.stm.idx()], inc, None),
+                    Limit::Clock(_, inc) => Limits::clock(
+                        g.clocks[g.board.stm.idx()],
+                        inc,
+                        None,
+                        DEFAULT_MOVE_OVERHEAD_MS,
+                    ),
                 };
                 let r = s.search(&g.board, &g.keys, limits, |_| {});
                 Ok((r.best, Some(Score::from_search(r.score))))

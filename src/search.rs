@@ -25,6 +25,9 @@ const CORRECTION_MAX: i32 = 64 * 32;
 /// Correction tables: pawns, each side's other pieces, and the last two moves.
 const CORRECTIONS: usize = 4;
 
+/// Time kept in reserve per move, so lag does not cause a forfeit on time.
+pub const DEFAULT_MOVE_OVERHEAD_MS: u64 = 30;
+
 #[derive(Clone, Debug, Default)]
 pub struct Limits {
     pub depth: Option<i32>,
@@ -39,8 +42,8 @@ impl Limits {
         let t = Some(Duration::from_millis(ms.max(1)));
         Limits { soft: t, hard: t, ..Default::default() }
     }
-    pub fn clock(time_ms: u64, inc_ms: u64, moves_to_go: Option<u64>) -> Self {
-        let time = time_ms.saturating_sub(30).max(1);
+    pub fn clock(time_ms: u64, inc_ms: u64, moves_to_go: Option<u64>, overhead_ms: u64) -> Self {
+        let time = time_ms.saturating_sub(overhead_ms).max(1);
         let soft = time / moves_to_go.unwrap_or(25).clamp(2, 40) + inc_ms * 7 / 10;
         let hard = (soft * 3).min(time * 2 / 5).max(1);
         Limits {

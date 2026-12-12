@@ -1,6 +1,7 @@
 use stardust::board::Board;
 use stardust::eval::Evaluator;
 use stardust::search::{mate_in, Limits, Report, Searcher};
+use std::time::Duration;
 
 fn go(fen: &str, depth: i32) -> (Board, Report) {
     let board = Board::from_fen(fen).unwrap();
@@ -41,6 +42,21 @@ fn sees_repetition_as_a_draw() {
     assert_eq!(s.search(&board, &history, limits.clone(), |_| {}).score, 0);
     s.clear();
     assert!(s.search(&board, &[], limits, |_| {}).score > 300);
+}
+
+#[test]
+fn clock_respects_move_overhead() {
+    // Default overhead (30 ms) is the historic behaviour.
+    let standard = Limits::clock(2000, 0, None, 30);
+    assert_eq!(standard.hard, Some(Duration::from_millis(234)));
+    // A larger reserve leaves less time to search with.
+    let reserved = Limits::clock(2000, 0, None, 500);
+    assert!(reserved.soft < standard.soft && reserved.hard < standard.hard);
+    // No reserve uses the full clock.
+    let unreserved = Limits::clock(2000, 0, None, 0);
+    assert!(unreserved.hard > standard.hard);
+    // An overhead beyond the remaining time still yields a minimal budget.
+    assert_eq!(Limits::clock(100, 0, None, 5000).hard, Some(Duration::from_millis(1)));
 }
 
 #[test]

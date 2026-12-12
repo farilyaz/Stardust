@@ -3,7 +3,7 @@ use crate::board::Board;
 use crate::eval::Evaluator;
 use crate::nnue::Network;
 use crate::pruning::Pruning;
-use crate::search::{mate_in, Limits, Report, Searcher};
+use crate::search::{mate_in, Limits, Report, Searcher, DEFAULT_MOVE_OVERHEAD_MS};
 use crate::types::Color;
 use std::io::{BufRead, Write};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -44,6 +44,7 @@ struct Uci {
     board: Board,
     keys: Vec<u64>,
     chess960: bool,
+    move_overhead: u64,
     searcher: Arc<Mutex<Searcher>>,
     stop: Arc<AtomicBool>,
     ponder: Arc<AtomicBool>,
@@ -56,6 +57,7 @@ pub fn run() {
         board: Board::startpos(),
         keys: Vec::new(),
         chess960: false,
+        move_overhead: DEFAULT_MOVE_OVERHEAD_MS,
         stop: searcher.stop.clone(),
         ponder: searcher.ponder.clone(),
         searcher: Arc::new(Mutex::new(searcher)),
@@ -70,6 +72,7 @@ pub fn run() {
                 say("id author farilyaz");
                 say("option name Hash type spin default 256 min 1 max 65536");
                 say("option name Threads type spin default 1 min 1 max 256");
+                say("option name Move Overhead type spin default 30 min 0 max 5000");
                 say("option name Ponder type check default false");
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
@@ -125,6 +128,13 @@ impl Uci {
                 .parse()
                 .map_err(|_| "bad thread count".to_string())
                 .map(|n: usize| s.set_threads(n.clamp(1, 256))),
+            "move overhead" => match value.parse::<u64>() {
+                Ok(ms) => {
+                    self.move_overhead = ms.min(5000);
+                    Ok(())
+                }
+                Err(_) => Err("bad move overhead".to_string()),
+            },
             // The GUI decides when to ponder; nothing to change here.
             "ponder" => Ok(()),
             "uci_chess960" => {
@@ -197,7 +207,9 @@ impl Uci {
                 let t = Some(Duration::from_millis(ms.saturating_sub(5).max(1)));
                 Limits { soft: None, hard: t, ..Default::default() }
             }
-            (None, Some(t)) => Limits::clock(t, inc.unwrap_or(0), get("movestogo")),
+            (None, Some(t)) => {
+                Limits::clock(t, inc.unwrap_or(0), get("movestogo"), self.move_overhead)
+            }
             _ => Limits::default(),
         };
         limits.depth = get("depth").map(|d| d.min(100) as i32);
