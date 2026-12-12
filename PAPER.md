@@ -4,24 +4,39 @@
 
 ## Abstract
 
-Stardust is built from two learned models working together. The first is an evaluation network (NNUE, 1024 neurons per side) that scores a position and estimates its own error. The second is a small search-worthiness network that looks at every late move in the search tree and predicts whether it is worth searching deeply; it learns this by comparing the engine's real search trees with deeper reference searches of the same positions, then decides for each move to search it deeper, reduce it, or skip it. The goal is to beat Stockfish at its 3190 Elo setting and then enter the public rating lists.
+Stardust is built from two learned models working together.
 
-The work below led here. Alpha-beta engines spend most of their time deciding which moves not to look at closely. Those decisions are usually hand-written rules with hand-picked constants. We tried four ways to learn them in Stardust, a chess engine written from scratch in Rust. Three trained small networks to predict, decision by decision, whether a shortened or skipped move would have mattered. Their predictions improved on held-out data, yet none made the engine stronger at equal time, and the most aggressive lost 105 Elo. The fourth learned 26 weights inside the existing rules directly from game results, by playing nudged settings against their opposites. It gained **+43 ± 20 Elo** at equal time over the hand-written settings. Learning twelve more search limits the same way added **+91 ± 20**, and +62 ± 28 at four times the thinking time; three more for ProbCut and capture ordering added +26 ± 17. All are built in. The lesson so far: accuracy on individual pruning decisions is a poor stand-in for playing strength, and learning from the games themselves is what worked.
+- **The evaluation network** (NNUE) scores a position. It has 1024 neurons per side, 8 king buckets, 8 output buckets and squared clipped ReLU activations, and it has two outputs: the score and an estimate of its own error. It is trained only on positions that Stardust itself scored: positions from its own self-play games, and positions from human games on Lichess, each searched by Stardust. No other engine's evaluations are used.
+- **The search-worthiness network** decides, for one position at a time, whether more search could still find something the static score misses, such as a hidden sacrifice or defence. It is a small head on the evaluation network's accumulator, so it reads the position the way the evaluator does and costs almost nothing. It learns from positions searched deliberately deep: a position is worth searching when the deep score beats the static score by a wide margin. It starts out strict, only stopping pruning where it sees hidden resources, and is allowed to prune more as its data grows.
+
+Both run inside a principal variation search whose pruning settings are themselves learned from game results. The goal is to beat Stockfish at its 3190 Elo setting and then enter the public rating lists.
+
+The work below led here. Alpha-beta engines spend most of their time deciding which moves not to look at closely, usually with hand-written rules. Models that learned those decisions one at a time predicted better than the rules but never played better. Learning the rules' settings from game results did: it is the largest gain so far and is built in. A per-move network that set each move's depth also lost, which led to the position-level design above.
+
+## Architecture
+
+| Part | What it does |
+|---|---|
+| Evaluation network | 1024-wide NNUE, king and output buckets, score plus predicted error |
+| Search-worthiness network | Head on the evaluator's accumulator: worth searching deeper, yes or no |
+| Search | Principal variation search, shared hash table, several threads (Lazy SMP) |
+| Learned search settings | 41 weights for reductions, skips, null move, ProbCut and quiescence, learned from games |
+| Correction history | Corrects the static score by pawn structure, each side's pieces and the last two moves |
+| Hindsight reductions | Adjusts depth after the fact when a reduced move's position turns out quieter or sharper than expected |
+| Endgames | Syzygy tablebases |
+| Training data | Stardust self-play, and Lichess human games scored by Stardust |
+| Training | Kaggle: CPU notebooks make data and labels, a GPU notebook trains the evaluator |
 
 ## Status and next steps
 
-- [x] Learned decision models for reductions and skips, tested at equal time (no gain)
-- [x] Pruning weights learned from game results (+43 ± 20, shipped)
-- [x] Learn twelve more search settings the same way (+91 ± 20, shipped)
-- [x] Learn ProbCut and capture-history weighting too (+23 ± 18 and +26 ± 17, shipped)
-- [ ] Repeat the key matches at 1000 ms per move
-- [ ] Measured search trees for real positions, to replace the illustration in Figure 1
-- [ ] Targeted verification of the leading root move, as proposed in section 6
-- [x] 1024-wide evaluation network trained (held-out loss 0.00488; the 512 network it replaces, archived in `nets/archive/`, had 0.00464 after far more training)
-- [ ] Train the 1024 network further until it beats the 512 network
-- [x] Per-move ranker trained on 12.8M labelled moves: −149 and −130 Elo in check matches; letting it search likely moves deeper tripled the tree (section 8)
-- [ ] Position-level search-worthiness model: deep-search labels, strict pruning veto (section 8; labelling on Kaggle)
-- [ ] The full stack (1024 network + search-worthiness network) against Stockfish at 3190
+- [x] Learned decision models for reductions and skips (no gain at equal time)
+- [x] Pruning and search settings learned from game results (shipped)
+- [x] 1024-wide evaluation network trained
+- [ ] Train the 1024 network until it beats the archived 512 network
+- [x] Per-move ranker (lost; replaced, section 8)
+- [ ] Position-level search-worthiness network: deep-search labels, strict pruning veto (section 8)
+- [ ] Grow the data toward a billion positions: self-play plus Lichess games scored by Stardust
+- [ ] The full stack against Stockfish at 3190
 - [ ] Release 1.0.0 for CCRL and CEGT
 
 ## 1. What makes a branch worth searching?
@@ -36,7 +51,7 @@ Selective depth and the risks of forward pruning have a long history in chess, a
 
 ## 2. The engine
 
-Stardust has legal move generation, principal variation search with a shared transposition table, several threads, an incrementally updated neural evaluator (NNUE), and the search-worthiness network of section 8. The evaluator returns a score and an estimate of its own error, and pruning margins widen when that error is large. The network is trained only on Stardust's own games. [Evaluator](src/nnue.rs) · [Search](src/search.rs)
+Stardust has legal move generation, principal variation search with a shared transposition table, several threads, an incrementally updated neural evaluator (NNUE), and the search-worthiness network of section 8. The evaluator returns a score and an estimate of its own error, and pruning margins widen when that error is large. Its training positions are all scored by Stardust: self-play games, and human games from the Lichess database searched by Stardust (`score-games`). The static score is corrected by four history tables (pawn structure, each side's other pieces, and the last two moves), and a reduced move's depth is adjusted in hindsight once its own static score is known. [Evaluator](src/nnue.rs) · [Search](src/search.rs)
 
 Late moves are shortened by a reduction formula, and at low depth they can be skipped outright by five rules: a move-count limit, a futility margin, a history threshold, an exchange threshold and a check on positions far above or below the bounds. Null-move pruning, singular extensions and quiescence add their own limits. Every one of these has constants that are normally chosen by hand.
 
@@ -173,7 +188,7 @@ More threads or a faster network multiply nodes by 10 to 60, worth 3 to 6 plies.
 
 **A position-level model.** The design that replaced it asks one strict question per position: does a deliberately deep search find much more here than the static score? Self-play positions are each searched to depth 16 from an empty table (`gen-worth`); a position is *worthy* when the deep score beats the static score by 100 centipawns. That is exactly the case where pruning on the static score throws away a sacrifice or a hidden defence. The model is a small head (2 × 1024 → 8 → 1) on the evaluation network's frozen accumulator, so it reads the position as the evaluator does and costs one tiny layer. Its threshold is set to catch 90% of worthy positions, and at first it may only veto pruning, never add any. As data grows, it can be allowed to prune more in positions it calls dead.
 
-**Status.** The per-move network ships built in once `nets/stardust.rank` exists, and only after it wins a match. Two simpler variants, probability depth (−log2 p plies per move, from shogi) and root culling (beam search at the root), were built and removed to keep the engine to these two models.
+**Where it runs.** At a node that is not on the principal variation, not in check, no deeper than 8 plies and whose static score is at or below alpha, the search would normally consider pruning. It first asks the network. If the position is worthy, none of the pruning rules may cut there, so a sacrifice the static score cannot see is still searched. The per-move ranker remains in the code as an option (`RankerFile`) but is not part of the stack.
 
 ## 9. Ideas from other games
 
@@ -208,4 +223,4 @@ A second idea: rather than ranking moves, judge positions. A network reads the b
 | Gap between static score and depth-6 search | 0.724 |
 | New network on the 768 piece-square inputs, plus both signals above | 0.824 |
 
-The new network adds nothing: the evaluation network's error output, trained on 140 million positions, already predicts where search changes its mind about as well as anything we trained here, and its top fifth of positions holds 46% of all swings. Two conclusions. The signal exists and is strong, so the idea is sound. But the cheapest way to use it is the output the engine already computes at every node: spending more depth where predicted error is high and less where it is low, which today only adjusts a few pruning margins. This is why the search-worthiness network (section 8) works per move inside the tree, where it can see the search itself, rather than per position. Another option is a third output of the evaluation network on Kaggle-scale data, labelled by search swings rather than by evaluation error.
+The new network adds nothing: the evaluation network's error output, trained on 140 million positions, already predicts where search changes its mind about as well as anything we trained here, and its top fifth of positions holds 46% of all swings. Two conclusions. The signal exists and is strong, so the idea is sound. But the cheapest way to use it is the output the engine already computes at every node: spending more depth where predicted error is high and less where it is low, which today only adjusts a few pruning margins. The position-level network of section 8 takes the second route: rather than a depth-6 swing, its label is whether a deliberately deep search (depth 16) finds much more than the static score, and it reads the evaluator's own accumulator, so it starts from everything the error output knows.
