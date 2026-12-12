@@ -1,17 +1,18 @@
 #!/bin/sh
-# Quick strength check of the stack on all cores: fast games, stopping as soon as
-# the SPRT decides (wide bounds, so it settles in minutes, not hours).
+# Strength check of the stack on all cores, stopping as soon as the SPRT decides
+# (wide bounds). Games are slow by default, 60 seconds plus 0.6 a move, the time
+# control Stockfish's Elo setting is calibrated at: long-game strength comes first.
 #
 #   scripts/quick.sh                          # installed net vs the archived 512
 #   scripts/quick.sh new.nnue                 # a new evaluation network vs the 512
 #   scripts/quick.sh new.nnue new.worth       # with a search-worthiness model
 #   SF=3190 scripts/quick.sh new.nnue w.worth # against Stockfish at that Elo
 #
-# BASE=other.nnue picks another baseline; THREADS=4 limits the cores; MS=50
-# changes the time per move (default 20, or 200 against Stockfish, whose Elo
-# setting plays far below its rating in very fast games).
+# BASE=other.nnue picks another baseline; THREADS=4 limits the cores; TC=10+0.1
+# changes the clock; MS=20 plays a fixed time per move instead, for a fast screen
+# (never against Stockfish: its Elo setting plays far below 3190 in fast games).
 set -e
-MS=${MS:-${SF:+200}}; MS=${MS:-20}
+if [ -n "$MS" ]; then LIMIT="--movetime $MS"; else LIMIT="--tc ${TC:-60+0.6}"; fi
 cd "$(dirname "$0")/.."
 NET=$(realpath "${1:-nets/stardust.nnue}")
 WORTH=${2:+$(realpath "$2")}
@@ -27,5 +28,5 @@ fi
 echo "A: stardust $A"
 echo "B: $B_BIN $B"
 ./target/release/stardust versus --a ./target/release/stardust --a-options "$A" \
-  --b "$B_BIN" --b-options "$B" --movetime "$MS" --pairs 2000 \
+  --b "$B_BIN" --b-options "$B" $LIMIT --pairs 2000 \
   --threads "$THREADS" --elo0 -10 --elo1 10 --seed "$(date +%s)"
