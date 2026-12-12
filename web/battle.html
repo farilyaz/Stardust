@@ -5,20 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <title>Stardust: Battle Board</title>
   <meta name="robots" content="noindex">
-  <meta name="theme-color" content="#000000">
-  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#f2eee3">
   <link rel="icon" type="image/png" href="/favicon.png">
   <style>
-    html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
-    body { display: grid; place-items: center; }
-    canvas { display: block; }
-    #sky { position: fixed; inset: 0; width: 100vw; height: 100vh; }
-    #board { position: relative; }
+    html, body { margin: 0; height: 100%; background: #f2eee3; overflow: hidden; }
+    canvas { display: block; position: fixed; inset: 0; }
   </style>
 </head>
 <body>
-  <canvas id="sky" aria-hidden="true"></canvas>
-  <canvas id="board" role="img" aria-label="Chess board seen from a fixed tilted view"></canvas>
+  <canvas id="board" role="img" aria-label="Chess board in a stone room, seen from a fixed tilted view"></canvas>
   <script src="/battle.js"></script>
 </body>
 </html>
