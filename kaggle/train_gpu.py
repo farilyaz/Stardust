@@ -319,6 +319,11 @@ def main():
     dev = "cuda" if torch.cuda.is_available() else "cpu"
     print(f"device {dev}", flush=True)
 
+    # A T4 has 15 GiB: past about 4 GiB of positions (125M), read them from disk
+    # in chunks instead, so the data can grow to billions.
+    if not args.stream and sum(os.path.getsize(p) for p in args.data.split(",")) > 4 << 30:
+        args.stream = True
+        print("large data: streaming from disk", flush=True)
     parts = load(args.data.split(","), args.stream)
     total = sum(len(p) for p in parts)
     held = min(HELD_OUT, total // 40 + 1)
