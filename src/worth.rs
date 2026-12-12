@@ -102,8 +102,10 @@ impl Worth {
         let (hidden, k, threshold) = (u(0), u(4), g(8));
         let dead = if v2 { g(12) } else { -1.0 };
         let f: Vec<f32> = body[head..]
-            .chunks_exact(4)
-            .map(|b| f32::from_le_bytes(b.try_into().unwrap()))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes((&b[..]).try_into().unwrap()))
             .collect();
         let n = 2 * hidden;
         if hidden == 0 || k == 0 || k > 64 || f.len() != k * n + 2 * k + 1 {
@@ -145,8 +147,12 @@ impl Worth {
             return Err(short());
         }
         let (threshold, dead) = (g(at + 8), g(at + 12));
-        let f: Vec<f32> =
-            rest[8..].chunks_exact(4).map(|b| f32::from_le_bytes(b.try_into().unwrap())).collect();
+        let f: Vec<f32> = rest[8..]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| f32::from_le_bytes((&b[..]).try_into().unwrap()))
+            .collect();
         let inputs = 2 * ft.hidden;
         let size = l1 * inputs + l1 + l2 * l1 + l2 + l2 + 1;
         if l1 == 0 || l2 == 0 || l1 > MAX_LAYER || l2 > MAX_LAYER || f.len() != size {

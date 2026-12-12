@@ -230,7 +230,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             report(&t, options.elo0, options.elo1);
             Ok(())
         }
-        "epd" => run_epd(cmd, &o),
+        "epd" => run_epd(cmd, o),
         _ => Err(format!("unknown command {cmd}\n{USAGE}")),
     }
 }
@@ -301,7 +301,7 @@ fn run_epd(_cmd: &str, o: &Options) -> CliResult {
         let ops = &tokens[6..];
         let board = Board::from_fen(&fen)?;
 
-// Parse operations: bm <move>
+        // Parse operations: bm <move>
         let mut ep_bm: Option<String> = None;
         let mut i = 0;
         while i + 1 < ops.len() {

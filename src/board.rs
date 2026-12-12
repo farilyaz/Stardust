@@ -428,7 +428,7 @@ impl Board {
                 .find(|k| ours & self.pieces[k.idx()] != 0)
                 .expect("attacker has a kind");
             let sq = ours & self.pieces[kind.idx()];
-            occ ^= sq & sq.wrapping_neg();
+            occ ^= sq.isolate_lowest_one();
             if matches!(kind, Kind::Pawn | Kind::Bishop | Kind::Queen) {
                 attackers |= attacks::bishop(to, occ) & diagonal;
             }

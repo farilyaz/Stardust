@@ -297,7 +297,14 @@ fn for_each_chunk(
             if n < RECORD {
                 break;
             }
-            each(bytes[..n - n % RECORD].chunks_exact(RECORD).map(read_record).collect())?;
+            each(
+                bytes[..n - n % RECORD]
+                    .as_chunks::<RECORD>()
+                    .0
+                    .iter()
+                    .map(|b| read_record(&b[..]))
+                    .collect(),
+            )?;
         }
     }
     Ok(())
@@ -368,7 +375,8 @@ pub fn nnue_loss(net: &str, data: &str, count: usize, threads: usize) -> Result<
     if n == 0 {
         return Err("no positions".into());
     }
-    let test: Vec<Position> = bytes[..n * RECORD].chunks_exact(RECORD).map(read_record).collect();
+    let test: Vec<Position> =
+        bytes[..n * RECORD].as_chunks::<RECORD>().0.iter().map(|b| read_record(&b[..])).collect();
     let size = FloatNet::size(h, &kings);
     let (_, loss) = batch_gradient(&test, size, threads, |p, g| net.gradient(p, g));
     Ok(loss)

@@ -127,7 +127,8 @@ impl Network {
             return Err("network file has the wrong length".into());
         }
         let data = &data[start..];
-        let mut w = data[..shorts * 2].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]]));
+        let mut w =
+            data[..shorts * 2].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]]));
         let mut take = |n: usize| w.by_ref().take(n).collect::<Vec<i16>>();
         let feature_weights = take(rows * hidden);
         let feature_biases = take(hidden);
@@ -136,10 +137,8 @@ impl Network {
         if output_weights.iter().any(|w| w.abs() > 127) {
             return Err("network output weights are out of range".into());
         }
-        let output_biases = data[shorts * 2..]
-            .chunks_exact(4)
-            .map(|b| i32::from_le_bytes(b.try_into().unwrap()))
-            .collect();
+        let output_biases =
+            data[shorts * 2..].as_chunks::<4>().0.iter().map(|b| i32::from_le_bytes(*b)).collect();
         Ok(Network {
             hidden,
             kings,
