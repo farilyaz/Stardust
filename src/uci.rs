@@ -52,7 +52,7 @@ struct Uci {
 }
 
 pub fn run() {
-    let searcher = Searcher::new(64, Evaluator::builtin());
+    let searcher = Searcher::new(256, Evaluator::builtin());
     let mut uci = Uci {
         board: Board::startpos(),
         keys: Vec::new(),
@@ -69,7 +69,7 @@ pub fn run() {
             "uci" => {
                 say(concat!("id name Stardust ", env!("CARGO_PKG_VERSION")));
                 say("id author farilyaz");
-                say("option name Hash type spin default 64 min 1 max 65536");
+                say("option name Hash type spin default 256 min 1 max 65536");
                 say("option name Threads type spin default 1 min 1 max 256");
                 say("option name Ponder type check default false");
                 say("option name UCI_Chess960 type check default false");
