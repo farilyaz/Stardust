@@ -76,6 +76,7 @@ pub fn run() {
                 say("option name WorthFile type string default <empty>");
                 say("option name PruningFile type string default <empty>");
                 say("option name SyzygyPath type string default <empty>");
+                say("option name Clear Hash type button");
                 say("uciok");
             }
             "isready" => say("readyok"),
@@ -127,6 +128,10 @@ impl Uci {
                 .map(|n: usize| s.set_threads(n.clamp(1, 256))),
             // The GUI decides when to ponder; nothing to change here.
             "ponder" => Ok(()),
+            "clear hash" => {
+                s.clear();
+                Ok(())
+            }
             "uci_chess960" => {
                 self.chess960 = value == "true";
                 Ok(())
