@@ -7,6 +7,8 @@
   --sq: calc(var(--size) / 8);
   /* One board pixel: a sixteenth of a square, on whole screen pixels. */
   --px: max(4px, round(down, calc(var(--sq) / 16), 1px));
+  /* Last-move frame: half a board pixel. */
+  --frame: max(2px, round(down, calc(var(--px) / 2), 1px));
   /* Corners cut by one 2px step, like a sprite's. */
   --notch: polygon(0 2px, 2px 2px, 2px 0, calc(100% - 2px) 0, calc(100% - 2px) 2px, 100% 2px, 100% calc(100% - 2px), calc(100% - 2px) calc(100% - 2px), calc(100% - 2px) 100%, 2px 100%, 2px calc(100% - 2px), 0 calc(100% - 2px));
   --notch2: polygon(0 4px, 2px 4px, 2px 2px, 4px 2px, 4px 0, calc(100% - 4px) 0, calc(100% - 4px) 2px, calc(100% - 2px) 2px, calc(100% - 2px) 4px, 100% 4px, 100% calc(100% - 4px), calc(100% - 2px) calc(100% - 4px), calc(100% - 2px) calc(100% - 2px), calc(100% - 4px) calc(100% - 2px), calc(100% - 4px) 100%, 4px 100%, 4px calc(100% - 2px), 2px calc(100% - 2px), 2px calc(100% - 4px), 0 calc(100% - 4px));
@@ -30,8 +32,19 @@
 [data-theme=walnut] { --paper: #f0dfc0; --ink: #5a3418; }
 [data-theme=ocean] { --paper: #e2ebf2; --ink: #1f4470; }
 [data-theme=rose] { --paper: #f4e3e0; --ink: #7a2434; }
+/* Space, the default: cream paper and dark squares of deep indigo night with
+   pixel stars. The stars are drawn once across the whole board, so every
+   dark square shows a different patch of sky. */
+[data-theme=space] { --paper: #efe9da; --ink: #232050; --star: #efe9da;
+  --sky: conic-gradient(from 270deg at var(--px) var(--px), var(--star) 0 25%, #0000 0) calc(3 * var(--px)) calc(5 * var(--px)) / calc(13 * var(--px)) calc(11 * var(--px)),
+    conic-gradient(from 270deg at var(--px) var(--px), #9d95e8 0 25%, #0000 0) calc(9 * var(--px)) calc(2 * var(--px)) / calc(7 * var(--px)) calc(9 * var(--px)),
+    conic-gradient(from 270deg at var(--px) var(--px), #3d3884 0 25%, #0000 0) calc(2 * var(--px)) 0 / calc(5 * var(--px)) calc(6 * var(--px)),
+    #232050; }
 [data-theme]:not([data-theme=dither]) { --light: var(--paper); --dark: var(--ink); --mark: var(--ink);
   --dark-fill: repeating-conic-gradient(var(--ink) 0 25%, var(--paper) 0 50%) 0 0 / calc(2 * var(--px)) calc(2 * var(--px)); }
+[data-theme=space]:not([data-theme=dither]) { --dark-fill: var(--sky); --mark: #7d70e6; }
+[data-theme=space] .board { background: var(--sky); }
+[data-theme=space] .sq.dark { background: none; }
 /* The same, in soft greys. */
 [data-theme=dither] { --light: #dcd8cc; --dark: #85817a; --mark: #151513;
   --light-fill: conic-gradient(from 90deg at var(--px) var(--px), #c9c5b8 0 25%, #0000 0) 0 0 / calc(2 * var(--px)) calc(2 * var(--px)), #dcd8cc;
@@ -118,11 +131,10 @@ main { width: max-content; min-height: calc(100vh - var(--header)); margin: 0 au
 #marks { z-index: 1; }
 .sq { position: absolute; width: 12.5%; height: 12.5%; background: var(--light-fill, var(--light)); }
 .sq.dark { background: var(--dark-fill, var(--dark)); }
-.sq.last::before, .sq.sel::before, .sq.pre::before { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 var(--px) var(--mark); }
-.sq.sel::before { box-shadow: inset 0 0 0 calc(2 * var(--px)) var(--mark); }
-.sq.pre::before { content: ""; position: absolute; inset: 0; background: repeating-conic-gradient(color-mix(in srgb, var(--mark) 80%, transparent) 0 25%, color-mix(in srgb, var(--mark) 40%, transparent) 0 50%) 0 0 / 8px 8px; }
-.sq.sel::before { background: color-mix(in srgb, var(--mark) 70%, transparent); box-shadow: inset 0 0 0 3px color-mix(in srgb, var(--mark) 100%, #000 20%); }
-.sq.pre::before { box-shadow: inset 0 0 0 var(--px) var(--mark); background: repeating-conic-gradient(var(--mark) 0 25%, #0000 0 50%) 0 0 / calc(2 * var(--px)) calc(2 * var(--px)); opacity: .6; }
+/* Move marks are thin pixel frames: half a board pixel for the last move, one for a selection. */
+.sq.last::before, .sq.sel::before, .sq.pre::before { content: ""; position: absolute; inset: 0; box-shadow: inset 0 0 0 var(--frame) var(--mark); }
+.sq.sel::before { box-shadow: inset 0 0 0 var(--px) var(--mark); }
+.sq.pre::before { background: repeating-conic-gradient(var(--mark) 0 25%, #0000 0 50%) 0 0 / calc(2 * var(--px)) calc(2 * var(--px)); opacity: .6; }
 .sq.check::before { content: ""; position: absolute; inset: 0; background: radial-gradient(circle, #ff3a2e 0 22%, #ff3a2eb0 22% 36%, #ff3a2e60 36% 52%, #ff3a2e26 52% 68%, #0000 68%); }
 .sq.dot::after { content: ""; position: absolute; inset: 38%; background: rgba(0, 0, 0, .22); clip-path: var(--notch); }
 .sq.ring::after { content: ""; position: absolute; inset: 0; background:
