@@ -102,7 +102,7 @@ impl Pruning {
     pub fn futility(&self, depth: i32, uncertainty: i32) -> i32 {
         let w = &self.0;
         let margin = 90.0 + 15.0 * w[16] + (90.0 + 12.0 * w[17]) * depth as f32;
-        (margin + uncertainty as f32 * (1.0 + 0.3 * w[18])) as i32
+        (margin + 0.5 * uncertainty as f32 * (1.0 + 0.3 * w[18])) as i32
     }
 
     /// Quiet moves with a worse history than this are skipped.
@@ -120,12 +120,12 @@ impl Pruning {
     pub fn winning(&self, depth: i32, uncertainty: i32) -> i32 {
         let w = &self.0;
         let margin = (75.0 + 9.0 * w[21]) * depth as f32;
-        (margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
+        (margin + 0.5 * uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
     }
 
     /// A position this far below alpha only has its captures searched.
     pub fn losing(&self, depth: i32, uncertainty: i32) -> i32 {
-        (220.0 + 25.0 * self.0[23]) as i32 * depth + uncertainty
+        (220.0 + 25.0 * self.0[23]) as i32 * depth + uncertainty / 2
     }
 
     /// Reduction after passing the move.
@@ -192,12 +192,12 @@ mod tests {
         for depth in 1..12 {
             assert_eq!(p.move_count(depth, true), 3 + depth * depth);
             assert_eq!(p.move_count(depth, false), (3 + depth * depth) / 2);
-            assert_eq!(p.futility(depth, 30), 120 + 90 * depth);
+            assert_eq!(p.futility(depth, 30), 105 + 90 * depth);
             assert_eq!(p.history(depth), -5000 * depth);
             assert_eq!(p.exchange(depth, true), -50 * depth);
             assert_eq!(p.exchange(depth, false), -90 * depth);
-            assert_eq!(p.winning(depth, 31), 75 * depth + 15);
-            assert_eq!(p.losing(depth, 30), 220 * depth + 30);
+            assert_eq!(p.winning(depth, 31), 75 * depth + 7);
+            assert_eq!(p.losing(depth, 30), 220 * depth + 15);
             assert_eq!(p.null(depth), 3 + depth / 4);
             assert_eq!(p.singular(depth), (2 * depth, 20));
             assert_eq!(p.bonus(depth), (depth * depth * 16).min(1600));
