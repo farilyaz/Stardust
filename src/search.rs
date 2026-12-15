@@ -775,10 +775,10 @@ impl Searcher {
         cut_node: bool,
     ) -> i32 {
         self.pv[ply].clear();
+        // No check extension: extending every check let the tree explode in
+        // endgames with long checking sequences (Stockfish dropped its own).
+        // Checks are still never pruned or reduced by the move-count rules.
         let in_check = board.in_check();
-        if in_check {
-            depth += 1;
-        }
         self.node_depth[ply] = depth;
         if depth <= 0 {
             return self.quiesce(board, alpha, beta, ply);
