@@ -1198,7 +1198,7 @@ impl Searcher {
             } else {
                 let mut r = 0;
                 let good_see = quiet || board.see_ge(m, 0);
-                if depth >= 3 && index >= 2 && (quiet || !good_see) {
+                if depth >= 2 && index >= 1 && (quiet || !good_see) {
                     let ctx = Context {
                         depth,
                         index,
