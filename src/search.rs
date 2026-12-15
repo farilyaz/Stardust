@@ -1108,24 +1108,49 @@ impl Searcher {
                 && !worthy
                 && self.worth_mode != 6
             {
+                // Quiet moves are judged at the depth they would really be
+                // searched to after their late-move reduction (as Stockfish
+                // does), so late moves high in the tree can be pruned too.
+                let judged = if quiet {
+                    let ctx = Context {
+                        depth,
+                        index: index.max(1),
+                        pv: pv_node,
+                        cut_node,
+                        improving,
+                        quiet,
+                        gives_check,
+                        in_check,
+                        killer: killers.contains(&m),
+                        tt_move: !tt_move.is_none(),
+                        tt_capture: tt_move.is_capture(),
+                        good_see: true,
+                        history,
+                        margin: eval.score - alpha,
+                        uncertainty: eval.uncertainty,
+                    };
+                    (depth - self.pruning.reduction(&ctx).max(0)).max(1)
+                } else {
+                    depth
+                };
                 if quiet {
                     let count = self.pruning.move_count(depth, improving);
                     if self.pruning.reaches(depth, 2) && index as i32 > count {
                         continue;
                     }
-                    if self.pruning.reaches(depth, 2)
+                    if self.pruning.reaches(judged, 2)
                         && !pv_node
-                        && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha
+                        && eval.score + self.pruning.futility(judged, eval.uncertainty) <= alpha
                     {
                         continue;
                     }
                 }
-                if quiet && self.pruning.reaches(depth, 3) && history < self.pruning.history(depth)
+                if quiet && self.pruning.reaches(judged, 3) && history < self.pruning.history(depth)
                 {
                     continue;
                 }
-                let limit = self.pruning.exchange(depth, quiet);
-                if depth <= 6 && !board.see_ge(m, limit) {
+                let limit = self.pruning.exchange(judged, quiet);
+                if judged <= 6 && !board.see_ge(m, limit) {
                     continue;
                 }
             }
