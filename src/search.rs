@@ -1019,7 +1019,8 @@ impl Searcher {
                 && ply > 0
                 && board.has_pieces(board.stm)
             {
-                let r = self.pruning.null(depth) + ((eval.score - beta) / 200).min(3);
+                // Far above beta, pass with an even shallower search (as Stockfish does).
+                let r = self.pruning.null(depth) + ((eval.score - beta) / 160).min(6);
                 let mut next = *board;
                 next.make_null();
                 self.places[ply] = NO_PLACE;
