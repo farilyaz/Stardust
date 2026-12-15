@@ -1074,8 +1074,10 @@ impl Searcher {
                 }
             }
         }
+        // No hash move: this node was never searched well, so search it
+        // shallower first; cut nodes, likely refuted anyway, more so.
         if tt_move.is_none() && depth >= 5 && excluded.is_none() {
-            depth -= 1;
+            depth -= 1 + (cut_node && depth >= 8) as i32;
         }
 
         let moves = board.legal_moves();
