@@ -22,6 +22,26 @@ const PLACES: usize = 12 * 64;
 const NO_PLACE: usize = usize::MAX;
 const CORRECTION_SIZE: usize = 1 << 14;
 const CORRECTION_MAX: i32 = 64 * 32;
+/// Scales down an advantage that cannot usually be won: the side ahead has
+/// no pawns and less than a rook's worth of extra pieces (say bishop and
+/// knight against bishop, or rook against minor piece). Besides playing these
+/// endings right, a score near zero lets the search cut them quickly.
+fn drawish(board: &Board, score: i32) -> i32 {
+    let ahead = if score > 0 { board.stm } else { !board.stm };
+    if board.bb(ahead, Kind::Pawn) != 0 {
+        return score;
+    }
+    let pieces = |c: Color| {
+        let n = |k| board.bb(c, k).count_ones() as i32;
+        3 * (n(Kind::Knight) + n(Kind::Bishop)) + 5 * n(Kind::Rook) + 9 * n(Kind::Queen)
+    };
+    if pieces(ahead) - pieces(!ahead) < 4 {
+        score / 8
+    } else {
+        score
+    }
+}
+
 /// Correction tables: pawns, each side's other pieces, and the last two moves.
 const CORRECTIONS: usize = 4;
 
@@ -595,6 +615,7 @@ impl Searcher {
             }
         };
         e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
+        e.score = drawish(board, e.score);
         e.score = (e.score + self.correction_value(board, ply)).clamp(-MAX_EVAL, MAX_EVAL);
         e
     }
