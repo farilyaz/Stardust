@@ -68,6 +68,8 @@ pub struct Report {
 
 /// Entries in each thread's evaluation cache (a power of two).
 const EVAL_CACHE: usize = 1 << 16;
+/// Continuation history: plies back to the earlier move (Stockfish keeps 1, 2, 4 and 6).
+const FOLLOW_BACKS: [usize; 4] = [1, 2, 4, 6];
 /// Entries in each thread's search-worthiness cache (a power of two).
 const WORTH_CACHE: usize = 1 << 14;
 
@@ -271,7 +273,7 @@ impl Searcher {
             pondering: false,
             history: Box::new([[[0; 64]; 64]; 2]),
             captures: vec![0; PLACES * 6],
-            follow: vec![0; 2 * PLACES * PLACES],
+            follow: vec![0; FOLLOW_BACKS.len() * PLACES * PLACES],
             correction: vec![[0; 2]; CORRECTIONS * CORRECTION_SIZE],
             killers: [[Move::NONE; 2]; MAX_PLY + 2],
             places: [NO_PLACE; MAX_PLY + 2],
@@ -715,17 +717,20 @@ impl Searcher {
         (board.stm.idx() * 6 + kind) * 64 + m.to().idx()
     }
 
-    fn follow_slot(&self, ply: usize, back: usize, place: usize) -> Option<usize> {
-        let before = *self.places.get(ply.checked_sub(back)?)?;
-        (before != NO_PLACE).then(|| ((back - 1) * PLACES + before) * PLACES + place)
+    /// `slot` indexes FOLLOW_BACKS: how many plies back the earlier move was played.
+    fn follow_slot(&self, ply: usize, slot: usize, place: usize) -> Option<usize> {
+        let before = *self.places.get(ply.checked_sub(FOLLOW_BACKS[slot])?)?;
+        (before != NO_PLACE).then(|| (slot * PLACES + before) * PLACES + place)
     }
 
     /// Everything known about how well a quiet move has done.
     fn quiet_history(&self, board: &Board, m: Move, ply: usize) -> i32 {
         let place = Self::place(board, m);
         let mut h = self.history[board.stm.idx()][m.from().idx()][m.to().idx()];
-        for back in 1..=2 {
-            h += self.follow_slot(ply, back, place).map_or(0, |i| self.follow[i] as i32);
+        for slot in 0..FOLLOW_BACKS.len() {
+            let f = self.follow_slot(ply, slot, place).map_or(0, |i| self.follow[i] as i32);
+            // The moves two and three of one's own turns back count half.
+            h += if slot < 2 { f } else { f / 2 };
         }
         h
     }
@@ -1319,8 +1324,8 @@ impl Searcher {
             let h = &mut self.history[us][q.from().idx()][q.to().idx()];
             *h += delta - *h * bonus / HISTORY_MAX;
             let place = Self::place(board, q);
-            for back in 1..=2 {
-                if let Some(i) = self.follow_slot(ply, back, place) {
+            for slot in 0..FOLLOW_BACKS.len() {
+                if let Some(i) = self.follow_slot(ply, slot, place) {
                     let h = self.follow[i] as i32;
                     self.follow[i] = (h + delta - h * bonus / HISTORY_MAX) as i16;
                 }
