@@ -595,7 +595,11 @@ impl Searcher {
             }
         };
         e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
-        e.score = (e.score + self.correction_value(board, ply)).clamp(-MAX_EVAL, MAX_EVAL);
+        let correction = self.correction_value(board, ply);
+        e.score = (e.score + correction).clamp(-MAX_EVAL, MAX_EVAL);
+        // A large correction means the network has been wrong in positions like this one:
+        // widen every margin that reads the uncertainty, as top engines do with |correction|.
+        e.uncertainty += correction.abs() / 2;
         e
     }
 
