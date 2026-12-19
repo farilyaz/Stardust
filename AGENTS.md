@@ -127,6 +127,8 @@ Playing strength is the only measure that counts.
 | Move pruner rounds 6 and 7 (mode 5, model on top of the rules) vs no model, 60+0.6 | −46 ± 66, −93 ± 68. Depth 13: 0.78× nodes, 0.95× time, but the depth-16 move in 30 of 40 vs 34 without; one ply less: 32 at 0.61× time |
 | \|correction\|/2 added to the uncertainty in every margin (branch `corr-margins`) | −1.1 ± 11.4 (974 games, 60+0.6). Not merged |
 | Continuation history at plies 4 and 6, half weight (branch `conthist-46`) | −1.1 ± 11.5 (976 games, 60+0.6). Not merged |
+| Stardust 1.0 vs Stockfish `UCI_Elo=3190` from the book (lines 20–24), 60+0.6 | **+5 =4 −1** (10 games, about +147 ± 211); depth 25.2 vs 19.5 |
+| Stardust 1.0 vs full-strength Stockfish from the book (lines 20–24), 60+0.6 | +0 =1 −9; median depth 20 vs 21, 90th percentile 24 vs 33 |
 | Stardust 1.0 vs full-strength Stockfish from the 50-line book, 60+0.6 | **+0 =2 −18**; average depth 19.7 vs 24.8, 90th percentile 23 vs 29, selective depth 38.2 vs 36.2, 2.2× Stockfish's nodes per second. The random-opening result below flattered us |
 | Stardust 1.0 vs full-strength Stockfish, 60+0.6, Syzygy, seed 1612 | **+1 =6 −13** (20 games): first win, as Black, ending in bishop and knight against a lone king (Stockfish saw mate in 14 against itself). Average depth 24.3 vs 34.7, selective depth 39.9 vs 36.7, 2.1× Stockfish's nodes per second |
 | Nova round 1 vs full-strength Stockfish, same conditions | +0 =5 −15; average depth 19.5 vs 30.4, 1.36× Stockfish's speed. Nova beats the older networks head to head but loses about 5 plies to its slower evaluation |
