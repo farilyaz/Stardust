@@ -603,10 +603,14 @@ impl Searcher {
             if depth >= 5 { (prev - delta, prev + delta) } else { (-INF, INF) };
         // Kept if a fail-low re-search is aborted before finding a move.
         let mut best_pv = Vec::new();
+        // Each fail high in a row searches one ply shallower: the move that
+        // failed high is very likely still best, and the shallower re-search
+        // only has to confirm by how much.
+        let mut fails_high = 0;
         loop {
             alpha = alpha.max(-INF);
             beta = beta.min(INF);
-            let score = self.negamax(board, alpha, beta, depth, 0, false);
+            let score = self.negamax(board, alpha, beta, (depth - fails_high).max(1), 0, false);
             if self.aborted {
                 if self.pv[0].is_empty() {
                     self.pv[0] = best_pv;
@@ -615,9 +619,11 @@ impl Searcher {
             }
             if score <= alpha && alpha > -INF {
                 alpha = score - delta;
+                fails_high = 0;
             } else if score >= beta && beta < INF {
                 best_pv.clone_from(&self.pv[0]);
                 beta = score + delta;
+                fails_high += 1;
             } else {
                 return score;
             }
