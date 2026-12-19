@@ -435,6 +435,8 @@ def main():
                     help="a glob of .bin shards that grows while training (converters adding to it); "
                          "each epoch samples --epoch-positions from every shard finished so far")
     ap.add_argument("--epoch-positions", type=int, default=100_000_000)
+    ap.add_argument("--ema", type=float, default=0.9995,
+                    help="decay of the weight average kept beside the weights (0: none)")
     ap.add_argument("--threads", type=int, default=0, help="CPU threads for PyTorch (0: its default)")
     args = ap.parse_args()
     if args.threads:
@@ -535,6 +537,19 @@ def main():
         (load_nova if NOVA else load_network)(net, args.init)
     opt = torch.optim.Adam(net.parameters(), lr=args.lr, betas=(0.9, 0.999), eps=1e-8)
 
+    # Weight averaging: an exponential moving average of the weights, which sits
+    # nearer the middle of the valley than the last step does. Each epoch both are
+    # scored on the held-out positions and the better one is kept.
+    params = [p for p in net.parameters()]
+    ema = [p.detach().clone() for p in params] if args.ema > 0 else None
+
+    def swap_in_ema():
+        with torch.no_grad():
+            for p, e in zip(params, ema):
+                t = p.detach().clone()
+                p.copy_(e)
+                e.copy_(t)
+
     def held_out_loss():
         with torch.no_grad():
             total = sum(loss_of(net, test[i : i + 65536], kings).item() * len(test[i : i + 65536])
@@ -619,9 +634,22 @@ def main():
                     for p in net.parameters():
                         p.clamp_(-LIMIT, LIMIT)
             net.zero_padding()
+            if ema is not None:
+                with torch.no_grad():
+                    torch._foreach_lerp_(ema, [p.detach() for p in params], 1 - args.ema)
         if timed:
             used += time.time() - tick
         loss = held_out_loss()
+        if ema is not None:
+            swap_in_ema()
+            ema_loss = held_out_loss()
+            if ema_loss < loss:
+                print(f"epoch {epoch}: averaged weights {ema_loss:.5f} beat the last step's {loss:.5f}", flush=True)
+                loss = ema_loss  # keep the average in the network; the last step goes to `ema`
+                for p, e in zip(params, ema):
+                    e.copy_(p.detach())
+            else:
+                swap_in_ema()
         improved = loss < best
         if improved:
             best, stale = loss, 0
