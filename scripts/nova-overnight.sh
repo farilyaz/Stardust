@@ -99,9 +99,10 @@ for ((c = 0; c < CONVERTERS; c++)); do
     done ) &
 done
 
-# Train from INIT: a Nova file continues it; an SDNNUE03 file gives only the first layer.
-log "training"
-python3 kaggle/train_gpu.py --arch nova --hidden 1024 --init "${INIT:-nets/stardust.nnue}" \
+# ARCH=nova (default): a Nova INIT continues it; an SDNNUE03 INIT gives only the first layer.
+# ARCH=v3: the fast SDNNUE03 network, continued in full from INIT.
+log "training ${ARCH:-nova}"
+python3 kaggle/train_gpu.py --arch "${ARCH:-nova}" --hidden 1024 --init "${INIT:-nets/stardust.nnue}" \
   --watch "$WORK/shards/*.bin" --epoch-positions "$EPOCH" --hours "$HOURS" \
   --lr "$LR" --batch "$BATCH" --patience 1000 --threads "$THREADS" --out "$OUT" \
   2>&1 | tee -a "$WORK/logs/train.txt"

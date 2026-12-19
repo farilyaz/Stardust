@@ -5,6 +5,7 @@
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py leela N REPO FILE   # convert one Leela-scored binpack from Hugging Face (CPU)
     python3 kaggle/launch.py nova [HOURS] [ROUND] # train Nova on Leela months; round 2+ continues the last round (GPU)
+    python3 kaggle/launch.py v3 [HOURS] [ROUND]   # the fast 1024 net on Leela data, 3-hour checked chunks (GPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
     python3 kaggle/launch.py worth  [SEED...]    # move-pruner labels: every legal move judged by a depth-16 search (CPU)
     python3 kaggle/launch.py harvest [SEED...]   # the same, named stardust-harvest-SEED: only these feed rounds
@@ -129,6 +130,18 @@ elif what == "nova":
     settings = {"HOURS": hours}
     if r > 1:
         settings.update(MONTHS="apr jun feb mar may jan", KEEP=4, LR=0.0004, CONVERTERS=3)
+    push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
+         kernels=[f"{USER}/{slug(src)}"] if r > 1 else [])
+elif what == "v3":
+    # v3 HOURS ROUND [FROM]: the fast 1024 network (SDNNUE03) on Leela data, in checked chunks.
+    # Round 1 continues the installed network; round r continues round FROM's (default r-1).
+    hours = float(sys.argv[2]) if len(sys.argv) > 2 else 3
+    r = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    src = int(sys.argv[4]) if len(sys.argv) > 4 else r - 1
+    slug = lambda r: f"stardust-v3-train-{r}"
+    settings = {"HOURS": hours, "ARCH": "v3", "LR": 0.0003}
+    if r > 1:
+        settings.update(MONTHS=["apr jun", "feb mar", "may jan"][r % 3], KEEP=4)
     push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{slug(src)}"] if r > 1 else [])
 elif what == "tune":
