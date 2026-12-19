@@ -284,7 +284,9 @@ fn report(t: &Tally, elo0: f64, elo1: f64) {
         _ => "inconclusive",
     };
     println!("wins {} draws {} losses {}", t.wins, t.draws, t.losses);
-    println!("elo {elo:.1} +/- {err:.1}, llr {llr:.2}: {verdict}");
+    let [p0, p1, p2, p3, p4] = t.pairs;
+    println!("pairs scoring 0, 1/2, 1, 3/2, 2: {p0} {p1} {p2} {p3} {p4}");
+    println!("elo {elo:.1} +/- {err:.1} (95%, from the pair scores), llr {llr:.2}: {verdict}");
 }
 
 fn run_perft(args: &[String]) -> CliResult {

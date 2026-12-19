@@ -223,7 +223,7 @@ The pruner is asked once per move considered, not once per node, so its cost is 
 
 ## 6. Experiments and results
 
-All games are paired: each opening is played twice with colours reversed. Elo differences are 400 log₁₀(*p* / (1 − *p*)) for a score fraction *p*, with approximate 95% margins. One thread per engine unless stated.
+All games are paired: each opening is played twice with colours reversed. Elo differences are 400 log₁₀(*p* / (1 − *p*)) for a score fraction *p*, with approximate 95% margins: 1.96 standard errors of the mean score of a game pair, from the spread of the five pair outcomes (0, ½, 1, 1½ or 2 points; pentanomial), converted to Elo. The two games of a pair share an opening, so these margins can be much narrower than per-game (trinomial) margins for the same wins, draws and losses. One thread per engine unless stated.
 
 ### 6.1 Learning the search's constants from game results
 

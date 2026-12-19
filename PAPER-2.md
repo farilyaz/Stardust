@@ -194,7 +194,7 @@ Nova's first layer starts from Stardust 1.0's trained first layer. Each of Nova'
 
 ## 5. Experiments and results
 
-All games are paired: each opening is played twice with colours reversed. Elo differences are 400 log₁₀(*p* / (1 − *p*)) for a score fraction *p*. One thread per engine. Margins are approximate 95% intervals as reported by the match tool; values marked *computed* are point estimates we derived from the totals.
+All games are paired: each opening is played twice with colours reversed. Elo differences are 400 log₁₀(*p* / (1 − *p*)) for a score fraction *p*. One thread per engine. Margins are approximate 95% intervals as reported by the match tool: 1.96 standard errors of the mean score of a game pair, from the spread of the five pair outcomes (pentanomial), converted to Elo. They can be much narrower than per-game (trinomial) margins for the same totals; −92.8 ± 67.9 for +7 =20 −19, for example, would be about ± 77 if the 46 games were independent. Values marked *computed* are point estimates we derived from the totals.
 
 ### 5.1 What "small" means here
 

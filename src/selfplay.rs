@@ -287,7 +287,12 @@ impl Tally {
         let (s0, s1) = (expected(elo0), expected(elo1));
         n * (s1 - s0) * (2.0 * mean - s0 - s1) / (2.0 * var)
     }
-    /// Elo difference and its 95% error margin.
+    /// Elo difference and its 95% error margin. The unit is the game pair
+    /// (pentanomial): the margin is 1.96 standard errors of the mean pair score,
+    /// from the variance of the five pair outcomes, turned into Elo at both ends
+    /// and halved. The two games of a pair share an opening, so their results are
+    /// correlated, and this margin can be much narrower than one that treats the
+    /// same wins, draws and losses as independent games (trinomial).
     pub fn elo(&self) -> (f64, f64) {
         let (n, mean, var) = self.stats();
         let half = 1.96 * (var / n).sqrt();
@@ -451,6 +456,23 @@ mod tests {
         assert!(even.elo().0.abs() < 1e-6 && even.llr(0.0, 10.0) < 0.0);
         let better = Tally { pairs: [0, 100, 300, 300, 50], ..Default::default() };
         assert!(better.elo().0 > 20.0 && better.llr(0.0, 10.0) > 2.9);
+    }
+
+    /// Issue #48: +20 =24 -14 was reported as +36.1 +/- 39.1. That is the pair
+    /// margin when most pairs split 1-1; as 58 independent games, the same
+    /// results give about +/- 69.5.
+    #[test]
+    fn margins_come_from_pair_scores() {
+        let rounded = |(elo, err): (f64, f64)| ((elo * 10.0).round(), (err * 10.0).round());
+        let split = Tally { wins: 20, draws: 24, losses: 14, pairs: [0, 0, 26, 0, 3] };
+        assert_eq!(rounded(split.elo()), (361.0, 391.0));
+        // The same games, paired so that both games of every pair end alike.
+        let same = Tally { wins: 20, draws: 24, losses: 14, pairs: [7, 0, 12, 0, 10] };
+        assert_eq!(rounded(same.elo()).0, 361.0);
+        assert!(same.elo().1 > 90.0);
+        // The other example in the issue: +7 =20 -19 as -92.8 +/- 67.9.
+        let worse = Tally { wins: 7, draws: 20, losses: 19, pairs: [2, 11, 8, 1, 1] };
+        assert_eq!(rounded(worse.elo()), (-928.0, 679.0));
     }
 }
 
