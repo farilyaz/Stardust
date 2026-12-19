@@ -5,7 +5,7 @@
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py leela N REPO FILE   # convert one Leela-scored binpack from Hugging Face (CPU)
     python3 kaggle/launch.py nova [HOURS] [ROUND] # train Nova on Leela months; round 2+ continues the last round (GPU)
-    python3 kaggle/launch.py v3 [HOURS] [ROUND]   # the fast 1024 net on Leela data, 3-hour checked chunks (GPU)
+    python3 kaggle/launch.py v3 [HOURS] [ROUND]   # the fast 1024 net on Leela data, 5-10 hour checked rounds (GPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
     python3 kaggle/launch.py worth  [SEED...]    # move-pruner labels: every legal move judged by a depth-16 search (CPU)
     python3 kaggle/launch.py harvest [SEED...]   # the same, named stardust-harvest-SEED: only these feed rounds
@@ -148,8 +148,13 @@ elif what == "v3":
         settings.update(BRANCH="threats", THREATS=True)
     if r > 1:
         settings.update(MONTHS=["apr jun", "feb mar", "may jan"][r % 3], KEEP=4)
+    if hours > 4:
+        # Long rounds see more data: four months, converted three at a time.
+        settings.update(MONTHS=["apr jun feb mar", "feb mar may jan", "may jan apr jun"][r % 3], CONVERTERS=3)
+    # A threats round after round 2 continues the threats line, so its table keeps training.
+    src_slug = slug(src, threats and src >= 2)
     push(slug(r, threats), slug(r, threats), notebook("nova.ipynb", settings), gpu=True,
-         kernels=[f"{USER}/{slug(src)}"] if r > 1 else [])
+         kernels=[f"{USER}/{src_slug}"] if r > 1 else [])
 elif what == "tune":
     # tune [KERNEL]: tune for the nova-1024.nnue in that notebook's output (e.g. stardust-nova-train)
     src = sys.argv[2] if len(sys.argv) > 2 else ""
