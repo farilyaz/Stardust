@@ -213,6 +213,8 @@ pub struct Searcher {
     /// Each node's remaining depth once extensions and hindsight are applied.
     node_depth: [i32; MAX_PLY + 2],
     keys: Vec<u64>,
+    /// Nodes spent under each root move this search, by its 16-bit code.
+    root_nodes: Vec<u64>,
     pv: Vec<Vec<Move>>,
     limits: Limits,
     start: Instant,
@@ -310,6 +312,7 @@ impl Searcher {
             results: Vec::new(),
             node_depth: [0; MAX_PLY + 2],
             keys: Vec::new(),
+            root_nodes: vec![0; 1 << 16],
             pv: vec![Vec::new(); MAX_PLY + 2],
             limits: Limits::default(),
             start: Instant::now(),
@@ -510,6 +513,11 @@ impl Searcher {
             if clock && depth >= 6 {
                 scale = [1.6, 1.25, 1.0, 0.85, 0.75][stable.min(4)];
                 scale *= 1.0 + ((last_score - report.score) as f64 / 100.0).clamp(0.0, 0.6);
+                // When the best move took nearly all the effort, the others were
+                // refuted quickly: stop sooner. When effort was spread, think longer.
+                let effort =
+                    self.root_nodes[report.best.0 as usize] as f64 / self.nodes.max(1) as f64;
+                scale *= ((1.6 - effort) * 1.25).clamp(0.7, 1.5);
             }
             last_score = report.score;
             self.check_ponder();
@@ -565,6 +573,7 @@ impl Searcher {
         self.pondering = self.ponder.load(Ordering::Relaxed);
         self.limits = limits;
         self.nodes = 0;
+        self.root_nodes.iter_mut().for_each(|n| *n = 0);
         self.moves_pruned = 0;
         self.seldepth = 0;
         self.aborted = false;
@@ -1240,6 +1249,7 @@ impl Searcher {
                 }
             }
 
+            let nodes_before = self.nodes;
             let mut extension = 0;
             if let Some(e) = entry.filter(|_| {
                 m == tt_move && ply > 0 && depth >= 7 && (ply as i32) < 2 * self.root_depth
@@ -1313,6 +1323,9 @@ impl Searcher {
                 }
             }
             self.keys.pop();
+            if ply == 0 {
+                self.root_nodes[m.0 as usize] += self.nodes - nodes_before;
+            }
             if self.aborted {
                 return 0;
             }
