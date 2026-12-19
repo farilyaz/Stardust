@@ -1471,6 +1471,19 @@ impl Searcher {
         let mut stand = 0;
         if !in_check {
             stand = self.evaluate(board, ply).score;
+            // A stored search result is a better guess than the static score.
+            if let Some(e) = entry {
+                let t = from_tt(e.score as i32, ply);
+                let better = match e.bound {
+                    Bound::Exact => true,
+                    Bound::Lower => t > stand,
+                    Bound::Upper => t < stand,
+                    Bound::None => false,
+                };
+                if better && !is_mate(t) {
+                    stand = t;
+                }
+            }
             best = stand;
             if best >= beta {
                 return best;
