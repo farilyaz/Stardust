@@ -112,4 +112,6 @@ Open <http://localhost:8080> to play it in your browser. `cargo build --release`
 
 ## License
 
-[MIT](LICENSE). Pieces are the Cburnett set ([BSD](assets/PIECES-LICENSE.txt)); tablebase probing uses [Fathom](https://github.com/jdart1/Fathom) (MIT).
+[MIT](LICENSE) for the engine. Pieces are the Cburnett set ([BSD](assets/PIECES-LICENSE.txt)); tablebase probing uses [Fathom](https://github.com/jdart1/Fathom) (MIT).
+
+[Leela Chess Zero's public training data](https://lczero.org/blog/2021/06/the-importance-of-open-data/) is available under the Open Database License (ODbL 1.0). Thanks to the Leela Chess Zero project for making its training data available. The standalone [`binpack-text`](tools/binpack-text) converter uses the GPL-3.0 `sfbinpack` crate; it is not linked into the engine. See [Training](TRAINING.md#leela-data) for dataset and network release attribution.

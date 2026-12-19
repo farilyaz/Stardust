@@ -45,5 +45,10 @@ increments and repeating controls (moves to go).
 
 Training data
 -------------
-Every training position was scored by Stardust's own search, from self-play
-and from Lichess human games. No other engine's evaluations were used.
+The project uses Stardust self-play and Lichess games scored by Stardust.
+For networks trained with public data from the Leela Chess Zero project
+(ODbL 1.0), see the release notes for the specific network's data sources.
+Thanks to the Leela Chess Zero project for making its training data available:
+https://lczero.org/blog/2021/06/the-importance-of-open-data/
+
+Stockfish's evaluations are not used in Stardust's training.

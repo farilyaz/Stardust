@@ -59,10 +59,24 @@ Calibrate every dataset: binpack scores are not centipawns, and the right
 `--scale` differs between datasets (on nnue-pytorch's Stockfish-scored sample it
 is about 450-500, not the 304 of Stockfish's own conversion). Wrong scales make
 the targets too confident or too timid. Only Leela-scored files are used, never
-Stockfish-scored ones (`nodes5000pv2_UHO`, `data_d9`, `dfrc_n5000`). Leela data
-is ODbL: converted files that are published must keep that license and credit
-the Leela Chess Zero project. The research behind this is in the project's local
-notes (`data/reports/NNUE training with Leela data.md`).
+Stockfish-scored ones (`nodes5000pv2_UHO`, `data_d9`, `dfrc_n5000`).
+
+[Leela Chess Zero's data announcement](https://lczero.org/blog/2021/06/the-importance-of-open-data/)
+links the ODbL 1.0 for the database and the Database Contents License for the
+individual contents. Keep the ODbL and Leela Chess Zero attribution when
+publishing converted datasets.
+
+When releasing a network trained with this data, including a warm start from
+a Leela-trained checkpoint, put the credit next to the network download or in
+the release notes for the binary that embeds it. Name the actual data source
+and link the Leela Chess Zero data notice. For example:
+
+> This network was trained in part on public training data from the Leela
+> Chess Zero project (ODbL 1.0):
+> https://lczero.org/blog/2021/06/the-importance-of-open-data/
+
+The research behind this is in the project's local notes
+(`data/reports/NNUE training with Leela data.md`).
 
 ## Train the search-worthiness model: the move pruner (first priority)
 
