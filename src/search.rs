@@ -1278,7 +1278,7 @@ impl Searcher {
             } else {
                 let mut r = 0;
                 let good_see = quiet || board.see_ge(m, 0);
-                if depth >= 3 && index >= 1 && (quiet || !good_see) {
+                if depth >= 3 && index >= 1 {
                     let ctx = Context {
                         depth,
                         index,
@@ -1296,8 +1296,12 @@ impl Searcher {
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
                     };
-                    r = (self.pruning.reduction(&ctx) + dead_late as i32 + dead_reduce)
-                        .clamp(0, (new_depth - 1).max(0));
+                    r = self.pruning.reduction(&ctx) + dead_late as i32 + dead_reduce;
+                    // Captures that win or keep material are reduced one ply less.
+                    if !quiet && good_see {
+                        r -= 1;
+                    }
+                    r = r.clamp(0, (new_depth - 1).max(0));
                     if explore {
                         r = 0;
                     }
