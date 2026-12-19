@@ -186,6 +186,9 @@ pub struct Searcher {
     evals: [i32; MAX_PLY + 2],
     /// The late-move reduction each node was searched with (0 if none).
     reductions: [i32; MAX_PLY + 2],
+    /// Beta cutoffs at each ply since its parent started: many means the parent's
+    /// moves keep being refuted, so its later moves are reduced more.
+    cutoffs: [u32; MAX_PLY + 3],
     acc: Vec<Accumulator>,
     refresh: RefreshCache,
     /// Boards on the current line, and which of them have an accumulator.
@@ -292,6 +295,7 @@ impl Searcher {
             root_depth: 0,
             evals: [0; MAX_PLY + 2],
             reductions: [0; MAX_PLY + 2],
+            cutoffs: [0; MAX_PLY + 3],
             acc: vec![Accumulator::default(); MAX_PLY + 2],
             refresh: RefreshCache::default(),
             line: vec![Board::startpos(); MAX_PLY + 2],
@@ -863,6 +867,7 @@ impl Searcher {
         if depth <= 0 {
             return self.quiesce(board, alpha, beta, ply);
         }
+        self.cutoffs[ply + 2] = 0;
         self.check_limits();
         if self.aborted {
             return 0;
@@ -1296,7 +1301,10 @@ impl Searcher {
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
                     };
-                    r = (self.pruning.reduction(&ctx) + dead_late as i32 + dead_reduce)
+                    r = (self.pruning.reduction(&ctx)
+                        + dead_late as i32
+                        + dead_reduce
+                        + (self.cutoffs[ply + 1] > 3) as i32)
                         .clamp(0, (new_depth - 1).max(0));
                     if explore {
                         r = 0;
@@ -1330,6 +1338,7 @@ impl Searcher {
                         head[ply].extend_from_slice(&tail[0]);
                     }
                     if s >= beta {
+                        self.cutoffs[ply] += 1;
                         if quiet {
                             self.reward(board, ply, m, &tried[..n_tried], depth);
                         }
