@@ -510,6 +510,10 @@ impl Searcher {
             if clock && depth >= 6 {
                 scale = [1.6, 1.25, 1.0, 0.85, 0.75][stable.min(4)];
                 scale *= 1.0 + ((last_score - report.score) as f64 / 100.0).clamp(0.0, 0.6);
+                // The network's own doubt about the position: think longer where it is
+                // unsure (median about 57 cp), less where it is confident.
+                let doubt = self.evaluate(board, 0).uncertainty as f64;
+                scale *= (1.0 + (doubt - 57.0) / 400.0).clamp(0.85, 1.3);
             }
             last_score = report.score;
             self.check_ponder();
