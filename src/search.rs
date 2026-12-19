@@ -1306,7 +1306,11 @@ impl Searcher {
                 s = -self.negamax(&next, -alpha - 1, -alpha, new_depth - r, ply + 1, true);
                 self.reductions[ply + 1] = 0;
                 if s > alpha && r > 0 {
-                    s = -self.negamax(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                    // The reduced search beat alpha: how clearly says how deep to look again.
+                    let deeper = (s > best + 40 + 2 * new_depth) as i32;
+                    let shallower = (s < best + 10) as i32;
+                    let d = new_depth + deeper - shallower;
+                    s = -self.negamax(&next, -alpha - 1, -alpha, d, ply + 1, !cut_node);
                 }
                 if s > alpha && s < beta {
                     s = -self.negamax(&next, -beta, -alpha, new_depth, ply + 1, false);
