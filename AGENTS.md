@@ -133,6 +133,7 @@ Playing strength is the only measure that counts.
 | Thinking time scaled by the network's uncertainty at the root (branch `tm-unc`) | −6.9 ± 9.5 (1,060 games, 60+0.6). Not merged |
 | Aspiration re-search one ply shallower after each fail-high (branch `asp-failhigh`; rook-up endgame reached depth 22 instead of 16) | −2.0 ± 9.4 (1,038 games, 60+0.6). Neutral: deeper in one endgame, no Elo. Not merged |
 | LMR re-search a ply deeper/shallower by how far the reduced result beat alpha (branch `lmr-deeper`, bench −20%) | −4.0 ± 10.4 (1,054 games, 60+0.6). Not merged |
+| One more ply of reduction when the node's earlier children failed high more than 3 times (branch `cutoff-count`, bench −19%) | **−20.0 ± 12.2** (712 games, 60+0.6, SPRT failed). Not merged |
 | Stardust 1.0 vs Stockfish `UCI_Elo=3190` from the book (lines 20–24), 60+0.6 | **+5 =4 −1** (10 games, about +147 ± 211); depth 25.2 vs 19.5 |
 | Stardust 1.0 vs full-strength Stockfish from the book (lines 20–24), 60+0.6 | +0 =1 −9; median depth 20 vs 21, 90th percentile 24 vs 33 |
 | Stardust 1.0 vs full-strength Stockfish from the 50-line book, 60+0.6 | **+0 =2 −18**; average depth 19.7 vs 24.8, 90th percentile 23 vs 29, selective depth 38.2 vs 36.2, 2.2× Stockfish's nodes per second. The random-opening result below flattered us |
