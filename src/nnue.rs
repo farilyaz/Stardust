@@ -443,30 +443,68 @@ impl Network {
         if let Some(head) = &self.head {
             return self.evaluate_nova(head, acc, board);
         }
+        self.evaluate_with(acc, board, None).0
+    }
+
+    /// The evaluation, and with `extra` (one weight per activation, side to move
+    /// first, in 1/64 centipawn, at most 127 in size) a third output from the same pass: the sum of
+    /// each weight times its squared clipped activation, in centipawns.
+    pub fn evaluate_with(
+        &self,
+        acc: &Accumulator,
+        board: &Board,
+        extra: Option<&[i16]>,
+    ) -> (Eval, i32) {
         let (h, b) = (self.hidden, bucket(board));
-        // Both outputs share the activations, so each is computed once.
-        let mut sums = [0i64; 2];
+        // All outputs share the activations, so each is computed once.
+        let mut sums = [0i64; 3];
         for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
             let values = &acc.0[view.idx() * h..][..h];
             let w0 = &self.output_weights[((b * 2) * 2 + i) * h..][..h];
             let w1 = &self.output_weights[((b * 2 + 1) * 2 + i) * h..][..h];
-            // Short runs cannot overflow 32 bits.
-            for ((vs, a), c) in values.chunks(128).zip(w0.chunks(128)).zip(w1.chunks(128)) {
-                let (mut s0, mut s1) = (0i32, 0i32);
-                for ((v, x), y) in vs.iter().zip(a).zip(c) {
-                    let v = (*v).clamp(0, QA as i16);
-                    s0 += v.wrapping_mul(*x) as i32 * v as i32;
-                    s1 += v.wrapping_mul(*y) as i32 * v as i32;
+            match extra {
+                None => {
+                    // Short runs cannot overflow 32 bits.
+                    for ((vs, a), c) in values.chunks(128).zip(w0.chunks(128)).zip(w1.chunks(128)) {
+                        let (mut s0, mut s1) = (0i32, 0i32);
+                        for ((v, x), y) in vs.iter().zip(a).zip(c) {
+                            let v = (*v).clamp(0, QA as i16);
+                            s0 += v.wrapping_mul(*x) as i32 * v as i32;
+                            s1 += v.wrapping_mul(*y) as i32 * v as i32;
+                        }
+                        sums[0] += s0 as i64;
+                        sums[1] += s1 as i64;
+                    }
                 }
-                sums[0] += s0 as i64;
-                sums[1] += s1 as i64;
+                Some(e) => {
+                    let e = &e[i * h..][..h];
+                    let chunks = values
+                        .chunks(128)
+                        .zip(w0.chunks(128))
+                        .zip(w1.chunks(128))
+                        .zip(e.chunks(128));
+                    for (((vs, a), c), d) in chunks {
+                        let (mut s0, mut s1, mut s2) = (0i32, 0i32, 0i32);
+                        for (((v, x), y), z) in vs.iter().zip(a).zip(c).zip(d) {
+                            let v = (*v).clamp(0, QA as i16);
+                            s0 += v.wrapping_mul(*x) as i32 * v as i32;
+                            s1 += v.wrapping_mul(*y) as i32 * v as i32;
+                            s2 += v.wrapping_mul(*z) as i32 * v as i32;
+                        }
+                        sums[0] += s0 as i64;
+                        sums[1] += s1 as i64;
+                        sums[2] += s2 as i64;
+                    }
+                }
             }
         }
         let out = |o: usize| {
             let x = sums[o] / QA as i64 + self.output_biases[b * 2 + o] as i64;
             (x * SCALE as i64 / (QA * QB) as i64) as i32
         };
-        Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
+        let eval =
+            Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) };
+        (eval, (sums[2] / (64 * QA as i64 * QA as i64)) as i32)
     }
 
     /// Nova: pairwise product of each side's two halves, then the bucket's head.

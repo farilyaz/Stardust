@@ -22,6 +22,17 @@ const PLACES: usize = 12 * 64;
 const NO_PLACE: usize = usize::MAX;
 const CORRECTION_SIZE: usize = 1 << 14;
 const CORRECTION_MAX: i32 = 64 * 32;
+/// The in-game output layer may move a score at most this far, in centipawns.
+const ADAPT_MAX: i32 = 64;
+/// Its learning rate per unit of correction weight.
+const ADAPT_RATE: f32 = 0.0005;
+/// Only results of searches at least this deep teach it: fewer, more reliable lessons.
+const ADAPT_DEPTH: i32 = 3;
+/// Each weight's limit in centipawns: 127/64, so its 1/64 cp copy fits the network's
+/// 16-bit products.
+const ADAPT_W: f32 = 127.0 / 64.0;
+const QA16: i16 = crate::nnue::QA as i16;
+const INV_QA2: f32 = 1.0 / (crate::nnue::QA * crate::nnue::QA) as f32;
 /// Correction tables: pawns, each side's other pieces, and the last two moves.
 const CORRECTIONS: usize = 4;
 
@@ -178,6 +189,11 @@ pub struct Searcher {
     follow: Vec<i16>,
     /// How far static scores have been off, by pawn structure.
     correction: Vec<[i16; 2]>,
+    /// A second output layer on the network's activations, learned during the game
+    /// from what search finds: a lesson in one position carries to similar ones.
+    adapt: Vec<f32>,
+    /// `adapt` in 1/64 centipawn, as the network's output pass reads it.
+    adapt_q: Vec<i16>,
     killers: [[Move; 2]; MAX_PLY + 2],
     /// What was played at each ply, and any move left out of the search there.
     places: [usize; MAX_PLY + 2],
@@ -260,6 +276,10 @@ fn from_tt(score: i32, ply: usize) -> i32 {
 
 impl Searcher {
     pub fn new(hash_mb: usize, evaluator: Evaluator) -> Self {
+        let adapt = match &evaluator {
+            Evaluator::Nnue(net) if net.head.is_none() => vec![0.0; 2 * net.hidden],
+            _ => Vec::new(),
+        };
         Searcher {
             tt: Arc::new(Table::new(hash_mb)),
             helpers: Vec::new(),
@@ -286,6 +306,8 @@ impl Searcher {
             captures: vec![0; PLACES * 6],
             follow: vec![0; 2 * PLACES * PLACES],
             correction: vec![[0; 2]; CORRECTIONS * CORRECTION_SIZE],
+            adapt_q: vec![0; adapt.len()],
+            adapt,
             killers: [[Move::NONE; 2]; MAX_PLY + 2],
             places: [NO_PLACE; MAX_PLY + 2],
             excluded: [Move::NONE; MAX_PLY + 2],
@@ -331,6 +353,8 @@ impl Searcher {
         self.captures.fill(0);
         self.follow.fill(0);
         self.correction.fill([0; 2]);
+        self.adapt.fill(0.0);
+        self.adapt_q.fill(0);
     }
 
     /// Uses `n` threads from now on. Data generation relies on the default, one.
@@ -669,6 +693,7 @@ impl Searcher {
         let mut e = match self.eval_cache[slot] {
             (key, e) if key == board.hash => e,
             _ => {
+                // The in-game layer comes from the same pass and is cached with the score.
                 let e = self.network_eval(board, ply);
                 self.eval_cache[slot] = (board.hash, e);
                 e
@@ -679,8 +704,42 @@ impl Searcher {
         e
     }
 
+    /// Moves the in-game output layer towards what search found (normalised LMS).
+    fn adapt_towards(&mut self, board: &Board, ply: usize, error: i32, depth: i32) {
+        if self.adapt.is_empty() {
+            return;
+        }
+        self.sync_accumulators(ply);
+        let h = self.adapt.len() / 2;
+        let views = [board.stm, !board.stm];
+        let mut norm = 0.0f32;
+        for view in views {
+            for &v in &self.acc[ply].0[view.idx() * h..][..h] {
+                let a = v.clamp(0, QA16) as f32;
+                norm += a * a * a * a;
+            }
+        }
+        norm *= INV_QA2 * INV_QA2;
+        let weight = (depth + 1).min(16) as f32;
+        let step = ADAPT_RATE * weight * (error.clamp(-400, 400) as f32) / (norm + 1.0) * INV_QA2;
+        for (i, view) in views.into_iter().enumerate() {
+            let values = &self.acc[ply].0[view.idx() * h..][..h];
+            let q = &mut self.adapt_q[i * h..][..h];
+            for ((w, q), &v) in self.adapt[i * h..][..h].iter_mut().zip(q).zip(values) {
+                let a = v.clamp(0, QA16) as f32;
+                *w = (*w + step * a * a).clamp(-ADAPT_W, ADAPT_W);
+                *q = (*w * 64.0).round() as i16;
+            }
+        }
+    }
+
     fn network_eval(&mut self, board: &Board, ply: usize) -> Eval {
         self.sync_accumulators(ply);
+        if let (Evaluator::Nnue(net), false) = (&self.evaluator, self.adapt_q.is_empty()) {
+            let (mut e, extra) = net.evaluate_with(&self.acc[ply], board, Some(&self.adapt_q));
+            e.score += extra.clamp(-ADAPT_MAX, ADAPT_MAX);
+            return e;
+        }
         self.evaluator.evaluate(board, &self.acc[ply])
     }
 
@@ -1373,6 +1432,9 @@ impl Searcher {
         };
         if !in_check && quiet_best && useful && !is_mate(best) {
             self.correct(board, ply, best - static_score, depth);
+            if depth >= ADAPT_DEPTH {
+                self.adapt_towards(board, ply, best - static_score, depth);
+            }
         }
         best
     }
