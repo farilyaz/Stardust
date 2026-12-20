@@ -130,6 +130,7 @@ Playing strength is the only measure that counts.
 | Late-move reductions from the second move instead of the third (branch `lmr-second`) | +0.7 ± 9.0 (1,056 games, 60+0.6). Not merged |
 | Good captures reduced too, by one ply less than quiets (branch `lmr-captures`) | +6.0 ± 10.0 (1,034 games, 60+0.6, LLR 0.69, game limit). Promising, not proven: a second match is queued |
 | Thinking time scaled by how much of the search went to the best move (branch `tm-effort`) | +8.5 ± 10.2 (1,026 games, 60+0.6, LLR 1.10, game limit). Promising, not proven: a second match is queued |
+| Thinking time scaled by the network's uncertainty at the root (branch `tm-unc`) | −6.9 ± 9.5 (1,060 games, 60+0.6). Not merged |
 | Stardust 1.0 vs Stockfish `UCI_Elo=3190` from the book (lines 20–24), 60+0.6 | **+5 =4 −1** (10 games, about +147 ± 211); depth 25.2 vs 19.5 |
 | Stardust 1.0 vs full-strength Stockfish from the book (lines 20–24), 60+0.6 | +0 =1 −9; median depth 20 vs 21, 90th percentile 24 vs 33 |
 | Stardust 1.0 vs full-strength Stockfish from the 50-line book, 60+0.6 | **+0 =2 −18**; average depth 19.7 vs 24.8, 90th percentile 23 vs 29, selective depth 38.2 vs 36.2, 2.2× Stockfish's nodes per second. The random-opening result below flattered us |
