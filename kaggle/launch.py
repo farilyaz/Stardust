@@ -156,7 +156,8 @@ elif what == "v3":
     push(slug(r, threats), slug(r, threats), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{src_slug}"] if r > 1 else [])
 elif what == "tune":
-    # tune [KERNEL]: tune for the nova-1024.nnue in that notebook's output (e.g. stardust-nova-train)
+    # tune [KERNEL]: tune for the network in that notebook's output (nova-1024.nnue or v3-1024.nnue,
+    # e.g. stardust-v3-train-2)
     src = sys.argv[2] if len(sys.argv) > 2 else ""
     push("stardust-tune" + ("-nova" if src else ""), "stardust-tune" + ("-nova" if src else ""),
          notebook("tune.ipynb", {}), gpu=False, kernels=[f"{USER}/{src}"] if src else [])
