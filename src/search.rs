@@ -1265,6 +1265,10 @@ impl Searcher {
                         return target;
                     } else if s >= beta {
                         extension = -1;
+                    } else if cut_node {
+                        // Not singular at a node expected to fail high: some other
+                        // move likely cuts too, so the TT move gets less depth.
+                        extension = -2;
                     }
                 }
             }
