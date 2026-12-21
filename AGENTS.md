@@ -128,13 +128,14 @@ Playing strength is the only measure that counts.
 | \|correction\|/2 added to the uncertainty in every margin (branch `corr-margins`) | −1.1 ± 11.4 (974 games, 60+0.6). Not merged |
 | Continuation history at plies 4 and 6, half weight (branch `conthist-46`) | −1.1 ± 11.5 (976 games, 60+0.6). Not merged |
 | Late-move reductions from the second move instead of the third (branch `lmr-second`) | +0.7 ± 9.0 (1,056 games, 60+0.6). Not merged |
-| Good captures reduced too, by one ply less than quiets (branch `lmr-captures`) | +6.0 ± 10.0 (1,034 games, 60+0.6, LLR 0.69, game limit). Promising, not proven: a second match is queued |
-| Thinking time scaled by how much of the search went to the best move (branch `tm-effort`) | +8.5 ± 10.2 (1,026 games, 60+0.6, LLR 1.10, game limit). Promising, not proven: a second match is queued |
+| Good captures reduced too, by one ply less than quiets (branch `lmr-captures`) | +6.0 ± 10.0 (1,034 games), then **−8.0 ± 9.0** in a second match (1,092 games, +103 =861 −128, LLR −2.48). Together about −1: no gain. Not merged |
+| Thinking time scaled by how much of the search went to the best move (branch `tm-effort`) | +8.5 ± 10.2 (1,026 games), then +5.6 ± 9.9 in a second match (996 games, +131 =750 −115). **Together +7.0 ± 7.6 over 2,022 games**: likely real, not yet clear of zero. A third match is running |
 | Thinking time scaled by the network's uncertainty at the root (branch `tm-unc`) | −6.9 ± 9.5 (1,060 games, 60+0.6). Not merged |
 | Aspiration re-search one ply shallower after each fail-high (branch `asp-failhigh`; rook-up endgame reached depth 22 instead of 16) | −2.0 ± 9.4 (1,038 games, 60+0.6). Neutral: deeper in one endgame, no Elo. Not merged |
 | LMR re-search a ply deeper/shallower by how far the reduced result beat alpha (branch `lmr-deeper`, bench −20%) | −4.0 ± 10.4 (1,054 games, 60+0.6). Not merged |
 | One more ply of reduction when the node's earlier children failed high more than 3 times (branch `cutoff-count`, bench −19%) | **−20.0 ± 12.2** (712 games, 60+0.6, SPRT failed). Not merged |
 | Quiescence stand-pat takes the stored search score when its bound is tighter (branch `qs-ttstand`, bench 648255) | **+0.3 ± 9.9** (1028 games, 60+0.6, +122 =785 −121, LLR −0.42). Neutral; not merged |
+| In-game learning: a small per-game correction to the network's output, nudged towards deeper search scores (branch `adapt`, bench 803953) | **−2.4 ± 9.4** (1,014 games, 60+0.6, +119 =769 −126, LLR −1.06). No gain. Not merged |
 | Stardust 1.0 vs Stockfish `UCI_Elo=3190` from the book (lines 20–24), 60+0.6 | **+5 =4 −1** (10 games, about +147 ± 211); depth 25.2 vs 19.5 |
 | Stardust 1.0 vs full-strength Stockfish from the book (lines 20–24), 60+0.6 | +0 =1 −9; median depth 20 vs 21, 90th percentile 24 vs 33 |
 | Stardust 1.0 vs full-strength Stockfish from the 50-line book, 60+0.6 | **+0 =2 −18**; average depth 19.7 vs 24.8, 90th percentile 23 vs 29, selective depth 38.2 vs 36.2, 2.2× Stockfish's nodes per second. The random-opening result below flattered us |
