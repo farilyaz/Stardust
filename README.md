@@ -110,6 +110,12 @@ Open <http://localhost:8080> to play it in your browser. `cargo build --release`
 - [ROADMAP.md](ROADMAP.md): the checklist toward 3600+ and full-strength Stockfish
 - [PAPER.md](PAPER.md): the research and results
 
+## Support
+
+The [$STARDUST coin on pump.fun](https://pump.fun/coin/6VUqHfZfeFt1aTf1neNcstCFktr1XrJG2Scv2AdJpump) helps pay for Stardust's training: GPU time and the other compute the networks need.
+
+It is a community memecoin, not an investment product and not financial advice. Memecoins are highly volatile and can lose all their value. The engine is free and MIT-licensed either way.
+
 ## License
 
 [MIT](LICENSE) for the engine. Pieces are the Cburnett set ([BSD](assets/PIECES-LICENSE.txt)); tablebase probing uses [Fathom](https://github.com/jdart1/Fathom) (MIT).
