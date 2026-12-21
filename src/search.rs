@@ -675,6 +675,10 @@ impl Searcher {
             }
         };
         e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
+        // Bishops on opposite colours with only pawns besides are very drawish.
+        if opposite_bishops_only(board) {
+            e.score /= 2;
+        }
         e.score = (e.score + self.correction_value(board, ply)).clamp(-MAX_EVAL, MAX_EVAL);
         e
     }
@@ -1560,4 +1564,16 @@ impl Picker {
         self.at += 1;
         Some(self.moves[self.at - 1].1)
     }
+}
+
+/// Each side has one bishop, on opposite square colours, and nothing else but
+/// pawns and the king.
+fn opposite_bishops_only(board: &Board) -> bool {
+    const LIGHT: u64 = 0x55AA_55AA_55AA_55AA;
+    let (w, b) = (board.bb(Color::White, Kind::Bishop), board.bb(Color::Black, Kind::Bishop));
+    if w.count_ones() != 1 || b.count_ones() != 1 || ((w & LIGHT) == 0) == ((b & LIGHT) == 0) {
+        return false;
+    }
+    let others = [Kind::Knight, Kind::Rook, Kind::Queen];
+    others.iter().all(|&k| board.bb(Color::White, k) | board.bb(Color::Black, k) == 0)
 }
