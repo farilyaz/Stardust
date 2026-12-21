@@ -138,14 +138,17 @@ elif what == "v3":
     # Add "threats" to train the same round with threat inputs (branch `threats`), from
     # the plain round FROM's network: the two runs differ only in the threat table.
     threats = "threats" in sys.argv
-    argv = [a for a in sys.argv if a != "threats"]
+    hard = "hard" in sys.argv  # hard-example weighting; its own line of kernels, stardust-v3h-train-N
+    argv = [a for a in sys.argv if a not in ("threats", "hard")]
     hours = float(argv[2]) if len(argv) > 2 else 3
     r = int(argv[3]) if len(argv) > 3 else 1
     src = int(argv[4]) if len(argv) > 4 else r - 1
-    slug = lambda r, t=False: f"stardust-v3{'t' if t else ''}-train-{r}"
+    slug = lambda r, t=False, hd=False: f"stardust-v3{'t' if t else ''}{'h' if hd else ''}-train-{r}"
     settings = {"HOURS": hours, "ARCH": "v3", "LR": 0.0003}
     if threats:
         settings.update(BRANCH="threats", THREATS=True)
+    if hard:
+        settings.update(HARD=1.0)
     if r > 1:
         settings.update(MONTHS=["apr jun", "feb mar", "may jan"][r % 3], KEEP=4)
     if hours > 4:
@@ -153,7 +156,7 @@ elif what == "v3":
         settings.update(MONTHS=["apr jun feb mar", "feb mar may jan", "may jan apr jun"][r % 3], CONVERTERS=3)
     # A threats round after round 2 continues the threats line, so its table keeps training.
     src_slug = slug(src, threats and src >= 2)
-    push(slug(r, threats), slug(r, threats), notebook("nova.ipynb", settings), gpu=True,
+    push(slug(r, threats, hard), slug(r, threats, hard), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{src_slug}"] if r > 1 else [])
 elif what == "tune":
     # tune [KERNEL]: tune for the network in that notebook's output (nova-1024.nnue or v3-1024.nnue,

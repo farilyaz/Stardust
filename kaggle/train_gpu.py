@@ -274,15 +274,24 @@ def load_nova(net, path):
 
 
 RESULT_WEIGHT = 0.1  # share of the game result in the target; set by --result-weight
+HARD = 0.0  # extra weight on the positions the network gets most wrong; set by --hard
 
 
-def loss_of(net, rec, kings):
+def loss_of(net, rec, kings, train=False):
     own_b, opp_b, own, opp, bucket, score, result = decode(rec, kings, net.rows)
     x, u = net(own_b, opp_b, own, opp, bucket)
     target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
     guess = torch.sigmoid(x)
     error = (x - score).abs().clamp(max=1).detach()
-    return ((guess - target) ** 2 + U * (u - error) ** 2).mean()
+    per = (guess - target) ** 2
+    if train and HARD > 0:
+        # Hard-example weighting: each position counts 1 + HARD * (its error / the batch's
+        # mean error), normalised to a mean of 1, so the step size is unchanged but the
+        # gradient leans towards the positions the network currently misjudges.
+        miss = (guess - target).abs().detach()
+        w = 1 + HARD * miss / (miss.mean() + 1e-9)
+        per = per * (w / w.mean())
+    return (per + U * (u - error) ** 2).mean()
 
 
 def rounded(x, scale):
@@ -422,6 +431,8 @@ def main():
     ap.add_argument("--hf-repo", default="", help="for example name/stardust-nnue")
     ap.add_argument("--hours", type=float, default=0, help="train for this long instead of --epochs")
     ap.add_argument("--result-weight", type=float, default=0.1)
+    ap.add_argument("--hard", type=float, default=0,
+                    help="hard-example weighting: 0 off; 1 gives a position with twice the mean error 1.5x the weight")
     ap.add_argument("--kings", choices=["buckets", "flat"], default="buckets",
                     help="king-bucketed inputs, or one set as before")
     ap.add_argument("--patience", type=int, default=3,
@@ -449,8 +460,9 @@ def main():
         args.stream = True
     # A warm start only needs to adjust a trained network; a full rate undoes it.
     args.lr = args.lr or (0.0003 if args.init else 0.001)
-    global RESULT_WEIGHT, NOVA
+    global RESULT_WEIGHT, NOVA, HARD
     RESULT_WEIGHT = args.result_weight
+    HARD = args.hard
     NOVA = args.arch == "nova"
     timed = args.hours > 0
     if timed:
@@ -625,7 +637,7 @@ def main():
                         hf.send([(args.out, name), (checkpoint, os.path.basename(checkpoint))],
                                 f"During epoch {epoch}: {used / 3600:.2f} h used")
             opt.zero_grad(set_to_none=True)
-            loss_of(net, batch, kings).backward()
+            loss_of(net, batch, kings, train=True).backward()
             opt.step()
             if isinstance(net, Nova):
                 net.clamp_weights()  # only the integer layers; the head is float
