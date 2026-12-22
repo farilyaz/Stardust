@@ -443,8 +443,44 @@ impl Network {
         if let Some(head) = &self.head {
             return self.evaluate_nova(head, acc, board);
         }
-        let (h, b) = (self.hidden, bucket(board));
         // Both outputs share the activations, so each is computed once.
+        let sums = self.output_sums(acc, board);
+        let b = bucket(board);
+        let score = self.output(sums[0], b * 2).clamp(-MAX_EVAL, MAX_EVAL);
+        Eval { score, uncertainty: self.output(sums[1], b * 2 + 1).clamp(0, 400) }
+    }
+
+    /// The score alone, at about two thirds of the cost of `evaluate`.
+    pub fn score(&self, acc: &Accumulator, board: &Board) -> i32 {
+        if self.head.is_some() {
+            return self.evaluate(acc, board).score;
+        }
+        let (h, b) = (self.hidden, bucket(board));
+        let mut sum = 0i64;
+        for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
+            let values = &acc.0[view.idx() * h..][..h];
+            let weights = &self.output_weights[((b * 2) * 2 + i) * h..][..h];
+            // Short runs cannot overflow 32 bits.
+            for (vs, ws) in values.chunks(128).zip(weights.chunks(128)) {
+                let mut s = 0i32;
+                for (v, w) in vs.iter().zip(ws) {
+                    let v = (*v).clamp(0, QA as i16);
+                    s += v.wrapping_mul(*w) as i32 * v as i32;
+                }
+                sum += s as i64;
+            }
+        }
+        self.output(sum, b * 2).clamp(-MAX_EVAL, MAX_EVAL)
+    }
+
+    /// An output in centipawns, from its weighted sum.
+    fn output(&self, sum: i64, o: usize) -> i32 {
+        let x = sum / QA as i64 + self.output_biases[o] as i64;
+        (x * SCALE as i64 / (QA * QB) as i64) as i32
+    }
+
+    fn output_sums(&self, acc: &Accumulator, board: &Board) -> [i64; 2] {
+        let (h, b) = (self.hidden, bucket(board));
         let mut sums = [0i64; 2];
         for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
             let values = &acc.0[view.idx() * h..][..h];
@@ -462,11 +498,7 @@ impl Network {
                 sums[1] += s1 as i64;
             }
         }
-        let out = |o: usize| {
-            let x = sums[o] / QA as i64 + self.output_biases[b * 2 + o] as i64;
-            (x * SCALE as i64 / (QA * QB) as i64) as i32
-        };
-        Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
+        sums
     }
 
     /// Nova: pairwise product of each side's two halves, then the bucket's head.

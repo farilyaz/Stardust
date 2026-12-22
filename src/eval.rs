@@ -40,6 +40,13 @@ impl Evaluator {
             Evaluator::Nnue(net) => net.evaluate(acc, board),
         }
     }
+    /// The score without the uncertainty, which is cheaper.
+    pub fn score(&self, board: &Board, acc: &Accumulator) -> i32 {
+        match self {
+            Evaluator::Classic => classic(board).score,
+            Evaluator::Nnue(net) => net.score(acc, board),
+        }
+    }
 }
 
 const MG_VALUE: [i32; 6] = [85, 330, 350, 490, 1000, 0];

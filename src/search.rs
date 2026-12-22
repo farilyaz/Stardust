@@ -25,6 +25,9 @@ const CORRECTION_MAX: i32 = 64 * 32;
 /// Correction tables: pawns, each side's other pieces, and the last two moves.
 const CORRECTIONS: usize = 4;
 
+/// Marks a cached evaluation made without its uncertainty.
+const UNKNOWN: i32 = -1;
+
 /// Time kept in reserve per move, so lag does not cause a forfeit on time.
 pub const DEFAULT_MOVE_OVERHEAD_MS: u64 = 30;
 
@@ -666,15 +669,36 @@ impl Searcher {
         // Positions recur through transpositions and every iteration, so raw
         // network scores are kept by hash: a hit skips the network entirely.
         let slot = board.hash as usize & (EVAL_CACHE - 1);
-        let mut e = match self.eval_cache[slot] {
-            (key, e) if key == board.hash => e,
+        let e = match self.eval_cache[slot] {
+            (key, e) if key == board.hash && e.uncertainty != UNKNOWN => e,
             _ => {
                 let e = self.network_eval(board, ply);
                 self.eval_cache[slot] = (board.hash, e);
                 e
             }
         };
-        e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
+        Eval { score: self.adjust(board, ply, e.score), ..e }
+    }
+
+    /// The score of `evaluate`, for quiescence, which has no use for the uncertainty.
+    fn evaluate_score(&mut self, board: &Board, ply: usize) -> i32 {
+        let slot = board.hash as usize & (EVAL_CACHE - 1);
+        let score = match self.eval_cache[slot] {
+            (key, e) if key == board.hash => e.score,
+            _ => {
+                self.sync_accumulators(ply);
+                let score = self.evaluator.score(board, &self.acc[ply]);
+                self.eval_cache[slot] = (board.hash, Eval { score, uncertainty: UNKNOWN });
+                score
+            }
+        };
+        self.adjust(board, ply, score)
+    }
+
+    /// The network's score corrected for the fifty-move count, the material left
+    /// and what the search has learned about similar positions.
+    fn adjust(&self, board: &Board, ply: usize, score: i32) -> i32 {
+        let score = score * (200 - board.halfmove.min(100) as i32) / 200;
         // Fewer pieces left means fewer ways to convert an edge: shrink the score
         // towards a draw, from 1x with all material (78 pawn units) to 0.75x with none.
         let count =
@@ -683,9 +707,8 @@ impl Searcher {
             + 3 * (count(Kind::Knight) + count(Kind::Bishop))
             + 5 * count(Kind::Rook)
             + 9 * count(Kind::Queen);
-        e.score = e.score * (234 + material.min(78)) / 312;
-        e.score = (e.score + self.correction_value(board, ply)).clamp(-MAX_EVAL, MAX_EVAL);
-        e
+        let score = score * (234 + material.min(78)) / 312;
+        (score + self.correction_value(board, ply)).clamp(-MAX_EVAL, MAX_EVAL)
     }
 
     fn network_eval(&mut self, board: &Board, ply: usize) -> Eval {
@@ -1477,7 +1500,7 @@ impl Searcher {
         let mut best = -MATE + ply as i32;
         let mut stand = 0;
         if !in_check {
-            stand = self.evaluate(board, ply).score;
+            stand = self.evaluate_score(board, ply);
             best = stand;
             if best >= beta {
                 return best;
