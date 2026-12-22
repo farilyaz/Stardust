@@ -39,6 +39,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+      - run: rustup component add llvm-tools
       - if: matrix.target
         run: rustup target add ${{ matrix.target }}
       - name: Build
@@ -51,6 +52,10 @@ jobs:
             done
           else
             cargo build --release --locked
+            target/release/$BIN${{ matrix.exe }} bench | tail -1
+            # Stardust itself is built again, laid out for what a search really does.
+            JOBS=4 sh scripts/pgo.sh
+            cp "target/pgo/release/$BIN${{ matrix.exe }}" "target/release/$BIN${{ matrix.exe }}"
           fi
         env:
           RUSTFLAGS: ${{ matrix.flags }}
