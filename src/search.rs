@@ -51,7 +51,9 @@ impl Limits {
     }
     pub fn clock(time_ms: u64, inc_ms: u64, moves_to_go: Option<u64>, overhead_ms: u64) -> Self {
         let time = time_ms.saturating_sub(overhead_ms).max(1);
-        let soft = time / moves_to_go.unwrap_or(25).clamp(2, 40) + inc_ms * 7 / 10;
+        // Most moves stop well before `soft`, so it plans for fewer moves than a
+        // game has left: planning for 25 left 40% of the clock unused at move 40.
+        let soft = time / moves_to_go.unwrap_or(17).clamp(2, 40) + inc_ms * 17 / 20;
         let hard = (soft * 3).min(time * 2 / 5).max(1);
         Limits {
             soft: Some(Duration::from_millis(soft.min(hard))),
