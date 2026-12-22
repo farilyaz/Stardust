@@ -667,6 +667,17 @@ impl Searcher {
         (4..=span).step_by(2).any(|back| self.keys[last - back] == board.hash)
     }
 
+    /// Can the side to move repeat a position from this line at once? It then has
+    /// at least a draw. A line that passed a move in between does not count.
+    fn can_repeat(&self, board: &Board, ply: usize) -> bool {
+        let last = self.keys.len() - 1;
+        let span = (board.halfmove as usize).min(ply.saturating_sub(1));
+        (1..=span)
+            .take_while(|back| self.killers[ply + 1 - back][0] != NULL_MARK)
+            .filter(|back| back % 2 == 1 && *back >= 3)
+            .any(|back| board.can_step_to(self.keys[last - back]))
+    }
+
     fn evaluate(&mut self, board: &Board, ply: usize) -> Eval {
         // Positions recur through transpositions and every iteration, so raw
         // network scores are kept by hash: a hit skips the network entirely.
@@ -903,6 +914,9 @@ impl Searcher {
             }
             alpha = alpha.max(-MATE + ply as i32);
             beta = beta.min(MATE - ply as i32 - 1);
+            if alpha < 0 && self.can_repeat(board, ply) {
+                alpha = 0;
+            }
             if alpha >= beta {
                 return alpha;
             }
@@ -1474,6 +1488,12 @@ impl Searcher {
         self.seldepth = self.seldepth.max(ply);
         if self.is_draw(board) {
             return 0;
+        }
+        if alpha < 0 && self.can_repeat(board, ply) {
+            alpha = 0;
+            if alpha >= beta {
+                return alpha;
+            }
         }
         if ply >= MAX_PLY - 1 {
             return self.evaluate(board, ply).score;

@@ -1,6 +1,7 @@
 //! Position state: FEN, hashing, making moves and static exchange evaluation.
 use crate::attacks;
 use crate::types::*;
+use std::sync::LazyLock;
 
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 pub const KING_SIDE: usize = 0;
@@ -12,6 +13,53 @@ struct Keys {
     castle: [[[u64; 8]; 2]; 2],
     ep: [u64; 8],
     side: u64,
+}
+
+/// Every piece move that can be undone, found by the change it makes to the hash.
+static STEPS: LazyLock<Steps> = LazyLock::new(Steps::new);
+
+struct Steps(Vec<(u64, u8, u8)>);
+
+impl Steps {
+    const SIZE: usize = 1 << 14;
+
+    fn new() -> Self {
+        let mut table = vec![(0, 0, 0); Self::SIZE];
+        for side in KEYS.piece.iter() {
+            for (kind, keys) in side.iter().enumerate().skip(1) {
+                for a in 0..64u8 {
+                    let from = Square(a);
+                    let reach = match kind {
+                        1 => attacks::knight(from),
+                        2 => attacks::bishop(from, 0),
+                        3 => attacks::rook(from, 0),
+                        4 => attacks::queen(from, 0),
+                        _ => attacks::king(from),
+                    };
+                    for b in (a + 1..64).filter(|b| reach >> b & 1 != 0) {
+                        let change = keys[a as usize] ^ keys[b as usize] ^ KEYS.side;
+                        let mut at = change as usize % Self::SIZE;
+                        while table[at].0 != 0 {
+                            at = (at + 1) % Self::SIZE;
+                        }
+                        table[at] = (change, a, b);
+                    }
+                }
+            }
+        }
+        Steps(table)
+    }
+
+    fn find(&self, change: u64) -> Option<(Square, Square)> {
+        let mut at = change as usize % Self::SIZE;
+        while self.0[at].0 != 0 {
+            if self.0[at].0 == change {
+                return Some((Square(self.0[at].1), Square(self.0[at].2)));
+            }
+            at = (at + 1) % Self::SIZE;
+        }
+        None
+    }
 }
 
 static KEYS: Keys = {
@@ -387,6 +435,16 @@ impl Board {
         self.checkers = 0; // the side that passed was not giving check
     }
 
+    /// Can the side to move step back into the position hashed as `key`, one
+    /// that was reached an odd number of plies ago?
+    pub fn can_step_to(&self, key: u64) -> bool {
+        let Some((a, b)) = STEPS.find(self.hash ^ key) else { return false };
+        // The piece stands on one of the two squares; the other must be empty.
+        let (here, there) = if self.kind_at(a).is_some() { (a, b) } else { (b, a) };
+        let ours = self.colors[self.stm.idx()] & 1 << here.idx() != 0;
+        ours && self.kind_at(there).is_none() && attacks::between(a, b) & self.occ() == 0
+    }
+
     /// Neither side has enough material to deliver mate.
     pub fn insufficient_material(&self) -> bool {
         if self.pieces[0] | self.pieces[3] | self.pieces[4] != 0 {
@@ -462,6 +520,52 @@ impl Board {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn play(mut b: Board, moves: &str) -> Board {
+        for m in moves.split(' ') {
+            b.make_move(b.parse_uci(m).unwrap());
+        }
+        b
+    }
+
+    #[test]
+    fn stepping_back_is_seen() {
+        let start = Board::startpos();
+        // Black can finish the shuffle with Ng8, but not from other positions.
+        assert!(play(start, "g1f3 g8f6 f3g1").can_step_to(start.hash));
+        assert!(!play(start, "g1f3 g8f6 b1c3").can_step_to(start.hash));
+        assert!(!play(start, "e2e4").can_step_to(start.hash));
+        // The only step back is White's, and it is Black's turn.
+        assert!(!play(start, "g1f3").can_step_to(start.hash));
+    }
+    #[test]
+    fn stepping_back_matches_the_legal_moves() {
+        let mut rng = Rng(11);
+        let mut seen = 0;
+        for _ in 0..300 {
+            let (mut b, mut keys) = (Board::startpos(), Vec::new());
+            for _ in 0..150 {
+                let moves = b.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                let span = (b.halfmove as usize).min(keys.len());
+                for back in (1..=span).step_by(2) {
+                    let key = keys[keys.len() - back];
+                    let real = moves.iter().any(|&m| {
+                        let mut next = b;
+                        next.make_move(m);
+                        next.hash == key
+                    });
+                    assert_eq!(b.can_step_to(key), real, "{} back {back}", b.fen());
+                    seen += real as usize;
+                }
+                keys.push(b.hash);
+                b.make_move(moves[rng.below(moves.len())]);
+            }
+        }
+        assert!(seen > 100, "only {seen} repeats came up");
+    }
 
     #[test]
     fn stored_checkers_stay_right() {
