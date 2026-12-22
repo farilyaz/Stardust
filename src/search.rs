@@ -923,6 +923,8 @@ impl Searcher {
             }
         }
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
+        // Once on the main line: the result matters more than at other nodes.
+        let tt_pv = pv_node || entry.is_some_and(|e| e.pv);
 
         // Few pieces left: the tablebases know the result.
         if ply > 0 && excluded.is_none() {
@@ -943,7 +945,7 @@ impl Searcher {
                 };
                 if cut {
                     let d = (depth + 6).min(MAX_PLY as i32 - 1);
-                    self.tt.put(board.hash, Move::NONE, score, d, bound);
+                    self.tt.put(board.hash, Move::NONE, score, d, bound, tt_pv);
                     return score;
                 }
             }
@@ -1106,7 +1108,7 @@ impl Searcher {
         if !pv_node && !in_check && !is_mate(beta) && excluded.is_none() {
             // Margins widen with uncertainty: prune only when the score is trustworthy.
             let margin = self.pruning.winning(depth - improving as i32, eval.uncertainty);
-            if self.pruning.reaches(depth, 0) && eval.score - margin >= beta {
+            if self.pruning.reaches(depth, 0) && !tt_pv && eval.score - margin >= beta {
                 return eval.score;
             }
             if self.pruning.reaches(depth, 1)
@@ -1174,7 +1176,7 @@ impl Searcher {
                     return 0;
                 }
                 if s >= probcut {
-                    self.tt.put(board.hash, m, to_tt(s, ply), depth - 3, Bound::Lower);
+                    self.tt.put(board.hash, m, to_tt(s, ply), depth - 3, Bound::Lower, tt_pv);
                     return s;
                 }
             }
@@ -1320,7 +1322,8 @@ impl Searcher {
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
                     };
-                    r = (self.pruning.reduction(&ctx) + dead_late as i32 + dead_reduce)
+                    let known = (tt_pv && !pv_node) as i32;
+                    r = (self.pruning.reduction(&ctx) - known + dead_late as i32 + dead_reduce)
                         .clamp(0, (new_depth - 1).max(0));
                     if explore {
                         r = 0;
@@ -1388,7 +1391,7 @@ impl Searcher {
         } else {
             Bound::Upper
         };
-        self.tt.put(board.hash, best_move, to_tt(best, ply), depth, bound);
+        self.tt.put(board.hash, best_move, to_tt(best, ply), depth, bound, tt_pv);
         let quiet_best = best_move.is_none() || best_move.is_quiet();
         let useful = match bound {
             Bound::Lower => best > static_score,
@@ -1545,7 +1548,7 @@ impl Searcher {
             }
         }
         let bound = if best >= beta { Bound::Lower } else { Bound::Upper };
-        self.tt.put(board.hash, best_move, to_tt(best, ply), 0, bound);
+        self.tt.put(board.hash, best_move, to_tt(best, ply), 0, bound, entry.is_some_and(|e| e.pv));
         best
     }
 }

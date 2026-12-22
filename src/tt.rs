@@ -17,6 +17,8 @@ pub struct Entry {
     pub score: i16,
     pub depth: u8,
     pub bound: Bound,
+    /// Was once on, or next to, the main line.
+    pub pv: bool,
     age: u8,
 }
 
@@ -26,6 +28,7 @@ impl Entry {
             | (self.score as u16 as u64) << 16
             | (self.depth as u64) << 32
             | (self.bound as u64) << 40
+            | (self.pv as u64) << 42
             | (self.age as u64) << 48
     }
     fn unpack(x: u64) -> Self {
@@ -35,6 +38,7 @@ impl Entry {
             score: (x >> 16) as i16,
             depth: (x >> 32) as u8,
             bound,
+            pv: x >> 42 & 1 != 0,
             age: (x >> 48) as u8,
         }
     }
@@ -105,7 +109,7 @@ impl Table {
             (k == key && e.bound != Bound::None).then_some(e)
         })
     }
-    pub fn put(&self, key: u64, mv: Move, score: i32, depth: i32, bound: Bound) {
+    pub fn put(&self, key: u64, mv: Move, score: i32, depth: i32, bound: Bound, pv: bool) {
         let (b, age) = (self.bucket(key), self.age.load(Relaxed));
         // The slot already holding this position, else the least useful one:
         // empty first, then entries from earlier searches, then the shallowest.
@@ -132,7 +136,8 @@ impl Table {
             return;
         }
         let mv = if mv.is_none() && same { e.mv } else { mv };
-        let new = Entry { mv, score: score as i16, depth: depth.max(0) as u8, bound, age }.pack();
+        let new =
+            Entry { mv, score: score as i16, depth: depth.max(0) as u8, bound, pv, age }.pack();
         target.check.store(key ^ new, Relaxed);
         target.data.store(new, Relaxed);
     }
@@ -158,7 +163,7 @@ mod tests {
     fn entries_survive_packing() {
         let t = Table::new(1);
         for (score, bound) in [(-31_000, Bound::Upper), (250, Bound::Exact), (0, Bound::Lower)] {
-            t.put(99, Move(0x4321), score, 33, bound);
+            t.put(99, Move(0x4321), score, 33, bound, true);
             let e = t.get(99).unwrap();
             assert_eq!((e.mv, e.score as i32, e.depth, e.bound), (Move(0x4321), score, 33, bound));
             assert!(t.get(98).is_none());
@@ -169,9 +174,9 @@ mod tests {
     fn buckets_keep_deep_entries() {
         let t = Table::new(1);
         let step = t.buckets.len() as u64; // keys that share a bucket
-        t.put(5, Move(1), 10, 30, Bound::Exact);
+        t.put(5, Move(1), 10, 30, Bound::Exact, false);
         for i in 1..=8 {
-            t.put(5 + i * step, Move(2), 0, 1, Bound::Lower);
+            t.put(5 + i * step, Move(2), 0, 1, Bound::Lower, false);
         }
         assert_eq!(t.get(5).map(|e| e.depth), Some(30));
     }
