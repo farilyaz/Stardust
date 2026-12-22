@@ -20,6 +20,9 @@ const HISTORY_MAX: i32 = 16_384;
 /// Colour, piece and target square of a move, as one index.
 const PLACES: usize = 12 * 64;
 const NO_PLACE: usize = usize::MAX;
+mod hybrid;
+/// The default for the `TreeNodes` option.
+const TREE_NODES: u64 = 0;
 const CORRECTION_SIZE: usize = 1 << 14;
 const CORRECTION_MAX: i32 = 64 * 32;
 /// Correction tables: pawns, each side's other pieces, and the last two moves.
@@ -165,6 +168,8 @@ pub struct Searcher {
     /// How many best lines to search and report (UCI `MultiPV`). Helper
     /// threads keep 1: they only fill the shared table.
     pub multipv: usize,
+    /// Nodes in each leaf search of the best-first tree; 0 searches without a tree.
+    pub tree_nodes: u64,
     /// Root moves left out of the current MultiPV line: the earlier lines' moves.
     root_skip: Vec<Move>,
     pub stop: Arc<AtomicBool>,
@@ -278,6 +283,7 @@ impl Searcher {
             worth_owner: usize::MAX,
             cache_owner: usize::MAX,
             multipv: 1,
+            tree_nodes: TREE_NODES,
             root_skip: Vec::new(),
             stop: Arc::new(AtomicBool::new(false)),
             ponder: Arc::new(AtomicBool::new(false)),
@@ -387,6 +393,16 @@ impl Searcher {
                 info(&report);
                 return report;
             }
+        }
+        let timed = limits.hard.is_some() && limits.nodes.is_none() && limits.depth.is_none();
+        if self.tree_nodes > 0
+            && timed
+            && self.multipv == 1
+            && self.helpers.is_empty()
+            && limits.searchmoves.is_empty()
+            && !self.ponder.load(Ordering::Relaxed)
+        {
+            return self.grow_tree(board, history, limits, info);
         }
         if self.helpers.is_empty() {
             return self.run(board, history, limits, info);

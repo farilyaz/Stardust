@@ -108,6 +108,7 @@ pub fn run() {
                 say("option name Hash type spin default 256 min 1 max 65536");
                 say("option name Threads type spin default 1 min 1 max 256");
                 say("option name MultiPV type spin default 1 min 1 max 256");
+                say("option name TreeNodes type spin default 0 min 0 max 1000000");
                 say("option name Move Overhead type spin default 30 min 0 max 5000");
                 say("option name Ponder type check default false");
                 say("option name UCI_Chess960 type check default false");
@@ -174,6 +175,9 @@ impl Uci {
                 .parse::<usize>()
                 .map(|n| s.multipv = n.clamp(1, 256))
                 .map_err(|_| format!("MultiPV takes a number, not {value}")),
+            "treenodes" => {
+                value.parse().map(|n| s.tree_nodes = n).map_err(|_| "bad TreeNodes".to_string())
+            }
             "move overhead" => match value.parse::<u64>() {
                 Ok(ms) => {
                     self.move_overhead = ms.min(5000);
