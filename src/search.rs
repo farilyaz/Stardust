@@ -695,19 +695,10 @@ impl Searcher {
         self.adjust(board, ply, score)
     }
 
-    /// The network's score corrected for the fifty-move count, the material left
-    /// and what the search has learned about similar positions.
+    /// The network's score corrected for the fifty-move count and
+    /// what the search has learned about similar positions.
     fn adjust(&self, board: &Board, ply: usize, score: i32) -> i32 {
         let score = score * (200 - board.halfmove.min(100) as i32) / 200;
-        // Fewer pieces left means fewer ways to convert an edge: shrink the score
-        // towards a draw, from 1x with all material (78 pawn units) to 0.75x with none.
-        let count =
-            |k: Kind| (board.bb(Color::White, k) | board.bb(Color::Black, k)).count_ones() as i32;
-        let material = count(Kind::Pawn)
-            + 3 * (count(Kind::Knight) + count(Kind::Bishop))
-            + 5 * count(Kind::Rook)
-            + 9 * count(Kind::Queen);
-        let score = score * (234 + material.min(78)) / 312;
         (score + self.correction_value(board, ply)).clamp(-MAX_EVAL, MAX_EVAL)
     }
 
