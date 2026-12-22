@@ -308,6 +308,7 @@ impl FloatNet {
             kings: self.kings,
             feature_weights: short(0..bias, QA),
             feature_biases: short(bias..out, QA),
+            threat_weights: Vec::new(),
             output_weights: (0..BUCKETS)
                 .flat_map(|b| short(start(b)..start(b) + 4 * h, QB))
                 .collect(),
@@ -420,7 +421,8 @@ pub fn nnue_loss(net: &str, data: &str, count: usize, threads: usize) -> Result<
     }
     let test: Vec<Position> =
         bytes[..n * RECORD].as_chunks::<RECORD>().0.iter().map(|b| read_record(&b[..])).collect();
-    if q.head.is_some() {
+    // Nova and threat networks are scored as the engine runs them.
+    if q.head.is_some() || !q.threat_weights.is_empty() {
         let test: Vec<_> = test.into_iter().filter_map(|p| Some((board_of(&p)?, p))).collect();
         if test.is_empty() {
             return Err("no positions".into());

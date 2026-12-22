@@ -15,6 +15,12 @@
 //! i16 feature weights [768 K][H], i16 feature biases [H], i16 output weights
 //! [8][2][2H], i32 output biases [8][2]. Older files without the king buckets
 //! load as one bucket.
+//!
+//! Threat networks (`SDNNUE06`) are the same plus one more table, i16 [768][H]
+//! after the feature weights: a row for each piece en prise (attacked and not
+//! defended, or attacked by a cheaper piece),
+//! indexed like the piece features and shared by every king bucket.
+use crate::attacks;
 use crate::board::Board;
 use crate::eval::{Eval, MAX_EVAL};
 use crate::types::*;
@@ -22,6 +28,8 @@ use crate::types::*;
 pub const MAGIC: &[u8; 8] = b"SDNNUE03";
 /// Files from before king buckets: the same, without the bucket table.
 const MAGIC_V2: &[u8; 8] = b"SDNNUE02";
+/// SDNNUE03 with the threat table.
+pub const THREAT_MAGIC: &[u8; 8] = b"SDNNUE06";
 /// Piece-square features in one king bucket.
 pub const FEATURES: usize = 768;
 /// King buckets for new networks. Fine near the home corner, where kings live
@@ -72,6 +80,8 @@ pub struct Network {
     pub kings: [u8; 32],
     pub feature_weights: Vec<i16>,
     pub feature_biases: Vec<i16>,
+    /// One row per attacked piece, [768][H]; empty for networks without threats.
+    pub threat_weights: Vec<i16>,
     pub output_weights: Vec<i16>,
     pub output_biases: Vec<i32>,
     /// Nova's deep head; `None` for the single output layer.
@@ -124,7 +134,7 @@ pub fn nova_bucket(board: &Board) -> usize {
 
 /// Hidden layer values seen from White and from Black, stored back to back.
 #[derive(Clone, Default, Debug, PartialEq)]
-pub struct Accumulator(pub Vec<i16>);
+pub struct Accumulator(pub Vec<i16>, pub [Bitboard; 2]);
 
 /// Saved accumulators, one for each side, half of the board and king bucket,
 /// with the pieces each was computed for. When a king move changes bucket, the
@@ -160,6 +170,47 @@ pub fn king_buckets(kings: &[u8; 32]) -> usize {
     kings.iter().map(|&k| k as usize).max().unwrap_or(0) + 1
 }
 
+/// The squares `c` attacks: by pawns, by pawns and minor pieces, by those and
+/// rooks, and by every piece.
+fn attack_tiers(board: &Board, c: Color) -> [Bitboard; 4] {
+    const FILE_A: Bitboard = 0x0101_0101_0101_0101;
+    const FILE_H: Bitboard = FILE_A << 7;
+    let occ = board.occ();
+    let p = board.bb(c, Kind::Pawn);
+    let pawns = match c {
+        Color::White => ((p << 7) & !FILE_H) | ((p << 9) & !FILE_A),
+        Color::Black => ((p >> 9) & !FILE_H) | ((p >> 7) & !FILE_A),
+    };
+    let from = |kinds: &[Kind]| {
+        let mut a = 0;
+        for &k in kinds {
+            for sq in Squares(board.bb(c, k)) {
+                a |= attacks::piece(k, sq, occ);
+            }
+        }
+        a
+    };
+    let minors = pawns | from(&[Kind::Knight, Kind::Bishop]);
+    let rooks = minors | from(&[Kind::Rook]);
+    [pawns, minors, rooks, rooks | from(&[Kind::Queen, Kind::King])]
+}
+
+/// Each colour's pieces that are en prise: attacked and not defended, or
+/// attacked by a cheaper piece.
+pub fn threatened(board: &Board) -> [Bitboard; 2] {
+    let tiers = [attack_tiers(board, Color::White), attack_tiers(board, Color::Black)];
+    let mut t = [0; 2];
+    for c in Color::ALL {
+        let (theirs, ours) = (&tiers[(!c).idx()], &tiers[c.idx()]);
+        let minors = board.bb(c, Kind::Knight) | board.bb(c, Kind::Bishop);
+        let (rooks, queens) = (board.bb(c, Kind::Rook), board.bb(c, Kind::Queen));
+        let hanging = board.color(c) & theirs[3] & !ours[3];
+        let cheaper = (minors & theirs[0]) | (rooks & theirs[1]) | (queens & theirs[2]);
+        t[c.idx()] = (hanging | cheaper) & !board.bb(c, Kind::King);
+    }
+    t
+}
+
 pub fn bucket(board: &Board) -> usize {
     (board.occ().count_ones() as usize).saturating_sub(2).min(31) / 4
 }
@@ -180,10 +231,16 @@ impl Network {
             }
             return out;
         }
-        let mut out = MAGIC.to_vec();
+        let threats = !self.threat_weights.is_empty();
+        let mut out = if threats { THREAT_MAGIC } else { MAGIC }.to_vec();
         out.extend((self.hidden as u32).to_le_bytes());
         out.extend(self.kings);
-        for part in [&self.feature_weights, &self.feature_biases, &self.output_weights] {
+        for part in [
+            &self.feature_weights,
+            &self.threat_weights,
+            &self.feature_biases,
+            &self.output_weights,
+        ] {
             out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
         }
         out.extend(self.output_biases.iter().flat_map(|b| b.to_le_bytes()));
@@ -194,14 +251,15 @@ impl Network {
         if data.len() >= 8 && &data[..8] == NOVA_MAGIC {
             return Self::from_nova_bytes(data);
         }
-        if data.len() < 12 || (&data[..8] != MAGIC && &data[..8] != MAGIC_V2) {
+        let threats = data.len() >= 8 && &data[..8] == THREAT_MAGIC;
+        if data.len() < 12 || (&data[..8] != MAGIC && &data[..8] != MAGIC_V2 && !threats) {
             return Err("not a Stardust network".into());
         }
         let hidden = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
         if hidden == 0 || hidden > MAX_HIDDEN {
             return Err("unsupported hidden size".into());
         }
-        let (kings, start) = match &data[..8] == MAGIC {
+        let (kings, start) = match &data[..8] == MAGIC || threats {
             true if data.len() >= 44 => (data[12..44].try_into().unwrap(), 44),
             true => return Err("network file has the wrong length".into()),
             false => (FLAT, 12),
@@ -210,7 +268,8 @@ impl Network {
             return Err("too many king buckets".into());
         }
         let rows = FEATURES * king_buckets(&kings);
-        let shorts = rows * hidden + hidden + BUCKETS * 4 * hidden;
+        let threat_rows = if threats { FEATURES } else { 0 };
+        let shorts = (rows + threat_rows) * hidden + hidden + BUCKETS * 4 * hidden;
         if data.len() != start + shorts * 2 + BUCKETS * 8 {
             return Err("network file has the wrong length".into());
         }
@@ -219,6 +278,7 @@ impl Network {
             data[..shorts * 2].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]]));
         let mut take = |n: usize| w.by_ref().take(n).collect::<Vec<i16>>();
         let feature_weights = take(rows * hidden);
+        let threat_weights = take(threat_rows * hidden);
         let feature_biases = take(hidden);
         let output_weights = take(BUCKETS * 4 * hidden);
         // Larger weights would overflow the 16-bit products in `evaluate`.
@@ -232,6 +292,7 @@ impl Network {
             kings,
             feature_weights,
             feature_biases,
+            threat_weights,
             output_weights,
             output_biases,
             head: None,
@@ -295,6 +356,7 @@ impl Network {
             kings,
             feature_weights,
             feature_biases,
+            threat_weights: Vec::new(),
             output_weights: Vec::new(),
             output_biases: Vec::new(),
             head: Some(Box::new(Head::new(w2, b2, w3, b3, w4, b4))),
@@ -314,6 +376,26 @@ impl Network {
         self.kings[king_slot(board, view)] as usize * FEATURES
     }
 
+    fn threat_row(&self, f: usize) -> &[i16] {
+        &self.threat_weights[f * self.hidden..][..self.hidden]
+    }
+
+    /// Adds the rows of every attacked piece, for networks with threats.
+    fn add_threats(&self, board: &Board, view: Color, acc: &mut [i16]) {
+        if self.threat_weights.is_empty() {
+            return;
+        }
+        let (mirror, t) = (mirrored(board, view), threatened(board));
+        for c in Color::ALL {
+            for k in Kind::ALL {
+                for sq in Squares(board.bb(c, k) & t[c.idx()]) {
+                    let row = self.threat_row(feature(view, mirror, c, k, sq));
+                    acc.iter_mut().zip(row).for_each(|(a, w)| *a = a.wrapping_add(*w));
+                }
+            }
+        }
+    }
+
     fn refresh_view(&self, board: &Board, view: Color, acc: &mut [i16]) {
         acc.copy_from_slice(&self.feature_biases);
         let (mirror, base) = (mirrored(board, view), self.base(board, view));
@@ -323,6 +405,7 @@ impl Network {
                 acc.iter_mut().zip(row).for_each(|(a, w)| *a = a.wrapping_add(*w));
             }
         }
+        self.add_threats(board, view, acc);
     }
 
     /// Like `refresh_view`, from the saved accumulator for this bucket.
@@ -359,6 +442,7 @@ impl Network {
             }
         }
         acc.copy_from_slice(saved);
+        self.add_threats(board, view, acc);
     }
 
     pub fn refresh(&self, board: &Board) -> Accumulator {
@@ -366,7 +450,8 @@ impl Network {
         for (view, half) in Color::ALL.into_iter().zip(acc.chunks_exact_mut(self.hidden)) {
             self.refresh_view(board, view, half);
         }
-        Accumulator(acc)
+        let t = if self.threat_weights.is_empty() { [0; 2] } else { threatened(board) };
+        Accumulator(acc, t)
     }
 
     /// Updates `next` from the accumulator of the previous position.
@@ -401,6 +486,11 @@ impl Network {
                 }
             }
         }
+        // Attacked pieces before and after, for networks with threats.
+        let with_threats = !self.threat_weights.is_empty();
+        let (t_old, t_new) =
+            if with_threats { (prev.1, threatened(new)) } else { ([0; 2], [0; 2]) };
+        next.1 = t_new;
         for view in Color::ALL {
             let from = &prev.0[view.idx() * h..][..h];
             let to = &mut next.0[view.idx() * h..][..h];
@@ -433,6 +523,22 @@ impl Network {
                     }
                     for p in subs {
                         to.iter_mut().zip(row(p)).for_each(|(x, w)| *x = x.wrapping_sub(*w));
+                    }
+                }
+            }
+            if with_threats {
+                for c in Color::ALL {
+                    for k in Kind::ALL {
+                        let was = old.bb(c, k) & t_old[c.idx()];
+                        let now = new.bb(c, k) & t_new[c.idx()];
+                        for sq in Squares(now & !was) {
+                            let w = self.threat_row(feature(view, mirror, c, k, sq));
+                            to.iter_mut().zip(w).for_each(|(x, w)| *x = x.wrapping_add(*w));
+                        }
+                        for sq in Squares(was & !now) {
+                            let w = self.threat_row(feature(view, mirror, c, k, sq));
+                            to.iter_mut().zip(w).for_each(|(x, w)| *x = x.wrapping_sub(*w));
+                        }
                     }
                 }
             }
@@ -645,6 +751,7 @@ pub(crate) mod tests {
             kings: KING_LAYOUT,
             feature_weights: v(FEATURES * king_buckets(&KING_LAYOUT) * 16, 40),
             feature_biases: v(16, 40),
+            threat_weights: Vec::new(),
             output_weights: v(64 * BUCKETS, 60),
             output_biases: vec![100; 2 * BUCKETS],
             head: None,
@@ -709,6 +816,7 @@ pub(crate) mod tests {
             kings: NOVA_KINGS,
             feature_weights: fw,
             feature_biases: fb,
+            threat_weights: Vec::new(),
             output_weights: Vec::new(),
             output_biases: Vec::new(),
             head: Some(Box::new(head)),
@@ -758,6 +866,63 @@ pub(crate) mod tests {
             acc = next;
             assert_eq!(acc, net.refresh(&board));
             assert_eq!(net.evaluate(&acc, &board), net.evaluate(&net.refresh(&board), &board));
+        }
+    }
+
+    fn random_threat_net() -> Network {
+        let mut net = random_net();
+        let mut rng = Rng(5);
+        net.threat_weights = (0..FEATURES * 16).map(|_| rng.below(80) as i16 - 40).collect();
+        net
+    }
+
+    #[test]
+    fn threat_files_round_trip() {
+        let net = random_threat_net();
+        let bytes = net.to_bytes();
+        assert_eq!(&bytes[..8], THREAT_MAGIC);
+        assert_eq!(Network::from_bytes(&bytes).unwrap(), net);
+        assert!(Network::from_bytes(&bytes[..bytes.len() - 1]).is_err());
+    }
+
+    #[test]
+    fn threats_are_pieces_en_prise() {
+        // The white knight on f3 is attacked by the e4 pawn; nothing black is attacked.
+        let b = Board::from_fen("4k3/8/8/8/4p3/5N2/8/4K3 w - - 0 1").unwrap();
+        let t = threatened(&b);
+        assert_eq!(t[Color::White.idx()], Square(21).bb());
+        assert_eq!(t[Color::Black.idx()], 0);
+        // Knights on d4 and e6 attack each other, both defended by pawns: neither is
+        // en prise. The undefended rook on a8 attacked by the bishop on h1 is.
+        let b = Board::from_fen("r3k3/3p4/4n3/8/3N4/4P3/8/4K2B w - - 0 1").unwrap();
+        let t = threatened(&b);
+        assert_eq!(t[Color::White.idx()], 0);
+        assert_eq!(t[Color::Black.idx()], Square(56).bb());
+    }
+
+    #[test]
+    fn threat_updates_match_refresh() {
+        let net = random_threat_net();
+        let mut rng = Rng(13);
+        for fen in [
+            crate::board::START_FEN,
+            "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+        ] {
+            let mut board = Board::from_fen(fen).unwrap();
+            let mut acc = net.refresh(&board);
+            let mut cache = RefreshCache::default();
+            for _ in 0..300 {
+                let moves = board.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                let old = board;
+                board.make_move(moves[rng.below(moves.len())]);
+                let mut next = Accumulator::default();
+                net.update(&acc, &old, &board, &mut next, &mut cache);
+                acc = next;
+                assert_eq!(acc, net.refresh(&board));
+            }
         }
     }
 

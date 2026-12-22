@@ -104,7 +104,70 @@ def decode(rec, kings, rows):
     score = b[:, 26] | (b[:, 27] << 8)
     score = (score - 65536 * (score >= 32768)).float() / SCALE  # signed 16-bit
     result = b[:, 28].float() / 2
-    return own_b, opp_b, own, opp, bucket, score, result
+    threats = threat_indices(piece, empty, flip) if THREATS else None
+    return own_b, opp_b, own, opp, bucket, score, result, threats
+
+
+def shift(x, dr, df):
+    """[B, 8, 8] boards moved dr ranks up and df files right; what falls off is lost."""
+    out = torch.zeros_like(x)
+    out[:, max(dr, 0):8 + min(dr, 0), max(df, 0):8 + min(df, 0)] = \
+        x[:, max(-dr, 0):8 + min(-dr, 0), max(-df, 0):8 + min(-df, 0)]
+    return out
+
+
+KNIGHT = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)]
+KING = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]
+DIAGONAL, STRAIGHT = KING[1::2], KING[0::2]
+
+
+def threat_indices(piece, empty, flip):
+    """The pieces en prise (attacked and not defended, or attacked by a cheaper
+    piece; never kings), as threat-table indices for each side, padded with
+    FEATURES. The same set as `threatened` in src/nnue.rs, in the side to move's
+    view, where its pawns move up the board."""
+    n = len(piece)
+    grid = lambda m: m.view(n, 8, 8)
+    has = lambda p: grid((piece == p) & ~empty)
+    free = grid(empty)
+
+    def rays(src, dirs):
+        out = torch.zeros_like(src)
+        for dr, df in dirs:
+            ray = shift(src, dr, df)
+            out |= ray
+            for _ in range(6):
+                ray = shift(ray & free, dr, df)
+                out |= ray
+        return out
+
+    def tiers(o, up):  # o: 0 for the side to move's pieces, 6 for the other side's
+        pawns = shift(has(o), up, 1) | shift(has(o), up, -1)
+        minors = pawns.clone()
+        for dr, df in KNIGHT:
+            minors |= shift(has(o + 1), dr, df)
+        minors |= rays(has(o + 2), DIAGONAL)
+        rooks = minors | rays(has(o + 3), STRAIGHT)
+        every = rooks | rays(has(o + 4), DIAGONAL + STRAIGHT)
+        for dr, df in KING:
+            every |= shift(has(o + 5), dr, df)
+        return [t.reshape(n, 64) for t in (pawns, minors, rooks, every)]
+
+    mine, theirs = tiers(0, 1), tiers(6, -1)
+    en_prise = torch.zeros_like(empty)
+    for o, att, dfn in ((0, theirs, mine), (6, mine, theirs)):
+        side = (piece >= o) & (piece < o + 6) & ~empty
+        p = piece - o
+        hanging = side & att[3] & ~dfn[3] & (p != 5)
+        cheaper = side & (((p == 1) | (p == 2)) & att[0] | (p == 3) & att[1] | (p == 4) & att[2])
+        en_prise |= hanging | cheaper
+    sq = torch.arange(64, device=piece.device)
+    own = (piece * 64 + sq).masked_fill(~en_prise, FEATURES)
+    opp = ((piece + 6) % 12 * 64 + (sq ^ flip)).masked_fill(~en_prise, FEATURES)
+    return own, opp
+
+
+THREATS = False  # set by --threats
 
 
 class Net(torch.nn.Module):
@@ -121,6 +184,10 @@ class Net(torch.nn.Module):
         self.fb = torch.nn.Parameter((torch.rand(hidden) - 0.5) * 0.1)
         self.ow = torch.nn.Parameter((torch.rand(BUCKETS, 2, 2 * hidden) - 0.5) * 0.1)
         self.ob = torch.nn.Parameter((torch.rand(BUCKETS, 2) - 0.5) * 0.1)
+        # Threat rows start at zero: a network loaded into this one plays as before.
+        self.threats = THREATS
+        if THREATS:
+            self.tw = torch.nn.Parameter(torch.zeros(FEATURES + 1, hidden))
         if self.layers:
             l1, l2 = self.layers
             r = lambda *n: torch.nn.Parameter((torch.rand(*n) - 0.5) * 2 / math.sqrt(n[-1]))
@@ -133,19 +200,24 @@ class Net(torch.nn.Module):
         with torch.no_grad():
             self.ft[self.rows].zero_()
             self.factor[FEATURES].zero_()
+            if self.threats:
+                self.tw[FEATURES].zero_()
 
     def merged(self):
         """Feature weights as the engine sees them: bucket plus factor."""
         buckets = self.rows // FEATURES
         return self.ft[: self.rows] + self.factor[:FEATURES].repeat(buckets, 1)
 
-    def forward(self, own_b, opp_b, own, opp, bucket):
-        def side(idx_b, idx):
+    def forward(self, own_b, opp_b, own, opp, bucket, threats=None):
+        def side(idx_b, idx, t):
             bucketed = F.embedding_bag(idx_b, self.ft, mode="sum", padding_idx=self.rows)
             shared = F.embedding_bag(idx, self.factor, mode="sum", padding_idx=FEATURES)
+            if t is not None:
+                shared = shared + F.embedding_bag(t, self.tw, mode="sum", padding_idx=FEATURES)
             return bucketed + shared + self.fb
 
-        acc = torch.cat([side(own_b, own), side(opp_b, opp)], 1).clamp(0, 1)
+        t_own, t_opp = threats if threats is not None else (None, None)
+        acc = torch.cat([side(own_b, own, t_own), side(opp_b, opp, t_opp)], 1).clamp(0, 1)
         act = acc * acc
         if self.layers:
             l1, l2 = self.layers
@@ -278,8 +350,8 @@ HARD = 0.0  # extra weight on the positions the network gets most wrong; set by 
 
 
 def loss_of(net, rec, kings, train=False):
-    own_b, opp_b, own, opp, bucket, score, result = decode(rec, kings, net.rows)
-    x, u = net(own_b, opp_b, own, opp, bucket)
+    own_b, opp_b, own, opp, bucket, score, result, threats = decode(rec, kings, net.rows)
+    x, u = net(own_b, opp_b, own, opp, bucket, threats) if threats is not None else net(own_b, opp_b, own, opp, bucket)
     target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
     guess = torch.sigmoid(x)
     error = (x - score).abs().clamp(max=1).detach()
@@ -313,11 +385,13 @@ def save(net, path):
         with open(path, "wb") as f:
             f.write(b"".join(parts))
         return
+    threat = [rounded(net.tw[:FEATURES].clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes()] if net.threats else []
     parts = [
-        b"SDNNUE03",
+        b"SDNNUE06" if net.threats else b"SDNNUE03",
         struct.pack("<I", h),
         bytes(net.kings),
         rounded(net.merged().clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
+        *threat,
         rounded(net.fb, QA).astype("<i2").tobytes(),
         rounded(net.ow, QB).astype("<i2").tobytes(),  # bucket, output, stm half then other half
         rounded(net.ob, QA * QB).astype("<i4").tobytes(),
@@ -354,8 +428,15 @@ def load_network(net, path):
         net.zero_padding()
         print(f"starting from {path}", flush=True)
         return
-    kings, start = (list(data[12:44]), 44) if magic == b"SDNNUE03" else (FLAT, 12)
+    kings, start = (list(data[12:44]), 44) if magic in (b"SDNNUE03", b"SDNNUE06") else (FLAT, 12)
     rows = (max(kings) + 1) * FEATURES
+    if magic == b"SDNNUE06":  # the threat table follows the feature weights
+        if not net.threats:
+            raise SystemExit(f"{path} has threat inputs; train it with --threats")
+        tw = np.frombuffer(data[start + rows * h * 2:], dtype="<i2", count=FEATURES * h)
+        with torch.no_grad():
+            net.tw[:FEATURES] = torch.tensor(tw.astype(np.float32) / QA, device=net.fb.device).reshape(FEATURES, h)
+        data = data[:start + rows * h * 2] + data[start + rows * h * 2 + tw.nbytes:]
     shorts = np.frombuffer(data[start:], dtype="<i2", count=rows * h + h + BUCKETS * 4 * h)
     longs = np.frombuffer(data[start + shorts.nbytes:], dtype="<i4", count=BUCKETS * 2)
     f = lambda a, q: torch.tensor(a.astype(np.float32) / q, device=net.fb.device)
@@ -446,6 +527,8 @@ def main():
                     help="a glob of .bin shards that grows while training (converters adding to it); "
                          "each epoch samples --epoch-positions from every shard finished so far")
     ap.add_argument("--epoch-positions", type=int, default=100_000_000)
+    ap.add_argument("--threats", action="store_true",
+                    help="add threat inputs (pieces en prise; an SDNNUE06 file)")
     ap.add_argument("--ema", type=float, default=0.9995,
                     help="decay of the weight average kept beside the weights (0: none)")
     ap.add_argument("--threads", type=int, default=0, help="CPU threads for PyTorch (0: its default)")
@@ -460,10 +543,11 @@ def main():
         args.stream = True
     # A warm start only needs to adjust a trained network; a full rate undoes it.
     args.lr = args.lr or (0.0003 if args.init else 0.001)
-    global RESULT_WEIGHT, NOVA, HARD
+    global RESULT_WEIGHT, NOVA, HARD, THREATS
     RESULT_WEIGHT = args.result_weight
     HARD = args.hard
     NOVA = args.arch == "nova"
+    THREATS = args.threats
     timed = args.hours > 0
     if timed:
         args.epochs = 0  # recorded in the checkpoint; a timed run has no fixed count
