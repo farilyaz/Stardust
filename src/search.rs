@@ -1183,19 +1183,44 @@ impl Searcher {
             depth -= 1;
         }
 
-        let moves = if ply == 0 { self.root_moves(board) } else { board.legal_moves() };
-        if moves.is_empty() {
+        // The remembered move usually ends the search here, so it is tried before
+        // the others are even generated.
+        let mut first = Some(tt_move).filter(|&m| ply > 0 && !m.is_none() && board.is_legal(m));
+        let early = first;
+        let moves = match early {
+            Some(_) => MoveList::default(),
+            None if ply == 0 => self.root_moves(board),
+            None => board.legal_moves(),
+        };
+        if moves.is_empty() && early.is_none() {
             return if in_check { -MATE + ply as i32 } else { 0 };
         }
         let killers = self.killers[ply];
-        let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply));
+        let mut picker = early
+            .is_none()
+            .then(|| Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply)));
         let original_alpha = alpha;
         let (mut best, mut best_move) = (-INF, Move::NONE);
         let (mut tried, mut n_tried) = ([Move::NONE; 64], 0);
         let (mut tried_captures, mut n_captures) = ([Move::NONE; 32], 0);
         let mut index = 0;
 
-        while let Some(m) = picker.next(board) {
+        loop {
+            let m = match first.take() {
+                Some(m) => m,
+                None => {
+                    let picker = picker.get_or_insert_with(|| {
+                        let moves = board.legal_moves();
+                        Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply))
+                    });
+                    let Some(m) = picker.next(board) else { break };
+                    // Sorted first, but already searched.
+                    if Some(m) == early {
+                        continue;
+                    }
+                    m
+                }
+            };
             if m == excluded || (ply == 0 && self.root_skip.contains(&m)) {
                 continue;
             }

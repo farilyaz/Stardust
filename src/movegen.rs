@@ -15,6 +15,63 @@ impl Board {
         self.generate(&mut list, true);
         list
     }
+    /// Whether `m`, perhaps remembered from another position, is legal here. Much
+    /// cheaper than generating every move.
+    pub fn is_legal(&self, m: Move) -> bool {
+        if m.is_castle() || m.is_ep() {
+            return self.legal_moves().contains(&m);
+        }
+        let (us, them, occ) = (self.stm, !self.stm, self.occ());
+        let (from, to) = (m.from(), m.to());
+        let promotes = m.promotion().is_some();
+        if self.color(us) & from.bb() == 0
+            || self.color(us) & to.bb() != 0
+            || m.is_capture() != (self.color(them) & to.bb() != 0)
+            || !(promotes || [Move::QUIET, Move::DOUBLE, Move::CAPTURE].contains(&m.flag()))
+        {
+            return false;
+        }
+        let Some(kind) = self.kind_at(from) else { return false };
+        let ksq = self.king(us);
+        if kind == Kind::Pawn {
+            if promotes != (us.rel_rank(to.rank()) == 7) {
+                return false;
+            }
+            let ahead = |sq: Square| if us == Color::White { sq.0 + 8 } else { sq.0 - 8 };
+            let reaches = if m.is_capture() {
+                attacks::pawn(us, from) & to.bb() != 0
+            } else if m.flag() == Move::DOUBLE {
+                us.rel_rank(from.rank()) == 1
+                    && occ & Square(ahead(from)).bb() == 0
+                    && to.0 == ahead(Square(ahead(from)))
+            } else {
+                to.0 == ahead(from)
+            };
+            if !reaches {
+                return false;
+            }
+        } else if promotes
+            || m.flag() == Move::DOUBLE
+            || attacks::piece(kind, from, occ) & to.bb() == 0
+        {
+            return false;
+        }
+        if kind == Kind::King {
+            return self.attackers_to(to, occ ^ from.bb()) & self.color(them) == 0;
+        }
+        let checkers = self.checkers();
+        if checkers.count_ones() > 1 {
+            return false;
+        }
+        if checkers != 0 {
+            let checker = Square(checkers.trailing_zeros() as u8);
+            if (checkers | attacks::between(ksq, checker)) & to.bb() == 0 {
+                return false;
+            }
+        }
+        self.pinned(ksq) & from.bb() == 0 || attacks::line(ksq, from) & to.bb() != 0
+    }
+
     /// Parses UCI notation, accepting either castling spelling.
     pub fn parse_uci(&self, s: &str) -> Option<Move> {
         let moves = self.legal_moves();
@@ -165,4 +222,34 @@ pub fn perft(board: &Board, depth: u32) -> u64 {
             perft(&next, depth - 1)
         })
         .sum()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn is_legal_agrees_with_the_generator() {
+        let mut rng = Rng(21);
+        for fen in [
+            crate::board::START_FEN,
+            "r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1",
+            "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+        ] {
+            for _ in 0..4 {
+                let mut b = Board::from_fen(fen).unwrap();
+                for _ in 0..60 {
+                    let moves = b.legal_moves();
+                    if moves.is_empty() {
+                        break;
+                    }
+                    for bits in 0..=u16::MAX {
+                        let m = Move(bits);
+                        assert_eq!(b.is_legal(m), moves.contains(&m), "{} {bits:#06x}", b.fen());
+                    }
+                    b.make_move(moves[rng.below(moves.len())]);
+                }
+            }
+        }
+    }
 }
