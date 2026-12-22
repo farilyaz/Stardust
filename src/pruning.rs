@@ -3,6 +3,11 @@
 //!
 //! The weights change the hand-written rules, which all zeros leave alone.
 //! They are learned from game results, in `selfplay::learn_pruning`.
+
+/// The round-2 network reports less uncertainty than the one the margins were tuned on
+/// (median 36 cp against 57); this rescales it where the margins use it.
+const UNC_SCALE: f32 = 1.5;
+
 pub const WEIGHTS: usize = 41;
 
 /// What the search knows about a move just before searching it.
@@ -102,7 +107,7 @@ impl Pruning {
     pub fn futility(&self, depth: i32, uncertainty: i32) -> i32 {
         let w = &self.0;
         let margin = 90.0 + 15.0 * w[16] + (90.0 + 12.0 * w[17]) * depth as f32;
-        (margin + uncertainty as f32 * (1.0 + 0.3 * w[18])) as i32
+        (margin + uncertainty as f32 * UNC_SCALE * (1.0 + 0.3 * w[18])) as i32
     }
 
     /// Quiet moves with a worse history than this are skipped.
@@ -120,12 +125,12 @@ impl Pruning {
     pub fn winning(&self, depth: i32, uncertainty: i32) -> i32 {
         let w = &self.0;
         let margin = (75.0 + 9.0 * w[21]) * depth as f32;
-        (margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
+        (margin + uncertainty as f32 * UNC_SCALE * (0.5 + 0.2 * w[22])) as i32
     }
 
     /// A position this far below alpha only has its captures searched.
     pub fn losing(&self, depth: i32, uncertainty: i32) -> i32 {
-        (220.0 + 25.0 * self.0[23]) as i32 * depth + uncertainty
+        (220.0 + 25.0 * self.0[23]) as i32 * depth + (uncertainty as f32 * UNC_SCALE) as i32
     }
 
     /// Reduction after passing the move.
