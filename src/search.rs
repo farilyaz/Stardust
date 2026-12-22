@@ -20,6 +20,8 @@ const HISTORY_MAX: i32 = 16_384;
 /// Colour, piece and target square of a move, as one index.
 const PLACES: usize = 12 * 64;
 const NO_PLACE: usize = usize::MAX;
+/// Pawn structures the pawn history tells apart.
+const PAWN_HISTORY: usize = 512;
 const CORRECTION_SIZE: usize = 1 << 14;
 const CORRECTION_MAX: i32 = 64 * 32;
 /// Correction tables: pawns, each side's other pieces, and the last two moves.
@@ -171,7 +173,14 @@ pub struct Searcher {
     /// Set while thinking on the opponent's time: time limits wait until it clears.
     pub ponder: Arc<AtomicBool>,
     pondering: bool,
-    history: Box<[[[i32; 64]; 64]; 2]>,
+    /// How well quiet moves have done, by side, whether the piece leaves and
+    /// enters a square the enemy attacks, and the two squares.
+    history: Box<[[[[i32; 64]; 64]; 4]; 2]>,
+    /// The same by pawn structure, moving piece and target square.
+    pawn_history: Vec<i16>,
+    /// Squares the enemy attacks at each ply, and the move played there.
+    threats: [u64; MAX_PLY + 2],
+    moves: [Move; MAX_PLY + 2],
     /// How well captures have done, by moving piece, target square and victim.
     captures: Vec<i16>,
     /// How well a move follows the one played one or two plies earlier.
@@ -282,7 +291,10 @@ impl Searcher {
             stop: Arc::new(AtomicBool::new(false)),
             ponder: Arc::new(AtomicBool::new(false)),
             pondering: false,
-            history: Box::new([[[0; 64]; 64]; 2]),
+            history: Box::new([[[[0; 64]; 64]; 4]; 2]),
+            pawn_history: vec![0; PAWN_HISTORY * PLACES],
+            threats: [0; MAX_PLY + 2],
+            moves: [Move::NONE; MAX_PLY + 2],
             captures: vec![0; PLACES * 6],
             follow: vec![0; 2 * PLACES * PLACES],
             correction: vec![[0; 2]; CORRECTIONS * CORRECTION_SIZE],
@@ -327,7 +339,8 @@ impl Searcher {
     }
 
     fn clear_history(&mut self) {
-        *self.history = [[[0; 64]; 64]; 2];
+        *self.history = [[[[0; 64]; 64]; 4]; 2];
+        self.pawn_history.fill(0);
         self.captures.fill(0);
         self.follow.fill(0);
         self.correction.fill([0; 2]);
@@ -809,14 +822,46 @@ impl Searcher {
         (before != NO_PLACE).then(|| ((back - 1) * PLACES + before) * PLACES + place)
     }
 
+    /// Whether `m` leaves (1) and enters (2) a square the enemy attacks.
+    fn danger(&self, m: Move, ply: usize) -> usize {
+        let t = self.threats[ply];
+        (t >> m.from().idx() & 1 | (t >> m.to().idx() & 1) << 1) as usize
+    }
+
+    fn pawn_place(board: &Board, place: usize) -> usize {
+        pawn_slot(board) % PAWN_HISTORY * PLACES + place
+    }
+
+    /// The opponent found nothing good against our last quiet move, so it did well.
+    fn reward_previous(&mut self, board: &Board, ply: usize, depth: i32) {
+        let Some(back) = ply.checked_sub(1) else { return };
+        let (m, place) = (self.moves[back], self.places[back]);
+        if place == NO_PLACE || !m.is_quiet() {
+            return;
+        }
+        let bonus = self.pruning.bonus(depth) / 2;
+        let danger = self.danger(m, back);
+        let h = &mut self.history[(!board.stm).idx()][danger][m.from().idx()][m.to().idx()];
+        *h += bonus - *h * bonus / HISTORY_MAX;
+        for b in 1..=2 {
+            if let Some(i) = self.follow_slot(back, b, place) {
+                let h = self.follow[i] as i32;
+                self.follow[i] = (h + bonus - h * bonus / HISTORY_MAX) as i16;
+            }
+        }
+    }
+
     /// Everything known about how well a quiet move has done.
     fn quiet_history(&self, board: &Board, m: Move, ply: usize) -> i32 {
         let place = Self::place(board, m);
-        let mut h = self.history[board.stm.idx()][m.from().idx()][m.to().idx()];
+        let mut h =
+            self.history[board.stm.idx()][self.danger(m, ply)][m.from().idx()][m.to().idx()];
+        h += self.pawn_history[Self::pawn_place(board, place)] as i32;
         for back in 1..=2 {
             h += self.follow_slot(ply, back, place).map_or(0, |i| self.follow[i] as i32);
         }
-        h
+        // Four tables, on the scale of the three the limits were tuned for.
+        h * 3 / 4
     }
 
     #[inline(always)]
@@ -1148,6 +1193,7 @@ impl Searcher {
                 next.make_move(m);
                 self.tt.prefetch(next.hash);
                 self.places[ply] = Self::place(board, m);
+                self.moves[ply] = m;
                 self.enter(&next, ply);
                 let mut s = -self.quiesce(&next, -probcut, -probcut + 1, ply + 1);
                 if s >= probcut {
@@ -1172,6 +1218,7 @@ impl Searcher {
             return if in_check { -MATE + ply as i32 } else { 0 };
         }
         let killers = self.killers[ply];
+        self.threats[ply] = board.attacked_by(!board.stm);
         let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply));
         let original_alpha = alpha;
         let (mut best, mut best_move) = (-INF, Move::NONE);
@@ -1279,6 +1326,7 @@ impl Searcher {
             }
 
             self.places[ply] = Self::place(board, m);
+            self.moves[ply] = m;
             self.enter(&next, ply);
             let new_depth = depth - 1 + extension;
             let mut s;
@@ -1374,6 +1422,9 @@ impl Searcher {
             Bound::Upper
         };
         self.tt.put(board.hash, best_move, to_tt(best, ply), depth, bound);
+        if bound == Bound::Upper {
+            self.reward_previous(board, ply, depth);
+        }
         let quiet_best = best_move.is_none() || best_move.is_quiet();
         let useful = match bound {
             Bound::Lower => best > static_score,
@@ -1410,9 +1461,13 @@ impl Searcher {
         let bonus = self.pruning.bonus(depth);
         let us = board.stm.idx();
         for (q, delta) in tried.iter().map(|&q| (q, -bonus)).chain([(m, bonus)]) {
-            let h = &mut self.history[us][q.from().idx()][q.to().idx()];
+            let danger = self.danger(q, ply);
+            let h = &mut self.history[us][danger][q.from().idx()][q.to().idx()];
             *h += delta - *h * bonus / HISTORY_MAX;
             let place = Self::place(board, q);
+            let h = &mut self.pawn_history[Self::pawn_place(board, place)];
+            let v = *h as i32;
+            *h = (v + delta - v * bonus / HISTORY_MAX) as i16;
             for back in 1..=2 {
                 if let Some(i) = self.follow_slot(ply, back, place) {
                     let h = self.follow[i] as i32;
@@ -1489,6 +1544,9 @@ impl Searcher {
         let moves = if in_check { board.legal_moves() } else { board.noisy_moves() };
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let killers = [Move::NONE; 2];
+        if in_check {
+            self.threats[ply] = board.attacked_by(!board.stm);
+        }
         let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply));
         let mut best_move = Move::NONE;
         while let Some(m) = picker.next() {
@@ -1506,6 +1564,7 @@ impl Searcher {
             next.make_move(m);
             self.tt.prefetch(next.hash);
             self.places[ply] = Self::place(board, m);
+            self.moves[ply] = m;
             self.enter(&next, ply);
             let s = -self.quiesce(&next, -beta, -alpha, ply + 1);
             self.keys.pop();

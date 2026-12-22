@@ -288,6 +288,16 @@ impl Board {
             | (attacks::rook(sq, occ) & (p[3] | p[4]))
             | (attacks::king(sq) & p[5])
     }
+    /// Every square a piece of `side` attacks.
+    pub fn attacked_by(&self, side: Color) -> Bitboard {
+        let occ = self.occ();
+        let kinds = [Kind::Knight, Kind::Bishop, Kind::Rook, Kind::Queen, Kind::King];
+        let pawns = Squares(self.bb(side, Kind::Pawn)).map(|s| attacks::pawn(side, s));
+        let pieces = kinds
+            .into_iter()
+            .flat_map(|k| Squares(self.bb(side, k)).map(move |s| attacks::piece(k, s, occ)));
+        pawns.chain(pieces).fold(0, |all, a| all | a)
+    }
     pub fn checkers(&self) -> Bitboard {
         self.attackers_to(self.king(self.stm), self.occ()) & self.color(!self.stm)
     }
