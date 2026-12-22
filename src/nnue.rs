@@ -211,6 +211,82 @@ pub fn threatened(board: &Board) -> [Bitboard; 2] {
     t
 }
 
+/// Squares where a piece of `c` stood before and a different one stands now,
+/// which only castling can do.
+fn replaced(old: &Board, new: &Board, c: Color) -> Bitboard {
+    if old.bb(c, Kind::King) == new.bb(c, Kind::King) {
+        return 0;
+    }
+    old.color(c) & new.color(c) & (old.bb(c, Kind::Rook) ^ new.bb(c, Kind::Rook))
+}
+
+/// Weight rows to add to and take from an accumulator together.
+#[derive(Default)]
+struct Rows<'a> {
+    adds: Few<'a>,
+    subs: Few<'a>,
+}
+struct Few<'a>([&'a [i16]; 40], usize);
+impl Default for Few<'_> {
+    fn default() -> Self {
+        Few([&[]; 40], 0)
+    }
+}
+
+impl<'a> Rows<'a> {
+    fn add(&mut self, row: &'a [i16]) {
+        self.adds.0[self.adds.1] = row;
+        self.adds.1 += 1;
+    }
+    fn sub(&mut self, row: &'a [i16]) {
+        self.subs.0[self.subs.1] = row;
+        self.subs.1 += 1;
+    }
+    /// `to = from + adds - subs`, with a loop of its own for each usual count so
+    /// that every value is loaded and stored once.
+    fn apply(&self, from: &[i16], to: &mut [i16]) {
+        let (a, s) = (&self.adds.0[..self.adds.1], &self.subs.0[..self.subs.1]);
+        // The first three of each, then the rest one by one.
+        macro_rules! pick {
+            ($($x:literal $y:literal),*) => {
+                match (a.len().min(3), s.len().min(3)) {
+                    $(($x, $y) => combine::<$x, $y>(from, to, a, s),)*
+                    _ => unreachable!(),
+                }
+            };
+        }
+        pick!(0 0, 0 1, 0 2, 0 3, 1 0, 1 1, 1 2, 1 3, 2 0, 2 1, 2 2, 2 3, 3 0, 3 1, 3 2, 3 3);
+        for row in a.iter().skip(3) {
+            to.iter_mut().zip(*row).for_each(|(x, w)| *x = x.wrapping_add(*w));
+        }
+        for row in s.iter().skip(3) {
+            to.iter_mut().zip(*row).for_each(|(x, w)| *x = x.wrapping_sub(*w));
+        }
+    }
+}
+
+fn combine<const A: usize, const S: usize>(
+    from: &[i16],
+    to: &mut [i16],
+    adds: &[&[i16]],
+    subs: &[&[i16]],
+) {
+    let h = from.len();
+    let to = &mut to[..h];
+    let adds: [&[i16]; A] = std::array::from_fn(|j| &adds[j][..h]);
+    let subs: [&[i16]; S] = std::array::from_fn(|j| &subs[j][..h]);
+    for i in 0..h {
+        let mut x = from[i];
+        for row in &adds {
+            x = x.wrapping_add(row[i]);
+        }
+        for row in &subs {
+            x = x.wrapping_sub(row[i]);
+        }
+        to[i] = x;
+    }
+}
+
 pub fn bucket(board: &Board) -> usize {
     (board.occ().count_ones() as usize).saturating_sub(2).min(31) / 4
 }
@@ -491,6 +567,27 @@ impl Network {
         let (t_old, t_new) =
             if with_threats { (prev.1, threatened(new)) } else { ([0; 2], [0; 2]) };
         next.1 = t_new;
+        // Pieces that came to be en prise (true) or ceased to be: at most all 30.
+        let mut flips = [(Color::White, Kind::Pawn, Square(0), false); 64];
+        let mut n_flips = 0;
+        if with_threats {
+            for c in Color::ALL {
+                let (was, now) = (t_old[c.idx()], t_new[c.idx()]);
+                // A square may keep its flag while the piece on it changes.
+                let moved = old.color(c) ^ new.color(c);
+                for sq in Squares((was ^ now) | ((was | now) & (moved | replaced(old, new, c)))) {
+                    let (before, after) = (old.kind_at(sq), new.kind_at(sq));
+                    if let (true, Some(k)) = (was & sq.bb() != 0, before) {
+                        flips[n_flips] = (c, k, sq, false);
+                        n_flips += 1;
+                    }
+                    if let (true, Some(k)) = (now & sq.bb() != 0, after) {
+                        flips[n_flips] = (c, k, sq, true);
+                        n_flips += 1;
+                    }
+                }
+            }
+        }
         for view in Color::ALL {
             let from = &prev.0[view.idx() * h..][..h];
             let to = &mut next.0[view.idx() * h..][..h];
@@ -503,6 +600,22 @@ impl Network {
             let row = |&(c, k, sq): &(Color, Kind, Square)| {
                 self.row(base + feature(view, mirror, c, k, sq))
             };
+            if n_flips > 0 {
+                // Everything in one pass over the accumulator, as for a plain move.
+                let mut rows = Rows::default();
+                added[..n_add].iter().for_each(|p| rows.add(row(p)));
+                removed[..n_sub].iter().for_each(|p| rows.sub(row(p)));
+                for &(c, k, sq, now) in &flips[..n_flips] {
+                    let w = self.threat_row(feature(view, mirror, c, k, sq));
+                    if now {
+                        rows.add(w)
+                    } else {
+                        rows.sub(w)
+                    }
+                }
+                rows.apply(from, to);
+                continue;
+            }
             match (&added[..n_add], &removed[..n_sub]) {
                 ([a], [s]) => {
                     let (a, s) = (row(a), row(s));
@@ -523,22 +636,6 @@ impl Network {
                     }
                     for p in subs {
                         to.iter_mut().zip(row(p)).for_each(|(x, w)| *x = x.wrapping_sub(*w));
-                    }
-                }
-            }
-            if with_threats {
-                for c in Color::ALL {
-                    for k in Kind::ALL {
-                        let was = old.bb(c, k) & t_old[c.idx()];
-                        let now = new.bb(c, k) & t_new[c.idx()];
-                        for sq in Squares(now & !was) {
-                            let w = self.threat_row(feature(view, mirror, c, k, sq));
-                            to.iter_mut().zip(w).for_each(|(x, w)| *x = x.wrapping_add(*w));
-                        }
-                        for sq in Squares(was & !now) {
-                            let w = self.threat_row(feature(view, mirror, c, k, sq));
-                            to.iter_mut().zip(w).for_each(|(x, w)| *x = x.wrapping_sub(*w));
-                        }
                     }
                 }
             }
