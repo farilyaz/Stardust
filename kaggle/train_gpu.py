@@ -599,10 +599,11 @@ def main():
 
     def save_all(epoch, loss, improved=False):
         # The network file always holds the best epoch so far; the checkpoint holds
-        # the latest state, to resume from.
+        # the latest state, to resume from. Hard-example training minimises a weighted
+        # loss, so the plain held-out loss cannot pick its best epoch: keep the latest.
         if hf:
             hf.wait()
-        if improved:
+        if improved or HARD > 0:
             save(net, args.out)
         torch.save({"hidden": args.hidden, "kings": layout, "layers": layers, "epochs": args.epochs, "epoch": epoch, "loss": loss,
                     "used": used, "best": best, "stale": stale, "net": net.state_dict(), "opt": opt.state_dict(),

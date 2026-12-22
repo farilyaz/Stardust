@@ -40,7 +40,7 @@ file_for() {
 free_gb() { df -Pk "$WORK" | awk 'NR==2 {print int($4 / 1048576)}'; }
 fetch() { # month -> local path
   local f; f=$(file_for "$1")
-  [ -s "$WORK/raw/$f" ] || curl -sSfL --retry 5 -o "$WORK/raw/$f.part" \
+  [ -s "$WORK/raw/$f" ] || curl -sSfL --retry 8 --retry-all-errors --retry-delay 20 -C - -o "$WORK/raw/$f.part" \
     "https://huggingface.co/datasets/$REPO/resolve/main/$f" && mv "$WORK/raw/$f.part" "$WORK/raw/$f" 2>/dev/null
   echo "$WORK/raw/$f"
 }
