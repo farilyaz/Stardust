@@ -22,7 +22,7 @@ const PLACES: usize = 12 * 64;
 const NO_PLACE: usize = usize::MAX;
 mod hybrid;
 /// The default for the `TreeNodes` option.
-const TREE_NODES: u64 = 0;
+const TREE_NODES: u64 = 2000;
 const CORRECTION_SIZE: usize = 1 << 14;
 const CORRECTION_MAX: i32 = 64 * 32;
 /// Correction tables: pawns, each side's other pieces, and the last two moves.
