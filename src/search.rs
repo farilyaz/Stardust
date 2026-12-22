@@ -1140,7 +1140,7 @@ impl Searcher {
             let noisy = board.noisy_moves();
             let killers = [Move::NONE; 2];
             let mut picker = Picker::new(&noisy, |m| self.order(board, m, tt_move, &killers, ply));
-            while let Some(m) = picker.next() {
+            while let Some(m) = picker.next(board) {
                 if !board.see_ge(m, probcut - eval.score) {
                     continue;
                 }
@@ -1179,7 +1179,7 @@ impl Searcher {
         let (mut tried_captures, mut n_captures) = ([Move::NONE; 32], 0);
         let mut index = 0;
 
-        while let Some(m) = picker.next() {
+        while let Some(m) = picker.next(board) {
             if m == excluded || (ply == 0 && self.root_skip.contains(&m)) {
                 continue;
             }
@@ -1286,8 +1286,7 @@ impl Searcher {
                 s = -self.negamax(&next, -beta, -alpha, new_depth, ply + 1, !pv_node && !cut_node);
             } else {
                 let mut r = 0;
-                let good_see = quiet || board.see_ge(m, 0);
-                if depth >= 3 && index >= 2 && (quiet || !good_see) {
+                if depth >= 3 && index >= 2 && (quiet || !board.see_ge(m, 0)) {
                     let ctx = Context {
                         depth,
                         index,
@@ -1300,7 +1299,7 @@ impl Searcher {
                         killer: killers.contains(&m),
                         tt_move: !tt_move.is_none(),
                         tt_capture: tt_move.is_capture(),
-                        good_see,
+                        good_see: quiet,
                         history,
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
@@ -1436,11 +1435,10 @@ impl Searcher {
             let victim = if m.is_castle() { 0 } else { victim };
             let attacker = board.kind_at(m.from()).map_or(0, |k| k.idx() as i32);
             let promo = m.promotion().map_or(0, |k| k.idx() as i32 * 10);
-            let base = if board.see_ge(m, 0) { 1 << 20 } else { -(1 << 20) };
             let learned = self.captures[Self::capture_slot(board, m)] as i32
                 * self.pruning.capture_weight()
                 / 1024;
-            return base + victim * 2048 + promo * 128 + learned - attacker;
+            return GOOD_CAPTURE + victim * 2048 + promo * 128 + learned - attacker;
         }
         if m == killers[0] {
             return 100_001;
@@ -1491,14 +1489,21 @@ impl Searcher {
         let killers = [Move::NONE; 2];
         let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply));
         let mut best_move = Move::NONE;
-        while let Some(m) = picker.next() {
+        while let Some(m) = picker.next(board) {
             if !in_check {
                 let gain =
                     [100, 320, 330, 500, 950, 0][board.kind_at(m.to()).map_or(0, |k| k.idx())];
                 if m.promotion().is_none() && stand + gain + self.pruning.delta() <= alpha {
                     continue;
                 }
-                if !board.see_ge(m, self.pruning.capture_limit()) {
+                // The picker already knows which captures lose material.
+                let limit = self.pruning.capture_limit();
+                let keep = if limit == 0 && m != tt_move {
+                    !picker.losing
+                } else {
+                    board.see_ge(m, limit)
+                };
+                if !keep {
                     continue;
                 }
             }
@@ -1540,33 +1545,47 @@ fn pawn_slot(board: &Board) -> usize {
 /// it can never equal a legal move.
 const NULL_MARK: Move = Move(65);
 
+/// Ordering score of a capture that loses nothing, before its details. Losing
+/// ones are moved below the quiet moves, but only once they come up.
+const GOOD_CAPTURE: i32 = 1 << 20;
+
 /// Selection-sorts moves lazily, since most nodes need only the first few.
 struct Picker {
-    moves: [(i32, Move); 256],
-    len: usize,
+    moves: MoveList,
+    scores: [i32; 256],
     at: usize,
+    /// Whether the last move returned is a capture that loses material.
+    losing: bool,
 }
 
 impl Picker {
     fn new(list: &MoveList, score: impl Fn(Move) -> i32) -> Self {
-        let mut p = Picker { moves: [(0, Move::NONE); 256], len: list.len(), at: 0 };
-        for (slot, &m) in p.moves.iter_mut().zip(list.iter()) {
-            *slot = (score(m), m);
+        let mut p = Picker { moves: *list, scores: [0; 256], at: 0, losing: false };
+        for (slot, &m) in p.scores.iter_mut().zip(list.iter()) {
+            *slot = score(m);
         }
         p
     }
-    fn next(&mut self) -> Option<Move> {
-        if self.at >= self.len {
-            return None;
-        }
-        let mut best = self.at;
-        for i in self.at + 1..self.len {
-            if self.moves[i].0 > self.moves[best].0 {
-                best = i;
+
+    fn next(&mut self, board: &Board) -> Option<Move> {
+        let len = self.moves.len();
+        while self.at < len {
+            let left = &self.scores[self.at..len];
+            let top = left.iter().fold(i32::MIN, |a, &b| a.max(b));
+            let best = self.at + left.iter().position(|&s| s == top)?;
+            let m = self.moves[best];
+            // Most captures are never reached, so the exchange is worked out here.
+            let unchecked = (GOOD_CAPTURE / 2..2 * GOOD_CAPTURE).contains(&top);
+            if unchecked && !board.see_ge(m, 0) {
+                self.scores[best] -= 2 * GOOD_CAPTURE;
+                continue;
             }
+            self.scores.swap(self.at, best);
+            self.moves.swap(self.at, best);
+            self.at += 1;
+            self.losing = top < -GOOD_CAPTURE / 2;
+            return Some(m);
         }
-        self.moves.swap(self.at, best);
-        self.at += 1;
-        Some(self.moves[self.at - 1].1)
+        None
     }
 }

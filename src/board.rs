@@ -50,6 +50,8 @@ pub struct Board {
     pub halfmove: u16,
     pub fullmove: u16,
     pub hash: u64,
+    /// Enemy pieces giving check, kept up to date because every search node asks.
+    checkers: Bitboard,
     pub chess960: bool,
 }
 
@@ -70,6 +72,7 @@ impl Board {
             halfmove: 0,
             fullmove: 1,
             hash: 0,
+            checkers: 0,
             chess960: false,
         };
         let ranks: Vec<&str> = parts.next().ok_or("empty FEN")?.split('/').collect();
@@ -125,6 +128,7 @@ impl Board {
             return Err("side not to move is in check".into());
         }
         b.hash = b.compute_hash();
+        b.checkers = b.find_checkers();
         Ok(b)
     }
 
@@ -288,8 +292,11 @@ impl Board {
             | (attacks::rook(sq, occ) & (p[3] | p[4]))
             | (attacks::king(sq) & p[5])
     }
-    pub fn checkers(&self) -> Bitboard {
+    fn find_checkers(&self) -> Bitboard {
         self.attackers_to(self.king(self.stm), self.occ()) & self.color(!self.stm)
+    }
+    pub fn checkers(&self) -> Bitboard {
+        self.checkers
     }
     pub fn in_check(&self) -> bool {
         self.checkers() != 0
@@ -370,12 +377,14 @@ impl Board {
             self.ep = Some(e);
             self.hash ^= KEYS.ep[e.file() as usize];
         }
+        self.checkers = self.find_checkers();
     }
 
     pub fn make_null(&mut self) {
         self.clear_ep();
         self.halfmove += 1;
         self.switch_side();
+        self.checkers = 0; // the side that passed was not giving check
     }
 
     /// Neither side has enough material to deliver mate.
@@ -447,5 +456,34 @@ impl Board {
             }
         }
         side != self.stm
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stored_checkers_stay_right() {
+        let mut rng = Rng(3);
+        let mut checks = 0;
+        for _ in 0..200 {
+            let mut b = Board::startpos();
+            for _ in 0..150 {
+                let moves = b.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                b.make_move(moves[rng.below(moves.len())]);
+                assert_eq!(b.checkers(), b.find_checkers(), "{}", b.fen());
+                checks += b.in_check() as usize;
+                if !b.in_check() {
+                    let mut passed = b;
+                    passed.make_null();
+                    assert_eq!(passed.checkers(), passed.find_checkers(), "{}", b.fen());
+                }
+            }
+        }
+        assert!(checks > 100);
     }
 }

@@ -152,6 +152,7 @@ impl Move {
 }
 
 /// Fixed-size move list; no legal chess position exceeds 218 moves.
+#[derive(Clone, Copy)]
 pub struct MoveList {
     moves: [Move; 256],
     len: usize,
@@ -174,6 +175,12 @@ impl std::ops::Deref for MoveList {
     type Target = [Move];
     fn deref(&self) -> &[Move] {
         &self.moves[..self.len]
+    }
+}
+
+impl std::ops::DerefMut for MoveList {
+    fn deref_mut(&mut self) -> &mut [Move] {
+        &mut self.moves[..self.len]
     }
 }
 
