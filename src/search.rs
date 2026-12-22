@@ -675,15 +675,6 @@ impl Searcher {
             }
         };
         e.score = e.score * (200 - board.halfmove.min(100) as i32) / 200;
-        // Fewer pieces left means fewer ways to convert an edge: shrink the score
-        // towards a draw, from 1x with all material (78 pawn units) to 0.75x with none.
-        let count =
-            |k: Kind| (board.bb(Color::White, k) | board.bb(Color::Black, k)).count_ones() as i32;
-        let material = count(Kind::Pawn)
-            + 3 * (count(Kind::Knight) + count(Kind::Bishop))
-            + 5 * count(Kind::Rook)
-            + 9 * count(Kind::Queen);
-        e.score = e.score * (234 + material.min(78)) / 312;
         e.score = (e.score + self.correction_value(board, ply)).clamp(-MAX_EVAL, MAX_EVAL);
         e
     }
