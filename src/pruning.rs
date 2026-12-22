@@ -5,6 +5,11 @@
 //! They are learned from game results, in `selfplay::learn_pruning`.
 pub const WEIGHTS: usize = 41;
 
+/// The margins were tuned on a network whose scores were about twice as large
+/// as the Leela-trained ones, so the fixed part of each is narrowed to match.
+/// The uncertainty part follows the network by itself.
+const MARGIN: f32 = 0.6;
+
 /// What the search knows about a move just before searching it.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Context {
@@ -102,7 +107,7 @@ impl Pruning {
     pub fn futility(&self, depth: i32, uncertainty: i32) -> i32 {
         let w = &self.0;
         let margin = 90.0 + 15.0 * w[16] + (90.0 + 12.0 * w[17]) * depth as f32;
-        (margin + uncertainty as f32 * (1.0 + 0.3 * w[18])) as i32
+        (MARGIN * margin + uncertainty as f32 * (1.0 + 0.3 * w[18])) as i32
     }
 
     /// Quiet moves with a worse history than this are skipped.
@@ -120,12 +125,12 @@ impl Pruning {
     pub fn winning(&self, depth: i32, uncertainty: i32) -> i32 {
         let w = &self.0;
         let margin = (75.0 + 9.0 * w[21]) * depth as f32;
-        (margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
+        (MARGIN * margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
     }
 
     /// A position this far below alpha only has its captures searched.
     pub fn losing(&self, depth: i32, uncertainty: i32) -> i32 {
-        (220.0 + 25.0 * self.0[23]) as i32 * depth + uncertainty
+        (MARGIN * (220.0 + 25.0 * self.0[23])) as i32 * depth + uncertainty
     }
 
     /// Reduction after passing the move.
@@ -146,7 +151,7 @@ impl Pruning {
 
     /// Captures that cannot lift the score this close to alpha are skipped.
     pub fn delta(&self) -> i32 {
-        (180.0 + 25.0 * self.0[30]) as i32
+        (MARGIN * (180.0 + 25.0 * self.0[30])) as i32
     }
 
     /// Captures in quiescence that lose more than this are skipped.
@@ -164,7 +169,7 @@ impl Pruning {
     /// node where it is tried.
     pub fn probcut(&self, depth: i32) -> Option<i32> {
         let from = 5.0 + 0.4 * self.0[39];
-        ((depth as f32) >= from).then(|| (200.0 + 20.0 * self.0[38]) as i32)
+        ((depth as f32) >= from).then(|| (MARGIN * (200.0 + 20.0 * self.0[38])) as i32)
     }
 
     /// How much capture history counts in move ordering, out of 1024.
@@ -187,17 +192,17 @@ mod tests {
     #[test]
     fn zeros_are_the_rules() {
         let p = Pruning::RULES;
-        assert_eq!((p.window(), p.delta(), p.capture_limit()), ((20, 3.0), 180, 0));
-        assert_eq!((p.probcut(4), p.probcut(5), p.capture_weight()), (None, Some(200), 64));
+        assert_eq!((p.window(), p.delta(), p.capture_limit()), ((20, 3.0), 108, 0));
+        assert_eq!((p.probcut(4), p.probcut(5), p.capture_weight()), (None, Some(120), 64));
         for depth in 1..12 {
             assert_eq!(p.move_count(depth, true), 3 + depth * depth);
             assert_eq!(p.move_count(depth, false), (3 + depth * depth) / 2);
-            assert_eq!(p.futility(depth, 30), 120 + 90 * depth);
+            assert_eq!(p.futility(depth, 30), 84 + 54 * depth);
             assert_eq!(p.history(depth), -5000 * depth);
             assert_eq!(p.exchange(depth, true), -50 * depth);
             assert_eq!(p.exchange(depth, false), -90 * depth);
-            assert_eq!(p.winning(depth, 31), 75 * depth + 15);
-            assert_eq!(p.losing(depth, 30), 220 * depth + 30);
+            assert_eq!(p.winning(depth, 30), 45 * depth + 15);
+            assert_eq!(p.losing(depth, 30), 132 * depth + 30);
             assert_eq!(p.null(depth), 3 + depth / 4);
             assert_eq!(p.singular(depth), (2 * depth, 20));
             assert_eq!(p.bonus(depth), (depth * depth * 16).min(1600));
