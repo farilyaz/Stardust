@@ -503,14 +503,12 @@ impl Network {
         for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
             let values = &acc.0[view.idx() * h..][..h];
             let weights = &self.output_weights[((b * 2) * 2 + i) * h..][..h];
-            // Short runs cannot overflow 32 bits.
-            for (vs, ws) in values.chunks(128).zip(weights.chunks(128)) {
-                let mut s = 0i32;
-                for (v, w) in vs.iter().zip(ws) {
-                    let v = (*v).clamp(0, QA as i16);
-                    s += v.wrapping_mul(*w) as i32 * v as i32;
-                }
-                sum += s as i64;
+            let ((vs, v_rest), (ws, w_rest)) = (values.as_chunks::<RUN>(), weights.as_chunks());
+            for (v, w) in vs.iter().zip(ws) {
+                sum += run_sum::<RUN>(v, w) as i64;
+            }
+            for (v, w) in v_rest.iter().zip(w_rest) {
+                sum += run_sum(&[*v], &[*w]) as i64;
             }
         }
         self.output(sum, b * 2).clamp(-MAX_EVAL, MAX_EVAL)
@@ -529,14 +527,15 @@ impl Network {
             let values = &acc.0[view.idx() * h..][..h];
             let w0 = &self.output_weights[((b * 2) * 2 + i) * h..][..h];
             let w1 = &self.output_weights[((b * 2 + 1) * 2 + i) * h..][..h];
-            // Short runs cannot overflow 32 bits.
-            for ((vs, a), c) in values.chunks(128).zip(w0.chunks(128)).zip(w1.chunks(128)) {
-                let (mut s0, mut s1) = (0i32, 0i32);
-                for ((v, x), y) in vs.iter().zip(a).zip(c) {
-                    let v = (*v).clamp(0, QA as i16);
-                    s0 += v.wrapping_mul(*x) as i32 * v as i32;
-                    s1 += v.wrapping_mul(*y) as i32 * v as i32;
-                }
+            let (vs, v_rest) = values.as_chunks::<RUN>();
+            let ((xs, x_rest), (ys, y_rest)) = (w0.as_chunks(), w1.as_chunks());
+            for ((v, x), y) in vs.iter().zip(xs).zip(ys) {
+                let [s0, s1] = run_sums::<RUN>(v, x, y);
+                sums[0] += s0 as i64;
+                sums[1] += s1 as i64;
+            }
+            for ((v, x), y) in v_rest.iter().zip(x_rest).zip(y_rest) {
+                let [s0, s1] = run_sums(&[*v], &[*x], &[*y]);
                 sums[0] += s0 as i64;
                 sums[1] += s1 as i64;
             }
@@ -596,6 +595,33 @@ impl Network {
         };
         Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
     }
+}
+
+/// Values summed in 32 bits at a time. The largest possible sum still fits:
+/// 256 * 255 * 255 * 127 < 2^31. A fixed length spares the loop its length checks.
+const RUN: usize = 256;
+
+/// Sum of clamped value squared times weight over one run.
+#[inline]
+fn run_sum<const N: usize>(v: &[i16; N], w: &[i16; N]) -> i32 {
+    let mut s = 0i32;
+    for i in 0..N {
+        let x = v[i].clamp(0, QA as i16);
+        s += x.wrapping_mul(w[i]) as i32 * x as i32;
+    }
+    s
+}
+
+/// `run_sum` for two rows of weights at once.
+#[inline]
+fn run_sums<const N: usize>(v: &[i16; N], a: &[i16; N], b: &[i16; N]) -> [i32; 2] {
+    let mut s = [0i32; 2];
+    for i in 0..N {
+        let x = v[i].clamp(0, QA as i16);
+        s[0] += x.wrapping_mul(a[i]) as i32 * x as i32;
+        s[1] += x.wrapping_mul(b[i]) as i32 * x as i32;
+    }
+    s
 }
 
 /// Nova's second layer: the sum over non-zero products p of p times that input's 16 weights.
