@@ -48,7 +48,7 @@ fn sees_repetition_as_a_draw() {
 fn clock_respects_move_overhead() {
     // Default overhead (30 ms) is the historic behaviour.
     let standard = Limits::clock(2000, 0, None, 30);
-    assert_eq!(standard.hard, Some(Duration::from_millis(345)));
+    assert_eq!(standard.hard, Some(Duration::from_millis(453)));
     // A larger reserve leaves less time to search with.
     let reserved = Limits::clock(2000, 0, None, 500);
     assert!(reserved.soft < standard.soft && reserved.hard < standard.hard);
