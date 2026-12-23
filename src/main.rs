@@ -37,7 +37,8 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
                       --a-net --b-net
   versus              two UCI programs: --a --a-options --b --b-options, rest as above;
-                      --tc 10+0.1 plays with clocks instead; --pgn FILE saves the games
+                      --tc 10+0.1 plays with clocks instead; --pgn FILE saves the games;
+                      --book FILE plays other openings (books/varied.txt)
                       (options look like Threads=1,UCI_Elo=2000)";
 
 type CliResult = Result<(), String>;
@@ -243,6 +244,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 limit,
                 threads,
                 seed: o.get("seed", 1)?,
+                book: o.0.get("book").map(|p| selfplay::load_book(p)).transpose()?,
                 elo0: o.get("elo0", 0.0)?,
                 elo1: o.get("elo1", 10.0)?,
                 pgn: o.0.get("pgn").cloned(),

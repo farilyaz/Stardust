@@ -15,7 +15,7 @@
                                                  # and play the best at 60+0.6 (CPU)
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
-    python3 kaggle/launch.py match TEST [BASE] [TC]  # a search change by games: TEST vs BASE (its parent), 60+0.6, SPRT (CPU)
+    python3 kaggle/launch.py match TEST [BASE] [TC] [SEED]  # a search change by games: TEST vs BASE (its parent), 60+0.6, SPRT (CPU)
     python3 kaggle/launch.py status              # what is running
 
 Needs the Kaggle CLI signed in (kaggle auth login, or a token in ~/.kaggle) and a phone-verified account
@@ -198,11 +198,17 @@ elif what == "match":
     test = sys.argv[2]
     base = sys.argv[3] if len(sys.argv) > 3 else f"{test}~1"
     tc = sys.argv[4] if len(sys.argv) > 4 else "60+0.6"
+    # Where in books/varied.txt to start: a repeat of a match needs other openings.
+    seed = int(sys.argv[5]) if len(sys.argv) > 5 else 1
     sha = lambda ref: subprocess.run(["git", "rev-parse", "--short=8", ref], cwd=HERE, check=True,
                                      capture_output=True, text=True).stdout.strip()
     t, b = sha(test), sha(base)
     slug = f"stardust-match-{t}-{b}-{tc.replace('+', 'p').replace('.', '')}"
-    push(slug, slug, notebook("match.ipynb", {"TEST": t, "BASE": b, "TC": tc}), gpu=False)
+    if seed != 1:
+        slug += f"-s{seed}"
+    # Older matches of the same pair used the built-in book of 50 lines.
+    slug += "-v"
+    push(slug, slug, notebook("match.ipynb", {"TEST": t, "BASE": b, "TC": tc, "SEED": seed}), gpu=False)
 elif what == "worth-train":
     # One model from the labels of every finished worth notebook.
     done = [k for k in mine("stardust-worth-") if not k.endswith("-train") and "COMPLETE" in kaggle("kernels", "status", k)]

@@ -301,6 +301,8 @@ pub struct VersusOptions {
     pub limit: Limit,
     pub threads: usize,
     pub seed: u64,
+    /// Openings to play in turn instead of the built-in book.
+    pub book: Option<Vec<Board>>,
     pub elo0: f64,
     pub elo1: f64,
     /// Appends every finished game here as PGN, with each engine's score.
@@ -384,7 +386,11 @@ pub fn versus(a: &Spec, b: &Spec, o: &VersusOptions) -> Result<Tally, String> {
                         if pair >= o.pairs {
                             break;
                         }
-                        let opening = book_opening(pair + o.seed as usize);
+                        let n = pair + o.seed as usize;
+                        let opening = match &o.book {
+                            Some(book) => book[n % book.len()],
+                            None => book_opening(n),
+                        };
                         let mut results = [0.0; 2];
                         for (r, a_white) in results.iter_mut().zip([true, false]) {
                             pa.new_game()?;

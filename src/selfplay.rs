@@ -25,13 +25,29 @@ pub fn book_len() -> usize {
 /// Opening `n` of the book, wrapping around; pair `n` of a match plays it with both colours.
 pub fn book_opening(n: usize) -> Board {
     let line = book_lines().nth(n % book_len()).expect("the book is not empty");
+    play_line(line).expect("the built-in book is valid")
+}
+
+/// The position after a book line, `name: uci moves` or just the moves.
+fn play_line(line: &str) -> Result<Board, String> {
     let moves = line.split_once(':').map_or(line, |(_, m)| m);
     let mut board = Board::startpos();
     for m in moves.split_whitespace() {
-        let mv = board.parse_uci(m).unwrap_or_else(|| panic!("illegal book move {m} in {line}"));
+        let mv = board.parse_uci(m).ok_or(format!("illegal book move {m} in {line}"))?;
         board.make_move(mv);
     }
-    board
+    Ok(board)
+}
+
+/// Openings from a file in the same format as the built-in book.
+pub fn load_book(path: &str) -> Result<Vec<Board>, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let lines = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let book = lines.map(play_line).collect::<Result<Vec<_>, _>>()?;
+    if book.is_empty() {
+        return Err(format!("{path}: no openings"));
+    }
+    Ok(book)
 }
 
 /// A position after a few random moves that is neither over nor lopsided.
