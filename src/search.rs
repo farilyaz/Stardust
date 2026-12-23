@@ -1108,7 +1108,7 @@ impl Searcher {
             // Margins widen with uncertainty: prune only when the score is trustworthy.
             let margin = self.pruning.winning(depth - improving as i32, eval.uncertainty);
             if self.pruning.reaches(depth, 0) && eval.score - margin >= beta {
-                return eval.score;
+                return if is_mate(eval.score) { eval.score } else { (eval.score + beta) / 2 };
             }
             if self.pruning.reaches(depth, 1)
                 && eval.score + self.pruning.losing(depth, eval.uncertainty) < alpha
@@ -1385,6 +1385,11 @@ impl Searcher {
         if !excluded.is_none() {
             return if best == -INF { original_alpha } else { best };
         }
+        // A score far above beta is only a lower bound from a reduced effort: the
+        // shallower the search, the closer to beta it is taken to be.
+        if best >= beta && !pv_node && !is_mate(best) && !is_mate(beta) {
+            best = (best * depth + beta) / (depth + 1);
+        }
         // A later MultiPV line searched only some of the root moves: its result is
         // not the position's, so it updates neither the table nor the corrections.
         if ply == 0 && !self.root_skip.is_empty() {
@@ -1505,7 +1510,7 @@ impl Searcher {
             stand = self.evaluate_score(board, ply);
             best = stand;
             if best >= beta {
-                return best;
+                return if is_mate(beta) { best } else { (best + beta) / 2 };
             }
             alpha = alpha.max(best);
         }
