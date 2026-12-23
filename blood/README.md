@@ -26,3 +26,8 @@ subtracted, on a Mac that was also doing other work:
 This compares two programs, not only two languages: the Blood port spells out its SIMD loops where
 Rust leaves them to the compiler, and Rust prefetches the hash table, which Blood has no way to do.
 With `--opt 2` alone, without `--lto full`, Blood's searches were slower than Rust's.
+
+## Match against Rust
+
+200 games at 5+0.05, one thread each, 32 MB hash: wins 33 draws 136 losses 31 for Blood,
++3.5 ± 27.7 Elo. No crashes, illegal moves or losses on time.
