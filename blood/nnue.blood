@@ -1,0 +1,281 @@
+// The network, ported from src/nnue.rs for the shipped format only (SDNNUE03, 1024 wide):
+// (768 x 8 king buckets -> 1024) x 2 perspectives -> 8 x 2 outputs, all integers.
+namespace stardust
+
+pub const H: u64 = 1024
+pub const MAX_EVAL: i32 = 20_000
+
+pub struct Network {
+    /// King bucket for each king square, rank * 4 + file after mirroring.
+    kings: [u8; 32]
+    /// Feature weights, then the biases as one last row.
+    w: Vec<i16>
+    out_w: Vec<i16>
+    out_b: [i32; 16]
+    bias_row: u64
+    buckets: u64
+}
+
+/// Accumulators for every ply, with the saved ones for king moves that change bucket.
+pub struct Accs {
+    v: Vec<i16>
+    saved: Vec<i16>
+    /// Piece bitboards each saved accumulator was computed for, 12 a slot.
+    pieces: Vec<u64>
+    fresh: bool
+}
+
+pub fn Accs.new(n: Network) -> Accs {
+    Accs { v: zeros_i16(130 * 2 * H), saved: zeros_i16(4 * n.buckets * H), pieces: zeros_u64(4 * n.buckets * 12), fresh: false }
+}
+
+pub fn zeros_i16(n: u64) -> Vec<i16> {
+    let v = Vec.with_capacity<i16>(n)
+    for i in 0..n { v.push(0) }
+    v
+}
+pub fn zeros_u64(n: u64) -> Vec<u64> {
+    let v = Vec.with_capacity<u64>(n)
+    for i in 0..n { v.push(0) }
+    v
+}
+
+fn i16_at(d: [u8], at: u64) -> i16 { (d[at].to_u16() | d[at + 1].to_u16() << 8).to_i16() }
+
+pub fn Network.from_bytes(d: [u8]) -> Option<Network> {
+    if d.len() < 44 || std.bytes.of_str("SDNNUE03") != d[0..8].to_vec() { return .None }
+    if d[8].to_u64() | d[9].to_u64() << 8 != H { return .None }
+    let kings = [0u8; 32]
+    let buckets: u64 = 1
+    for i in 0..32u64 {
+        kings[i] = d[12 + i]
+        if d[12 + i].to_u64() + 1 > buckets { buckets = d[12 + i].to_u64() + 1 }
+    }
+    let rows = 768 * buckets
+    let first = (rows + 1) * H
+    let second = 8 * 4 * H
+    if d.len() != 44 + (first + second) * 2 + 64 { return .None }
+    let w = Vec.with_capacity<i16>(first)
+    for i in 0..first { w.push(i16_at(d, 44 + 2 * i)) }
+    let out_w = Vec.with_capacity<i16>(second)
+    for i in 0..second { out_w.push(i16_at(d, 44 + 2 * (first + i))) }
+    let out_b = [0i32; 16]
+    let at = 44 + (first + second) * 2
+    for i in 0..16u64 {
+        let b = at + 4 * i
+        out_b[i] = (d[b].to_u32() | d[b + 1].to_u32() << 8 | d[b + 2].to_u32() << 16 | d[b + 3].to_u32() << 24).to_i32()
+    }
+    .Some(Network { kings, w: move w, out_w: move out_w, out_b, bias_row: rows, buckets })
+}
+
+@inline(always) fn mirror_of(b: Board, view: u64) -> u64 { if b.king(view) & 7 >= 4 { 7 } else { 0 } }
+
+@inline(always) @overflow(wrap)
+fn Network.bucket_of(n: Network, b: Board, view: u64) -> u64 {
+    let sq = b.king(view) ^ (view * 56) ^ mirror_of(b, view)
+    n.kings[(sq / 8 * 4 + sq % 8) & 31].to_u64()
+}
+
+@inline(always) @overflow(wrap)
+fn feature(view: u64, mirror: u64, c: u64, k: u64, sq: u64) -> u64 {
+    (c ^ view) * 384 + k * 64 + (sq ^ (view * 56) ^ mirror)
+}
+
+/// dst[to..] = src[from..] + w[a..] - w[s..], one row of H values.
+@inline(never) @overflow(wrap)
+fn move_row(mut v: [i16], to: u64, from: u64, w: [i16], a: u64, s: u64) {
+    let ra = w[a..a + H]
+    let rs = w[s..s + H]
+    for j in 0..H / 16 {
+        let i = j * 16
+        let x = std.simd.i16x16.load_slice(v, from + i)
+        let y = x.wrapping_add(std.simd.i16x16.load_slice(ra, i)).wrapping_sub(std.simd.i16x16.load_slice(rs, i))
+        std.simd.i16x16.store_slice(y, mut v, to + i)
+    }
+}
+
+@inline(never) @overflow(wrap)
+fn take_row(mut v: [i16], to: u64, from: u64, w: [i16], a: u64, s: u64, s2: u64) {
+    let ra = w[a..a + H]
+    let rs = w[s..s + H]
+    let rt = w[s2..s2 + H]
+    for j in 0..H / 16 {
+        let i = j * 16
+        let x = std.simd.i16x16.load_slice(v, from + i)
+        let y = x.wrapping_add(std.simd.i16x16.load_slice(ra, i)).wrapping_sub(std.simd.i16x16.load_slice(rs, i)).wrapping_sub(std.simd.i16x16.load_slice(rt, i))
+        std.simd.i16x16.store_slice(y, mut v, to + i)
+    }
+}
+
+@inline(never) @overflow(wrap)
+fn add_row(mut v: [i16], to: u64, w: [i16], a: u64) {
+    let ra = w[a..a + H]
+    for j in 0..H / 16 {
+        let x = std.simd.i16x16.load_slice(v, to + j * 16).wrapping_add(std.simd.i16x16.load_slice(ra, j * 16))
+        std.simd.i16x16.store_slice(x, mut v, to + j * 16)
+    }
+}
+
+@inline(never) @overflow(wrap)
+fn sub_row(mut v: [i16], to: u64, w: [i16], a: u64) {
+    let ra = w[a..a + H]
+    for j in 0..H / 16 {
+        let x = std.simd.i16x16.load_slice(v, to + j * 16).wrapping_sub(std.simd.i16x16.load_slice(ra, j * 16))
+        std.simd.i16x16.store_slice(x, mut v, to + j * 16)
+    }
+}
+
+@inline(always) @overflow(wrap)
+fn copy_row(mut v: [i16], to: u64, w: [i16], from: u64) {
+    for j in 0..H / 16 { std.simd.i16x16.store_slice(std.simd.i16x16.load_slice(w, from + j * 16), mut v, to + j * 16) }
+}
+
+@inline(always) @overflow(wrap)
+fn copy_within_row(mut v: [i16], to: u64, from: u64) {
+    for j in 0..H / 16 { std.simd.i16x16.store_slice(std.simd.i16x16.load_slice(v, from + j * 16), mut v, to + j * 16) }
+}
+
+/// Adds up one side's accumulator at `ply` from the saved one for its king bucket.
+@overflow(wrap)
+fn Accs.refresh_view(mut acc: Accs, n: Network, b: Board, view: u64, ply: u64) {
+    if !acc.fresh {
+        for i in 0..4 * n.buckets { copy_row(mut acc.saved, i * H, n.w, n.bias_row * H) }
+        for i in 0..acc.pieces.len() { acc.pieces[i] = 0 }
+        acc.fresh = true
+    }
+    let mirror = mirror_of(b, view)
+    let bucket = n.bucket_of(b, view)
+    let base = bucket * 768
+    let slot = (bucket * 2 + (if mirror != 0 { 1 } else { 0 })) * 2 + view
+    for c in 0..2u64 {
+        for k in 0..6u64 {
+            let now = b.bb(c, k)
+            let at = slot * 12 + c * 6 + k
+            let was = acc.pieces[at]
+            let add = now & ~was
+            while add != 0 {
+                add_row(mut acc.saved, slot * H, n.w, (base + feature(view, mirror, c, k, add.trailing_zeros())) * H)
+                add &= add - 1
+            }
+            let sub = was & ~now
+            while sub != 0 {
+                sub_row(mut acc.saved, slot * H, n.w, (base + feature(view, mirror, c, k, sub.trailing_zeros())) * H)
+                sub &= sub - 1
+            }
+            acc.pieces[at] = now
+        }
+    }
+    copy_row(mut acc.v, (ply * 2 + view) * H, acc.saved, slot * H)
+}
+
+/// Brings `ply` up to date from the accumulator of the ply before.
+@overflow(wrap)
+pub fn Accs.update(mut acc: Accs, n: Network, old: Board, new: Board, ply: u64) {
+    // A move changes at most four piece squares; null moves change none.
+    let added = [0u64; 4]
+    let removed = [0u64; 4]
+    let n_add: u64 = 0
+    let n_sub: u64 = 0
+    for c in 0..2u64 {
+        if old.colors[c] == new.colors[c] { continue }
+        for k in 0..6u64 {
+            let now = new.bb(c, k)
+            let diff = old.bb(c, k) ^ now
+            while diff != 0 {
+                let sq = diff.trailing_zeros()
+                diff &= diff - 1
+                let p = c << 16 | k << 8 | sq
+                if now >> sq & 1 != 0 {
+                    added[n_add & 3] = p
+                    n_add += 1
+                } else {
+                    removed[n_sub & 3] = p
+                    n_sub += 1
+                }
+            }
+        }
+    }
+    for view in 0..2u64 {
+        let from = ((ply - 1) * 2 + view) * H
+        let to = (ply * 2 + view) * H
+        let mirror = mirror_of(new, view)
+        let bucket = n.bucket_of(new, view)
+        if mirror != mirror_of(old, view) || bucket != n.bucket_of(old, view) {
+            acc.refresh_view(n, new, view, ply)
+            continue
+        }
+        let base = bucket * 768
+        if n_add == 1 && n_sub == 1 {
+            move_row(mut acc.v, to, from, n.w, row(base, view, mirror, added[0]), row(base, view, mirror, removed[0]))
+        } else if n_add == 1 && n_sub == 2 {
+            take_row(mut acc.v, to, from, n.w, row(base, view, mirror, added[0]), row(base, view, mirror, removed[0]), row(base, view, mirror, removed[1]))
+        } else {
+            copy_within_row(mut acc.v, to, from)
+            for i in 0..n_add { add_row(mut acc.v, to, n.w, row(base, view, mirror, added[i & 3])) }
+            for i in 0..n_sub { sub_row(mut acc.v, to, n.w, row(base, view, mirror, removed[i & 3])) }
+        }
+    }
+}
+
+@inline(always) @overflow(wrap)
+fn row(base: u64, view: u64, mirror: u64, p: u64) -> u64 { (base + feature(view, mirror, p >> 16, p >> 8 & 7, p & 63)) * H }
+
+pub fn Accs.reset(mut acc: Accs, n: Network, b: Board) {
+    acc.fresh = false
+    acc.refresh_view(n, b, 0, 0)
+    acc.refresh_view(n, b, 1, 0)
+}
+
+/// Sum of clamp(v, 0, 255)^2 * w over one row. |w| <= 127, so v * w fits 16 bits, and each
+/// 32-bit lane adds up at most 128 products below 2^23.
+@inline(never) @overflow(wrap)
+fn dot(v: [i16], at: u64, w: [i16], from: u64) -> i64 {
+    let vs = v[at..at + H]
+    let ws = w[from..from + H]
+    let zero = std.simd.i16x16.splat(0)
+    let top = std.simd.i16x16.splat(255)
+    let sum = std.simd.i32x8.splat(0)
+    for j in 0..H / 16 {
+        let i = j * 16
+        let x = std.simd.i16x16.load_slice(vs, i).max(zero).min(top)
+        sum = sum.wrapping_add((x * std.simd.i16x16.load_slice(ws, i)).madd(x))
+    }
+    let a = sum.to_array()
+    let total: i64 = 0
+    for i in 0..8u64 { total += a[i].to_i64() }
+    total
+}
+
+@inline(always) @overflow(wrap)
+fn Network.output(n: Network, sum: i64, o: u64) -> i32 {
+    ((sum / 255 + n.out_b[o & 15].to_i64()) * 400 / 16320).to_i32()
+}
+
+@inline(always) fn out_bucket(b: Board) -> u64 {
+    let c = b.occ().popcount()
+    (if c < 2 { 0 } else { c - 2 }) / 4 & 7
+}
+
+/// The score, for the side to move.
+@overflow(wrap)
+pub fn Network.score(n: Network, acc: Accs, b: Board, ply: u64) -> i32 {
+    let o = out_bucket(b) * 2
+    let us = (ply * 2 + b.stm) * H
+    let them = (ply * 2 + (b.stm ^ 1)) * H
+    let sum = dot(acc.v, us, n.out_w, o * 2 * H) + dot(acc.v, them, n.out_w, (o * 2 + 1) * H)
+    clamp_i(n.output(sum, o), -MAX_EVAL, MAX_EVAL)
+}
+
+/// The expected absolute error of the score.
+@overflow(wrap)
+pub fn Network.uncertainty(n: Network, acc: Accs, b: Board, ply: u64) -> i32 {
+    let o = out_bucket(b) * 2 + 1
+    let us = (ply * 2 + b.stm) * H
+    let them = (ply * 2 + (b.stm ^ 1)) * H
+    let sum = dot(acc.v, us, n.out_w, o * 2 * H) + dot(acc.v, them, n.out_w, (o * 2 + 1) * H)
+    clamp_i(n.output(sum, o), 0, 400)
+}
+
+@inline(always) pub fn clamp_i(x: i32, lo: i32, hi: i32) -> i32 { if x < lo { lo } else if x > hi { hi } else { x } }
+@inline(always) pub fn min_i(a: i32, b: i32) -> i32 { if a < b { a } else { b } }
+@inline(always) pub fn max_i(a: i32, b: i32) -> i32 { if a > b { a } else { b } }

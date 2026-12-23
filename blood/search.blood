@@ -1,0 +1,842 @@
+// Iterative-deepening principal variation search on one thread, ported from src/search.rs,
+// src/pruning.rs and src/tt.rs. Left out: tablebases, MultiPV, pondering, extra threads,
+// data generation and StarWanderer's learned pruner. The tree must match the Rust engine's.
+namespace stardust
+
+pub const MAX_PLY: u64 = 128
+pub const INF: i32 = 32_001
+pub const MATE: i32 = 32_000
+pub const MATE_BOUND: i32 = 31_000
+const HISTORY_MAX: i32 = 16_384
+const PLACES: u64 = 768
+const NO_PLACE: u64 = 0xFFFF
+const CORR: u64 = 16_384
+const GOOD_CAPTURE: i32 = 1_048_576
+/// Killer slot of a node reached by a null move; never equals a legal move.
+const NULL_MARK: u64 = 65
+const UPPER: u64 = 1
+const LOWER: u64 = 2
+const EXACT: u64 = 3
+const EVAL_MASK: u64 = 65_535
+
+/// nets/stardust.prune
+const W: [f32; 41] = [3.512, 2.680, 3.576, 3.096, 2.712, 3.528, 2.456, -7.544, -4.632, -3.672, 3.448, -6.424, 0.632, -4.104, -1.112, 10.824, -4.392, -2.712, 0.296, 3.384, 2.664, 3.128, 0.184, 2.136, 5.480, -0.472, -3.064, -1.672, 0.568, 2.312, 13.336, 0.040, 5.912, -1.576, 0.120, -4.696, -0.152, -0.872, -0.704, -1.952, 0.528]
+
+const GAIN: [i32; 8] = [100, 320, 330, 500, 950, 0, 100, 100]
+
+@inline(always) fn when(b: bool, i: u64) -> f32 { if b { 0.2 * W[i] } else { 0.0 } }
+
+fn p_move_count(depth: i32, improving: bool) -> i32 {
+    let count = 3.0 + 0.6 * W[14] + (depth * depth).to_f32() * (1.0 + 0.15 * W[15])
+    (count / (if improving { 1.0 } else { 2.0 })).to_i32()
+}
+fn p_futility(depth: i32, unc: i32) -> i32 {
+    let margin = 90.0 + 15.0 * W[16] + (90.0 + 12.0 * W[17]) * depth.to_f32()
+    (margin + unc.to_f32() * (1.0 + 0.3 * W[18])).to_i32()
+}
+fn p_history(depth: i32) -> i32 { (-5000.0 + 700.0 * W[19]).to_i32() * depth }
+fn p_exchange(depth: i32, quiet: bool) -> i32 {
+    let limit: f32 = if quiet { -50.0 + 8.0 * W[20] } else { -90.0 + 12.0 * W[13] }
+    limit.to_i32() * depth
+}
+fn p_winning(depth: i32, unc: i32) -> i32 {
+    let margin = (75.0 + 9.0 * W[21]) * depth.to_f32()
+    (margin + unc.to_f32() * (0.5 + 0.2 * W[22])).to_i32()
+}
+fn p_losing(depth: i32, unc: i32) -> i32 { (220.0 + 25.0 * W[23]).to_i32() * depth + unc }
+fn p_null(depth: i32) -> i32 { (3.0 + 0.3 * W[24] + depth.to_f32() * (0.25 + 0.04 * W[25])).to_i32() }
+fn p_singular(depth: i32) -> i32 { (depth.to_f32() * (2.0 + 0.3 * W[28])).to_i32() }
+fn p_double() -> i32 { (20.0 + 4.0 * W[29]).to_i32() }
+fn p_delta() -> i32 { (180.0 + 25.0 * W[30]).to_i32() }
+fn p_capture_limit() -> i32 { (15.0 * W[31]).to_i32() }
+fn p_bonus(depth: i32) -> i32 {
+    let cap = (1600.0 + 150.0 * W[33]).to_i32().to_f32()
+    let x = (depth * depth).to_f32() * (16.0 + 2.0 * W[32])
+    (if x < cap { x } else { cap }).to_i32()
+}
+fn p_probcut_at(depth: i32) -> bool { depth.to_f32() >= 5.0 + 0.4 * W[39] }
+fn p_probcut() -> i32 { (200.0 + 20.0 * W[38]).to_i32() }
+fn p_capture_weight() -> i32 { (64.0 + 8.0 * W[40]).to_i32() }
+fn p_reaches(depth: i32, base: f32, rule: u64) -> bool { depth.to_f32() < base + 1.0 + 0.4 * W[34 + rule] }
+
+pub struct Limits {
+    depth: i32 = 0
+    nodes: u64 = 0
+    /// Milliseconds; 0 for none.
+    soft: u64 = 0
+    hard: u64 = 0
+}
+
+pub fn Limits.clock(time_ms: u64, inc: u64, to_go: u64, overhead: u64) -> Limits {
+    let time = if time_ms > overhead + 1 { time_ms - overhead } else { 1 }
+    let plan = if to_go == 0 { 17 } else if to_go < 2 { 2 } else if to_go > 40 { 40 } else { to_go }
+    let soft = time / plan + inc * 17 / 20
+    let hard = std.num.max<u64>(std.num.min<u64>(soft * 3, time * 2 / 5), 1)
+    Limits { soft: std.num.min<u64>(soft, hard), hard }
+}
+
+@derive(Copy)
+pub struct Cached { key: u64, score: i32, unc: i32 }
+
+pub struct Searcher {
+    /// Hash table: buckets of four (check, data) pairs, as in src/tt.rs.
+    tt: Vec<u64>
+    tt_mask: u64
+    age: u64
+    accs: Accs
+    line: Vec<Board>
+    ready: [bool; 130]
+    evals_cache: Vec<Cached>
+    history: Vec<i32>
+    captures: Vec<i16>
+    follow: Vec<i16>
+    correction: Vec<i16>
+    ln: [f32; 256]
+    killers: [u64; 260]
+    places: [u64; 130]
+    excluded: [u64; 130]
+    evals: [i32; 130]
+    reductions: [i32; 130]
+    pv: Vec<u16>
+    pv_len: [u64; 130]
+    keys: Vec<u64>
+    n_keys: u64
+    root_depth: i32
+    limits: Limits
+    start: u64
+    nodes: u64
+    seldepth: u64
+    aborted: bool
+}
+
+pub fn Searcher.new(n: Network, hash_mb: u64) -> Searcher {
+    let buckets: u64 = 1
+    while buckets * 2 <= hash_mb * 16_384 { buckets *= 2 }
+    let empty = Board {
+        pieces: [0u64; 6], colors: [0u64; 2], hash: 0, checkers: 0, stm: 0, ep: NO_SQ,
+        halfmove: 0, castling: [64u8; 4], mailbox: [EMPTY; 64],
+    }
+    let line: Vec<Board> = []
+    for i in 0..130u64 { line.push(empty) }
+    let cache = Vec.with_capacity<Cached>(EVAL_MASK + 1)
+    for i in 0..=EVAL_MASK { cache.push(Cached { key: 0, score: 0, unc: 0 }) }
+    let history: Vec<i32> = []
+    for i in 0..8192u64 { history.push(0) }
+    let pv: Vec<u16> = []
+    for i in 0..130u64 * 130 { pv.push(0) }
+    let ln = [0.0f32; 256]
+    for i in 1..256u64 { ln[i] = i.to_f32().ln() }
+    Searcher {
+        tt: zeros_u64(buckets * 8), tt_mask: buckets - 1, age: 0,
+        accs: Accs.new(n), line: move line, ready: [false; 130], evals_cache: move cache,
+        history: move history, captures: zeros_i16(PLACES * 6), follow: zeros_i16(2 * PLACES * PLACES),
+        correction: zeros_i16(4 * CORR * 2), ln,
+        killers: [0u64; 260], places: [NO_PLACE; 130], excluded: [0u64; 130],
+        evals: [0i32; 130], reductions: [0i32; 130], pv: move pv, pv_len: [0u64; 130],
+        keys: zeros_u64(256), n_keys: 0, root_depth: 0, limits: Limits {},
+        start: 0, nodes: 0, seldepth: 0, aborted: false,
+    }
+}
+
+/// For a new game: forgets the table and everything learned.
+pub fn Searcher.clear(mut s: Searcher) {
+    for i in 0..s.tt.len() { s.tt[i] = 0 }
+    s.age = 0
+    for i in 0..s.history.len() { s.history[i] = 0 }
+    for i in 0..s.captures.len() { s.captures[i] = 0 }
+    for i in 0..s.follow.len() { s.follow[i] = 0 }
+    for i in 0..s.correction.len() { s.correction[i] = 0 }
+}
+
+@inline(always) pub fn is_mate(x: i32) -> bool { x >= MATE_BOUND || x <= -MATE_BOUND }
+@inline(always) fn to_tt(x: i32, ply: u64) -> i32 { if x >= MATE_BOUND { x + ply.to_i32() } else if x <= -MATE_BOUND { x - ply.to_i32() } else { x } }
+@inline(always) fn from_tt(x: i32, ply: u64) -> i32 { if x >= MATE_BOUND { x - ply.to_i32() } else if x <= -MATE_BOUND { x + ply.to_i32() } else { x } }
+
+// An entry is one word: move (16 bits), score (16), depth (8), bound (8), age (8). 0 = none.
+@inline(always) fn e_move(e: u64) -> u64 { e & 0xFFFF }
+@inline(always) fn e_score(e: u64) -> i32 { (e >> 16).to_i16().to_i32() }
+@inline(always) fn e_depth(e: u64) -> i32 { (e >> 32 & 255).to_i32() }
+@inline(always) fn e_bound(e: u64) -> u64 { e >> 40 & 3 }
+@inline(always) fn e_age(e: u64) -> u64 { e >> 48 & 255 }
+
+@inline @overflow(wrap)
+fn Searcher.probe(s: Searcher, key: u64) -> u64 {
+    let at = (key & s.tt_mask) * 8
+    for i in 0..4u64 {
+        let d = s.tt[at + i * 2 + 1]
+        if s.tt[at + i * 2] ^ d == key && e_bound(d) != 0 { return d }
+    }
+    0
+}
+
+@overflow(wrap)
+fn Searcher.put(mut s: Searcher, key: u64, m: u64, score: i32, depth: i32, bound: u64) {
+    let at = (key & s.tt_mask) * 8
+    let target = at
+    let worst = std.i32.MAX
+    let same = false
+    for i in 0..4u64 {
+        let d = s.tt[at + i * 2 + 1]
+        if s.tt[at + i * 2] ^ d == key && e_bound(d) != 0 {
+            target = at + i * 2
+            same = true
+            break
+        }
+        let value: i32 = if e_bound(d) == 0 { -1000 } else { e_depth(d) - (if e_age(d) == s.age { 0 } else { 256 }) }
+        if value < worst {
+            target = at + i * 2
+            worst = value
+        }
+    }
+    let e = s.tt[target + 1]
+    if same && e_age(e) == s.age && bound != EXACT && depth + 3 < e_depth(e) { return }
+    let mv = if m == 0 && same { e_move(e) } else { m }
+    let new = mv | score.to_i16().to_u16().to_u64() << 16 | max_i(depth, 0).to_u8().to_u64() << 32 | bound << 40 | s.age << 48
+    s.tt[target] = key ^ new
+    s.tt[target + 1] = new
+}
+
+/// Permille of sampled slots used by this search.
+fn Searcher.fill(s: Searcher) -> u64 {
+    let used: u64 = 0
+    let n: u64 = 0
+    for i in 0..std.num.min<u64>(1000, s.tt.len() / 2) {
+        let d = s.tt[i * 2 + 1]
+        n += 1
+        if e_bound(d) != 0 && e_age(d) == s.age { used += 1 }
+    }
+    used * 1000 / n
+}
+
+@inline(always) pub fn elapsed_ns(s: Searcher) -> u64 { std.perf.now_ns() - s.start }
+
+fn Searcher.check_limits(mut s: Searcher) {
+    if s.aborted { return }
+    if s.limits.nodes != 0 && s.nodes >= s.limits.nodes { s.aborted = true }
+    if s.nodes & 1023 == 0 && s.limits.hard != 0 && elapsed_ns(s) >= s.limits.hard * 1_000_000 { s.aborted = true }
+}
+
+@overflow(wrap)
+fn Searcher.is_draw(s: Searcher, t: Tables, b: Board) -> bool {
+    if b.insufficient_material() { return true }
+    if b.halfmove >= 100 {
+        if !b.in_check() { return true }
+        let l = MoveList.new()
+        b.generate(t, mut l, false)
+        return l.len != 0
+    }
+    let last = s.n_keys - 1
+    let span = if b.halfmove < last { b.halfmove } else { last }
+    let back: u64 = 4
+    while back <= span {
+        if s.keys[last - back] == b.hash { return true }
+        back += 2
+    }
+    false
+}
+
+/// Accumulators are brought up to date only when something reads them.
+@overflow(wrap)
+fn Searcher.sync(mut s: Searcher, n: Network, ply: u64) {
+    let known = ply
+    while !s.ready[known] { known -= 1 }
+    while known < ply {
+        known += 1
+        s.accs.update(n, s.line[known - 1], s.line[known], known)
+        s.ready[known] = true
+    }
+}
+
+@inline(always) @overflow(wrap)
+fn mix(h: u64) -> u64 { ((h ^ h >> 29) * 0xBF58_476D_1CE4_E5B9) >> 50 }
+
+/// Entries in the correction tables: pawns, each side's other pieces, the last two moves.
+@overflow(wrap)
+fn Searcher.correction_slots(s: Searcher, b: Board, ply: u64) -> [u64; 4] {
+    let k = 0x9E37_79B9_7F4A_7C15u64
+    let pawns = mix((b.bb(0, 0) * k) ^ (b.bb(1, 0) * 0xC2B2_AE3D_27D4_EB4F).rotate_left(32))
+    let white = mix((b.colors[0] & ~b.pieces[0]) * k)
+    let black = mix(((b.colors[1] & ~b.pieces[0]) * k).rotate_left(17))
+    let moves: u64 = 0
+    if ply >= 2 {
+        let x = s.places[ply - 2]
+        let y = s.places[ply - 1]
+        if x != NO_PLACE && y != NO_PLACE { moves = mix((x * PLACES + y) ^ 0xA5A5_5A5A) }
+    }
+    [pawns * 2 + b.stm, (CORR + white) * 2 + b.stm, (2 * CORR + black) * 2 + b.stm, (3 * CORR + moves) * 2 + b.stm]
+}
+
+/// The network's score corrected for the fifty-move count and for what search has learned.
+@overflow(wrap)
+fn Searcher.adjust(s: Searcher, b: Board, ply: u64, score: i32) -> i32 {
+    let half = (if b.halfmove < 100 { b.halfmove } else { 100 }).to_i32()
+    let c = s.correction_slots(b, ply)
+    let sum = 2 * s.correction[c[0]].to_i32() + s.correction[c[1]].to_i32() + s.correction[c[2]].to_i32() + s.correction[c[3]].to_i32()
+    clamp_i(score * (200 - half) / 200 + sum / 128, -MAX_EVAL, MAX_EVAL)
+}
+
+@overflow(wrap)
+fn Searcher.correct(mut s: Searcher, b: Board, ply: u64, error: i32, depth: i32) {
+    let weight = min_i(depth + 1, 16)
+    let target = clamp_i(error * 32, -2048, 2048)
+    let c = s.correction_slots(b, ply)
+    for i in 0..4u64 {
+        let old = s.correction[c[i]].to_i32()
+        s.correction[c[i]] = ((old * (256 - weight) + target * weight) / 256).to_i16()
+    }
+}
+
+/// Score and uncertainty. Raw network scores are kept by position hash.
+fn Searcher.evaluate(mut s: Searcher, n: Network, b: Board, ply: u64) -> (i32, i32) {
+    let slot = b.hash & EVAL_MASK
+    let e = s.evals_cache[slot]
+    if e.key != b.hash || e.unc == -1 {
+        s.sync(n, ply)
+        e = Cached { key: b.hash, score: n.score(s.accs, b, ply), unc: n.uncertainty(s.accs, b, ply) }
+        s.evals_cache[slot] = e
+    }
+    (s.adjust(b, ply, e.score), e.unc)
+}
+
+/// The score alone, for quiescence.
+fn Searcher.evaluate_score(mut s: Searcher, n: Network, b: Board, ply: u64) -> i32 {
+    let slot = b.hash & EVAL_MASK
+    let e = s.evals_cache[slot]
+    if e.key != b.hash {
+        s.sync(n, ply)
+        e = Cached { key: b.hash, score: n.score(s.accs, b, ply), unc: -1 }
+        s.evals_cache[slot] = e
+    }
+    s.adjust(b, ply, e.score)
+}
+
+@inline(always) @overflow(wrap)
+fn Searcher.enter(mut s: Searcher, new: Board, ply: u64) {
+    s.nodes += 1
+    s.keys[s.n_keys] = new.hash
+    s.n_keys += 1
+    s.line[ply + 1] = new
+    s.ready[ply + 1] = false
+}
+
+@inline(always) @overflow(wrap)
+fn place(b: Board, m: u64) -> u64 { (b.stm * 6 + b.kind_at(mv_from(m))) * 64 + mv_to(m) }
+
+@inline(always) @overflow(wrap)
+fn capture_slot(b: Board, m: u64) -> u64 {
+    let v = b.kind_at(mv_to(m))
+    place(b, m) * 6 + (if mv_castle(m) || v > 5 { 0 } else { v })
+}
+
+/// Everything known about how well a quiet move has done.
+@inline @overflow(wrap)
+fn Searcher.quiet_history(s: Searcher, b: Board, m: u64, ply: u64) -> i32 {
+    let p = place(b, m)
+    let h = s.history[b.stm << 12 | mv_from(m) << 6 | mv_to(m)]
+    if ply >= 1 && s.places[ply - 1] != NO_PLACE { h += s.follow[s.places[ply - 1] * PLACES + p].to_i32() }
+    if ply >= 2 && s.places[ply - 2] != NO_PLACE { h += s.follow[(PLACES + s.places[ply - 2]) * PLACES + p].to_i32() }
+    h
+}
+
+@inline @overflow(wrap)
+fn Searcher.order(s: Searcher, b: Board, m: u64, tt_move: u64, k0: u64, k1: u64, ply: u64) -> i32 {
+    if m == tt_move { return 1_073_741_824 }
+    if !mv_quiet(m) {
+        let v = b.kind_at(mv_to(m))
+        let victim: i32 = if v > 5 { 0 } else { v.to_i32() }
+        let promo: i32 = if mv_promotes(m) { mv_promo(m).to_i32() * 10 } else { 0 }
+        let learned = s.captures[capture_slot(b, m)].to_i32() * p_capture_weight() / 1024
+        return GOOD_CAPTURE + victim * 2048 + promo * 128 + learned - b.kind_at(mv_from(m)).to_i32()
+    }
+    if m == k0 { return 100_001 }
+    if m == k1 { return 100_000 }
+    s.quiet_history(b, m, ply)
+}
+
+/// Selection-sorts moves lazily, since most nodes need only the first few.
+pub struct Picker {
+    list: MoveList
+    scores: [i32; 256]
+    at: u64
+    losing: bool
+}
+
+pub fn Picker.new() -> Picker { Picker { list: MoveList.new(), scores: [0i32; 256], at: 0, losing: false } }
+
+@overflow(wrap)
+fn Picker.rate(mut p: Picker, s: Searcher, b: Board, tt_move: u64, k0: u64, k1: u64, ply: u64) {
+    for i in 0..p.list.len { p.scores[i & 255] = s.order(b, p.list.moves[i & 255].to_u64(), tt_move, k0, k1, ply) }
+}
+
+/// The next best move, 0 when there are none left.
+@overflow(wrap)
+fn Picker.next(mut p: Picker, t: Tables, b: Board) -> u64 {
+    let len = p.list.len
+    while p.at < len {
+        let top = std.i32.MIN
+        let best = p.at
+        for i in p.at..len {
+            if p.scores[i & 255] > top {
+                top = p.scores[i & 255]
+                best = i
+            }
+        }
+        let m = p.list.moves[best & 255]
+        // Most captures are never reached, so the exchange is worked out here.
+        if top >= GOOD_CAPTURE / 2 && top < 2 * GOOD_CAPTURE && !b.see_ge(t, m.to_u64(), 0) {
+            p.scores[best & 255] -= 2 * GOOD_CAPTURE
+            continue
+        }
+        p.scores[best & 255] = p.scores[p.at & 255]
+        p.scores[p.at & 255] = top
+        p.list.moves[best & 255] = p.list.moves[p.at & 255]
+        p.list.moves[p.at & 255] = m
+        p.at += 1
+        p.losing = top < -GOOD_CAPTURE / 2
+        return m.to_u64()
+    }
+    0
+}
+
+@inline(always) @overflow(wrap)
+fn learn_i16(mut v: Vec<i16>, at: u64, delta: i32, bonus: i32) {
+    let h = v[at].to_i32()
+    v[at] = (h + delta - h * bonus / HISTORY_MAX).to_i16()
+}
+
+@overflow(wrap)
+fn Searcher.reward_one(mut s: Searcher, b: Board, ply: u64, q: u64, delta: i32, bonus: i32) {
+    let at = b.stm << 12 | mv_from(q) << 6 | mv_to(q)
+    let h = s.history[at]
+    s.history[at] = h + delta - h * bonus / HISTORY_MAX
+    let p = place(b, q)
+    if ply >= 1 && s.places[ply - 1] != NO_PLACE { learn_i16(mut s.follow, s.places[ply - 1] * PLACES + p, delta, bonus) }
+    if ply >= 2 && s.places[ply - 2] != NO_PLACE { learn_i16(mut s.follow, (PLACES + s.places[ply - 2]) * PLACES + p, delta, bonus) }
+}
+
+@overflow(wrap)
+fn Searcher.negamax(mut s: Searcher, t: Tables, n: Network, b: Board, alpha0: i32, beta0: i32, depth0: i32, ply: u64, cut_node: bool) -> i32 {
+    let alpha = alpha0
+    let beta = beta0
+    let depth = depth0
+    s.pv_len[ply] = 0
+    let in_check = b.in_check()
+    if in_check { depth += 1 }
+    if depth <= 0 { return s.quiesce(t, n, b, alpha, beta, ply) }
+    s.check_limits()
+    if s.aborted { return 0 }
+    let pv_node = beta - alpha > 1
+    if ply > s.seldepth { s.seldepth = ply }
+    if ply > 0 {
+        if s.is_draw(t, b) { return 0 }
+        if ply >= MAX_PLY - 1 { return s.evaluate(n, b, ply).0 }
+        alpha = max_i(alpha, -MATE + ply.to_i32())
+        beta = min_i(beta, MATE - ply.to_i32() - 1)
+        if alpha >= beta { return alpha }
+    }
+
+    let excluded = s.excluded[ply]
+    let entry = s.probe(b.hash)
+    let e_s = from_tt(e_score(entry), ply)
+    if entry != 0 && excluded == 0 && !pv_node && e_depth(entry) >= depth && b.halfmove < 90 {
+        let bd = e_bound(entry)
+        if bd == EXACT || (bd == LOWER && e_s >= beta) || (bd == UPPER && e_s <= alpha) { return e_s }
+    }
+    let tt_move = e_move(entry)
+
+    let static_score = clamp_i(alpha, -MAX_EVAL, MAX_EVAL)
+    let unc: i32 = 0
+    if !in_check {
+        let e = s.evaluate(n, b, ply)
+        static_score = e.0
+        unc = e.1
+    }
+    s.evals[ply] = if in_check { -INF } else { static_score }
+    let improving = !in_check && ply >= 2 && static_score > s.evals[ply - 2]
+    // Hindsight: the parent reduced this node, and the static scores now say
+    // whether that move turned out better or worse for it than expected.
+    let reduced = s.reductions[ply]
+    if reduced > 0 && !in_check && s.evals[ply - 1] != -INF {
+        let delta = static_score + s.evals[ply - 1]
+        if reduced >= 2 && delta < 0 { depth += 1 } else if !pv_node && depth >= 2 && delta > 60 { depth -= 1 }
+    }
+
+    // A search result is a better guess than the static score.
+    let eval = static_score
+    if entry != 0 && !in_check && excluded == 0 && !is_mate(e_s) {
+        let bd = e_bound(entry)
+        if bd == EXACT || (bd == LOWER && e_s > eval) || (bd == UPPER && e_s < eval) { eval = e_s }
+    }
+
+    if !pv_node && !in_check && !is_mate(beta) && excluded == 0 {
+        // Margins widen with uncertainty: prune only when the score is trustworthy.
+        let margin = p_winning(depth - (if improving { 1 } else { 0 }), unc)
+        if p_reaches(depth, 7.0, 0) && eval - margin >= beta { return eval }
+        if p_reaches(depth, 3.0, 1) && eval + p_losing(depth, unc) < alpha {
+            let v = s.quiesce(t, n, b, alpha, beta, ply)
+            if v <= alpha { return v }
+        }
+        if depth >= 3 && eval >= beta && ply > 0 && s.killers[ply * 2] != NULL_MARK && b.has_pieces(b.stm) {
+            let r = p_null(depth) + min_i((eval - beta) / 200, 3)
+            let next = b
+            next.make_null(t)
+            s.places[ply] = NO_PLACE
+            s.enter(next, ply)
+            let saved = s.killers[ply * 2 + 2]
+            s.killers[ply * 2 + 2] = NULL_MARK
+            let v = -s.negamax(t, n, next, -beta, -beta + 1, depth - r, ply + 1, !cut_node)
+            s.killers[ply * 2 + 2] = saved
+            s.n_keys -= 1
+            if s.aborted { return 0 }
+            if v >= beta { return if is_mate(v) { beta } else { v } }
+        }
+    }
+
+    let picker = Picker.new()
+    // ProbCut: a capture that clears beta by a wide margin in a shallow
+    // search very likely clears it in a full one.
+    let probcut = beta + p_probcut()
+    if !pv_node && !in_check && p_probcut_at(depth) && excluded == 0 && !is_mate(beta) && !(entry != 0 && e_depth(entry) >= depth - 3 && e_s < probcut) {
+        b.generate(t, mut picker.list, true)
+        picker.rate(s, b, tt_move, 0, 0, ply)
+        while true {
+            let m = picker.next(t, b)
+            if m == 0 { break }
+            if !b.see_ge(t, m, probcut - eval) { continue }
+            let next = b
+            next.make(t, m)
+            s.places[ply] = place(b, m)
+            s.enter(next, ply)
+            let v = -s.quiesce(t, n, next, -probcut, -probcut + 1, ply + 1)
+            if v >= probcut { v = -s.negamax(t, n, next, -probcut, -probcut + 1, depth - 4, ply + 1, !cut_node) }
+            s.n_keys -= 1
+            if s.aborted { return 0 }
+            if v >= probcut {
+                s.put(b.hash, m, to_tt(v, ply), depth - 3, LOWER)
+                return v
+            }
+        }
+        picker.list.len = 0
+        picker.at = 0
+    }
+    if tt_move == 0 && depth >= 5 && excluded == 0 { depth -= 1 }
+
+    b.generate(t, mut picker.list, false)
+    if picker.list.len == 0 { return if in_check { -MATE + ply.to_i32() } else { 0 } }
+    let k0 = s.killers[ply * 2]
+    let k1 = s.killers[ply * 2 + 1]
+    picker.rate(s, b, tt_move, k0, k1, ply)
+    let original_alpha = alpha
+    let best = -INF
+    let best_move: u64 = 0
+    let tried = [0u16; 64]
+    let n_tried: u64 = 0
+    let tried_captures = [0u16; 32]
+    let n_captures: u64 = 0
+    let index: u64 = 0
+
+    while true {
+        let m = picker.next(t, b)
+        if m == 0 { break }
+        if m == excluded { continue }
+        let quiet = mv_quiet(m)
+        let history = if quiet { s.quiet_history(b, m, ply) } else { 0 }
+        let next = b
+        next.make(t, m)
+        let gives_check = next.in_check()
+
+        if ply > 0 && best > -MATE_BOUND && !in_check && !gives_check {
+            if quiet {
+                if p_reaches(depth, 6.0, 2) {
+                    if index.to_i32() > p_move_count(depth, improving) { continue }
+                    if !pv_node && eval + p_futility(depth, unc) <= alpha { continue }
+                }
+                if p_reaches(depth, 4.0, 3) && history < p_history(depth) { continue }
+            }
+            if depth <= 6 && !b.see_ge(t, m, p_exchange(depth, quiet)) { continue }
+        }
+
+        let extension: i32 = 0
+        if entry != 0 && m == tt_move && ply > 0 && depth >= 7 && ply.to_i32() < 2 * s.root_depth && e_bound(entry) != UPPER && e_depth(entry) >= depth - 3 && excluded == 0 && !is_mate(e_s) {
+            // Is every other move clearly worse?
+            let target = e_s - p_singular(depth)
+            let saved = s.places[ply]
+            s.excluded[ply] = m
+            let rest = s.negamax(t, n, b, target - 1, target, (depth - 1) / 2, ply, cut_node)
+            s.excluded[ply] = 0
+            s.places[ply] = saved
+            if s.aborted { return 0 }
+            if rest < target {
+                extension = if !pv_node && rest < target - p_double() { 2 } else { 1 }
+            } else if target >= beta {
+                return target
+            } else if e_s >= beta {
+                extension = -1
+            }
+        }
+
+        s.places[ply] = place(b, m)
+        s.enter(next, ply)
+        let new_depth = depth - 1 + extension
+        let v: i32 = 0
+        if index == 0 {
+            v = -s.negamax(t, n, next, -beta, -alpha, new_depth, ply + 1, !pv_node && !cut_node)
+        } else {
+            let r: i32 = 0
+            if depth >= 3 && index >= 2 && (quiet || !b.see_ge(t, m, 0)) {
+                let lnd = s.ln[depth.to_u64() & 255]
+                let lni = s.ln[(index + 1) & 255]
+                let check = gives_check || in_check
+                let killer = m == k0 || m == k1
+                let base = 0.6 + lnd * lni / 2.3
+                let x = base - history.to_f32() / 10_000.0
+                x += if cut_node { 0.8 } else { 0.0 }
+                x -= if pv_node { 1.0 } else { 0.0 }
+                x -= if improving { 0.5 } else { 0.0 }
+                x -= if killer { 0.8 } else { 0.0 }
+                x -= if check { 0.8 } else { 0.0 }
+                let off = (eval - alpha).to_f32() / 400.0
+                off = if off < -2.0 { -2.0 } else if off > 2.0 { 2.0 } else { off }
+                let change = 0.15 * W[0] + 0.03 * W[1] * lnd * lni + when(cut_node, 2) + when(pv_node, 3) + when(improving, 4) + when(killer, 5) + when(check, 6) + 0.15 * W[7] * history.to_f32() / 10_000.0 + 0.2 * W[8] * off + 0.2 * W[9] * unc.to_f32() / 200.0 + when(mv_capture(tt_move), 10) + when(!quiet, 11) + when(tt_move == 0, 12)
+                r = clamp_i((x + change).to_i32(), 0, max_i(new_depth - 1, 0))
+            }
+            s.reductions[ply + 1] = r
+            v = -s.negamax(t, n, next, -alpha - 1, -alpha, new_depth - r, ply + 1, true)
+            s.reductions[ply + 1] = 0
+            if v > alpha && r > 0 { v = -s.negamax(t, n, next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node) }
+            if v > alpha && v < beta { v = -s.negamax(t, n, next, -beta, -alpha, new_depth, ply + 1, false) }
+        }
+        s.n_keys -= 1
+        if s.aborted { return 0 }
+        index += 1
+
+        if v > best {
+            best = v
+            if v > alpha {
+                best_move = m
+                alpha = v
+                if pv_node {
+                    let len = s.pv_len[ply + 1]
+                    s.pv[ply * 130] = m.to_u16()
+                    for i in 0..len { s.pv[ply * 130 + 1 + i] = s.pv[(ply + 1) * 130 + i] }
+                    s.pv_len[ply] = len + 1
+                }
+                if v >= beta {
+                    let bonus = p_bonus(depth)
+                    if quiet {
+                        if k0 != m || s.killers[ply * 2] != m {
+                            // The null-move marker must survive until its search returns.
+                            if s.killers[ply * 2] == NULL_MARK {
+                                s.killers[ply * 2 + 1] = m
+                            } else if s.killers[ply * 2] != m {
+                                s.killers[ply * 2 + 1] = s.killers[ply * 2]
+                                s.killers[ply * 2] = m
+                            }
+                        }
+                        for i in 0..n_tried { s.reward_one(b, ply, tried[i & 63].to_u64(), -bonus, bonus) }
+                        s.reward_one(b, ply, m, bonus, bonus)
+                    }
+                    for i in 0..n_captures { learn_i16(mut s.captures, capture_slot(b, tried_captures[i & 31].to_u64()), -bonus, bonus) }
+                    if !quiet { learn_i16(mut s.captures, capture_slot(b, m), bonus, bonus) }
+                    break
+                }
+            }
+        }
+        if quiet {
+            if n_tried < 64 {
+                tried[n_tried & 63] = m.to_u16()
+                n_tried += 1
+            }
+        } else if n_captures < 32 {
+            tried_captures[n_captures & 31] = m.to_u16()
+            n_captures += 1
+        }
+    }
+
+    // Only the excluded move was legal.
+    if excluded != 0 { return if best == -INF { original_alpha } else { best } }
+    let bound = if best >= beta { LOWER } else if best > original_alpha { EXACT } else { UPPER }
+    s.put(b.hash, best_move, to_tt(best, ply), depth, bound)
+    let useful = if bound == LOWER { best > static_score } else if bound == UPPER { best < static_score } else { true }
+    if !in_check && (best_move == 0 || mv_quiet(best_move)) && useful && !is_mate(best) { s.correct(b, ply, best - static_score, depth) }
+    best
+}
+
+@overflow(wrap)
+fn Searcher.quiesce(mut s: Searcher, t: Tables, n: Network, b: Board, alpha0: i32, beta: i32, ply: u64) -> i32 {
+    let alpha = alpha0
+    s.pv_len[ply] = 0
+    s.check_limits()
+    if s.aborted { return 0 }
+    if ply > s.seldepth { s.seldepth = ply }
+    if s.is_draw(t, b) { return 0 }
+    if ply >= MAX_PLY - 1 { return s.evaluate(n, b, ply).0 }
+    let entry = s.probe(b.hash)
+    if entry != 0 && beta - alpha == 1 {
+        let v = from_tt(e_score(entry), ply)
+        let bd = e_bound(entry)
+        if bd == EXACT || (bd == LOWER && v >= beta) || (bd == UPPER && v <= alpha) { return v }
+    }
+    let in_check = b.in_check()
+    let best = -MATE + ply.to_i32()
+    let stand: i32 = 0
+    if !in_check {
+        stand = s.evaluate_score(n, b, ply)
+        best = stand
+        if best >= beta { return best }
+        alpha = max_i(alpha, best)
+    }
+    let tt_move = e_move(entry)
+    let picker = Picker.new()
+    b.generate(t, mut picker.list, !in_check)
+    picker.rate(s, b, tt_move, 0, 0, ply)
+    let best_move: u64 = 0
+    while true {
+        let m = picker.next(t, b)
+        if m == 0 { break }
+        if !in_check {
+            if !mv_promotes(m) && stand + GAIN[b.kind_at(mv_to(m)) & 7] + p_delta() <= alpha { continue }
+            // The picker already knows which captures lose material.
+            let limit = p_capture_limit()
+            if limit == 0 && m != tt_move {
+                if picker.losing { continue }
+            } else if !b.see_ge(t, m, limit) {
+                continue
+            }
+        }
+        let next = b
+        next.make(t, m)
+        s.places[ply] = place(b, m)
+        s.enter(next, ply)
+        let v = -s.quiesce(t, n, next, -beta, -alpha, ply + 1)
+        s.n_keys -= 1
+        if s.aborted { return 0 }
+        if v > best {
+            best = v
+            if v > alpha {
+                alpha = v
+                best_move = m
+                if v >= beta { break }
+            }
+        }
+    }
+    s.put(b.hash, best_move, to_tt(best, ply), 0, if best >= beta { LOWER } else { UPPER })
+    best
+}
+
+fn Searcher.aspiration(mut s: Searcher, t: Tables, n: Network, b: Board, depth: i32, prev: i32) -> i32 {
+    let delta = (20.0f32 + 3.0 * W[26]).to_i32()
+    let growth = 3.0f32 + 0.3 * W[27]
+    let alpha = if depth >= 5 { prev - delta } else { -INF }
+    let beta = if depth >= 5 { prev + delta } else { INF }
+    // Kept if a fail-low re-search is aborted before finding a move.
+    let best_pv: Vec<u16> = []
+    while true {
+        alpha = max_i(alpha, -INF)
+        beta = min_i(beta, INF)
+        let v = s.negamax(t, n, b, alpha, beta, depth, 0, false)
+        if s.aborted {
+            if s.pv_len[0] == 0 {
+                for i in 0..best_pv.len() { s.pv[i] = best_pv[i] }
+                s.pv_len[0] = best_pv.len()
+            }
+            return v
+        }
+        if v <= alpha && alpha > -INF {
+            alpha = v - delta
+        } else if v >= beta && beta < INF {
+            best_pv.clear()
+            for i in 0..s.pv_len[0] { best_pv.push(s.pv[i]) }
+            beta = v + delta
+        } else {
+            return v
+        }
+        delta = (delta.to_f32() * growth).to_i32()
+        if delta > 1500 {
+            alpha = -INF
+            beta = INF
+        }
+    }
+    0
+}
+
+pub struct Report {
+    best: u64 = 0
+    ponder: u64 = 0
+    score: i32 = 0
+    depth: i32 = 0
+    nodes: u64 = 0
+}
+
+fn score_text(x: i32) -> str {
+    if !is_mate(x) { return "cp $x" }
+    let n = (MATE - (if x < 0 { -x } else { x }) + 1) / 2
+    if x < 0 { "mate ${-n}" } else { "mate $n" }
+}
+
+/// Searches `b`; `past` holds the hashes of earlier game positions.
+pub fn Searcher.search(mut s: Searcher, t: Tables, n: Network, b: Board, past: Vec<u64>, move limits: Limits, talk: bool) -> Report needs { std.sys.Stdio } fails { std.sys.IoError } {
+    s.age = (s.age + 1) & 255
+    s.start = std.perf.now_ns()
+    s.limits = move limits
+    s.nodes = 0
+    s.seldepth = 0
+    s.aborted = false
+    s.killers = [0u64; 260]
+    s.excluded = [0u64; 130]
+    while s.keys.len() < past.len() + 256 { s.keys.push(0) }
+    for i in 0..past.len() { s.keys[i] = past[i] }
+    s.keys[past.len()] = b.hash
+    s.n_keys = past.len() + 1
+    s.accs.reset(n, b)
+    s.line[0] = b
+    s.ready[0] = true
+
+    let r = Report {}
+    let legal = MoveList.new()
+    b.generate(t, mut legal, false)
+    if legal.len == 0 { return r }
+    r.best = legal.moves[0].to_u64()
+    let max_depth = if s.limits.depth == 0 { 100 } else { s.limits.depth }
+    let stable: u64 = 0
+    let best_before: u64 = 0
+    let last_score: i32 = 0
+    for depth in 1..=max_depth {
+        s.root_depth = depth
+        let score = s.aspiration(t, n, b, depth, r.score)
+        if s.pv_len[0] > 0 {
+            r.best = s.pv[0].to_u64()
+            r.ponder = if s.pv_len[0] > 1 { s.pv[1].to_u64() } else { 0 }
+            if !s.aborted {
+                r.score = score
+                r.depth = depth
+            }
+        }
+        r.nodes = s.nodes
+        if s.aborted { break }
+        if talk {
+            let ms = std.num.max<u64>(elapsed_ns(s) / 1_000_000, 1)
+            let pv = ""
+            for i in 0..s.pv_len[0] {
+                pv.push(" ")
+                pv.push(uci_name(s.pv[i].to_u64()))
+            }
+            std.sys.Stdio.write_out("info depth ${r.depth} seldepth ${s.seldepth} score ${score_text(r.score)} nodes ${s.nodes} nps ${s.nodes * 1000 / ms} hashfull ${s.fill()} time $ms pv$pv\n")?
+        }
+        // With a clock, spend less when the best move keeps its place and
+        // more when it changes or the score drops.
+        stable = if best_before == r.best { stable + 1 } else { 0 }
+        best_before = r.best
+        let scale = 1.0f64
+        if s.limits.soft != s.limits.hard && depth >= 6 {
+            scale = [1.6f64, 1.25, 1.0, 0.85, 0.75][std.num.min<u64>(stable, 4)]
+            let drop = (last_score - r.score).to_f64() / 100.0
+            scale *= 1.0 + (if drop < 0.0 { 0.0 } else if drop > 0.6 { 0.6 } else { drop })
+        }
+        last_score = r.score
+        let seconds = elapsed_ns(s).to_f64() / 1_000_000_000.0
+        if s.limits.soft != 0 && seconds >= s.limits.soft.to_f64() / 1000.0 * 0.6 * scale { break }
+        if is_mate(score) && MATE - (if score < 0 { -score } else { score }) <= depth / 2 && s.limits.depth == 0 { break }
+    }
+    r
+}
