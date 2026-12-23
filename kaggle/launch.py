@@ -80,6 +80,14 @@ def mine(prefix):
     return [l.split(",")[0] for l in out.splitlines()[1:] if l.split(",")[0].split("/")[-1].startswith(prefix)]
 
 
+def check_quota(hours):
+    """Stops a GPU run that this week's quota would cut off before it finishes."""
+    left = next((float(l.split()[2].rstrip("h")) for l in kaggle("quota").splitlines() if l.startswith("GPU")), None)
+    # Building, downloading and the final check take about half an hour more.
+    if left is not None and hours + 0.5 > left:
+        sys.exit(f"only {left} GPU hours left this week: a {hours} h run would be cut off")
+
+
 what = sys.argv[1] if len(sys.argv) > 1 else "status"
 def upload(dataset, files):
     folder = tempfile.mkdtemp()
@@ -130,6 +138,7 @@ elif what == "nova":
     settings = {"HOURS": hours}
     if r > 1:
         settings.update(MONTHS="apr jun feb mar may jan", KEEP=4, LR=0.0004, CONVERTERS=3)
+    check_quota(hours)
     push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{slug(src)}"] if r > 1 else [])
 elif what == "v3":
@@ -156,6 +165,7 @@ elif what == "v3":
         settings.update(MONTHS=["apr jun feb mar", "feb mar may jan", "may jan apr jun"][r % 3], CONVERTERS=3)
     # A threats round after round 2 continues the threats line, so its table keeps training.
     src_slug = slug(src, threats and src >= 2)
+    check_quota(hours)
     push(slug(r, threats, hard), slug(r, threats, hard), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{src_slug}"] if r > 1 else [])
 elif what == "tune":
@@ -201,6 +211,7 @@ elif what == "worth-train":
 elif what == "train":
     # Continues the installed network on all the data so far.
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 3.0
+    check_quota(hours)
     push("stardust-train", "stardust-train", notebook("train.ipynb", {"HOURS": hours}), gpu=True,
          sources=[DATASET], kernels=[k for k in mine("stardust-gen-") + mine("stardust-games-") + mine("stardust-leela-") if "COMPLETE" in kaggle("kernels", "status", k)])
 else:
