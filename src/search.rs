@@ -1079,7 +1079,7 @@ impl Searcher {
                         4 => {}
                         1 if self.worth_path[ply] => {}
                         _ => {
-                            depth -= 1 + (depth >= 6) as i32;
+                            depth -= 1;
                             self.worth_path[ply] = true;
                         }
                     }
@@ -1372,7 +1372,7 @@ impl Searcher {
                     }
                     // A good move is in hand: the others get a shallower search.
                     if (3..14).contains(&depth) && !is_mate(s) {
-                        depth -= 1 + (depth >= 6) as i32;
+                        depth -= 1;
                     }
                 }
             }
