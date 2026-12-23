@@ -1195,24 +1195,20 @@ impl Searcher {
         let (mut tried, mut n_tried) = ([Move::NONE; 64], 0);
         let (mut tried_captures, mut n_captures) = ([Move::NONE; 32], 0);
         let mut index = 0;
+        let mut checks = None;
 
         while let Some(m) = picker.next(board) {
             if m == excluded || (ply == 0 && self.root_skip.contains(&m)) {
                 continue;
             }
             let quiet = m.is_quiet();
-            let history = if quiet { self.quiet_history(board, m, ply) } else { 0 };
-            let mut next = *board;
-            next.make_move(m);
-            self.tt.prefetch(next.hash);
-            let gives_check = next.in_check();
-
+            let mut history = None;
             if ply > 0
                 && best > -MATE_BOUND
                 && !in_check
-                && !gives_check
                 && !worthy
                 && self.worth_mode != 6
+                && !board.gives_check(m, checks.get_or_insert_with(|| board.check_info()))
             {
                 if quiet {
                     let count = self.pruning.move_count(depth, improving);
@@ -1226,15 +1222,23 @@ impl Searcher {
                         continue;
                     }
                 }
-                if quiet && self.pruning.reaches(depth, 3) && history < self.pruning.history(depth)
-                {
-                    continue;
+                if quiet && self.pruning.reaches(depth, 3) {
+                    let h = self.quiet_history(board, m, ply);
+                    if h < self.pruning.history(depth) {
+                        continue;
+                    }
+                    history = Some(h);
                 }
                 let limit = self.pruning.exchange(depth, quiet);
                 if depth <= 6 && !board.see_ge(m, limit) {
                     continue;
                 }
             }
+
+            let mut next = *board;
+            next.make_move(m);
+            self.tt.prefetch(next.hash);
+            let gives_check = next.in_check();
 
             // The move pruner (modes 5 and 6): the model looks at the position
             // after the move and says whether it is worth exploring. It is asked
@@ -1295,6 +1299,9 @@ impl Searcher {
                 }
             }
 
+            if quiet && history.is_none() && depth >= 3 && index >= 2 {
+                history = Some(self.quiet_history(board, m, ply));
+            }
             self.places[ply] = Self::place(board, m);
             self.enter(&next, ply);
             let new_depth = depth - 1 + extension;
@@ -1304,6 +1311,7 @@ impl Searcher {
             } else {
                 let mut r = 0;
                 if depth >= 3 && index >= 2 && (quiet || !board.see_ge(m, 0)) {
+                    let history = history.unwrap_or(0);
                     let ctx = Context {
                         depth,
                         index,

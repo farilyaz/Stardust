@@ -55,6 +55,15 @@ pub struct Board {
     pub chess960: bool,
 }
 
+/// What decides whether a move gives check, worked out once for a position.
+pub struct CheckInfo {
+    king: Square,
+    /// Squares from which each kind of piece would attack the enemy king.
+    squares: [Bitboard; 6],
+    /// Own pieces that stand alone between an own slider and the enemy king.
+    screens: Bitboard,
+}
+
 impl Board {
     pub fn startpos() -> Self {
         Board::from_fen(START_FEN).expect("start position is valid")
@@ -380,6 +389,35 @@ impl Board {
         self.checkers = self.find_checkers();
     }
 
+    pub fn check_info(&self) -> CheckInfo {
+        let (us, king, occ) = (self.stm, self.king(!self.stm), self.occ());
+        let (rook, bishop) = (attacks::rook(king, occ), attacks::bishop(king, occ));
+        let queens = self.bb(us, Kind::Queen);
+        let snipers = (attacks::rook(king, 0) & (self.bb(us, Kind::Rook) | queens))
+            | (attacks::bishop(king, 0) & (self.bb(us, Kind::Bishop) | queens));
+        let screens = Squares(snipers)
+            .map(|s| attacks::between(king, s) & occ)
+            .filter(|b| b.count_ones() == 1)
+            .fold(0, |acc, b| acc | b);
+        let pawn = attacks::pawn(!us, king);
+        let squares = [pawn, attacks::knight(king), bishop, rook, bishop | rook, 0];
+        CheckInfo { king, squares, screens: screens & self.color(us) }
+    }
+
+    /// Would this legal move give check?
+    pub fn gives_check(&self, m: Move, info: &CheckInfo) -> bool {
+        if m.is_castle() || m.is_ep() || m.promotion().is_some() {
+            // Rare, and more than one piece or kind changes: make the move.
+            let mut next = *self;
+            next.make_move(m);
+            return next.in_check();
+        }
+        let (from, to) = (m.from(), m.to());
+        let kind = self.kind_at(from).expect("move from an empty square");
+        info.squares[kind.idx()] & to.bb() != 0
+            || (info.screens & from.bb() != 0 && attacks::line(info.king, from) & to.bb() == 0)
+    }
+
     pub fn make_null(&mut self) {
         self.clear_ep();
         self.halfmove += 1;
@@ -473,6 +511,12 @@ mod tests {
                 let moves = b.legal_moves();
                 if moves.is_empty() {
                     break;
+                }
+                let info = b.check_info();
+                for &m in moves.iter() {
+                    let mut next = b;
+                    next.make_move(m);
+                    assert_eq!(b.gives_check(m, &info), next.in_check(), "{} {m:?}", b.fen());
                 }
                 b.make_move(moves[rng.below(moves.len())]);
                 assert_eq!(b.checkers(), b.find_checkers(), "{}", b.fen());
