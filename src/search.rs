@@ -1370,6 +1370,10 @@ impl Searcher {
                         self.reward_captures(board, good, &tried_captures[..n_captures], depth);
                         break;
                     }
+                    // A good move is in hand: the others get a shallower search.
+                    if (3..14).contains(&depth) && !is_mate(s) {
+                        depth -= 1 + (depth >= 6) as i32;
+                    }
                 }
             }
             if quiet && n_tried < tried.len() {
