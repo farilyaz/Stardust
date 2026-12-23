@@ -1586,9 +1586,13 @@ impl Picker {
     fn next(&mut self, board: &Board) -> Option<Move> {
         let len = self.moves.len();
         while self.at < len {
-            let left = &self.scores[self.at..len];
-            let top = left.iter().fold(i32::MIN, |a, &b| a.max(b));
-            let best = self.at + left.iter().position(|&s| s == top)?;
+            // The first of the highest scores, in one pass.
+            let (mut top, mut best) = (i32::MIN, self.at);
+            for (i, &s) in self.scores[..len].iter().enumerate().skip(self.at) {
+                if s > top {
+                    (top, best) = (s, i);
+                }
+            }
             let m = self.moves[best];
             // Most captures are never reached, so the exchange is worked out here.
             let unchecked = (GOOD_CAPTURE / 2..2 * GOOD_CAPTURE).contains(&top);
