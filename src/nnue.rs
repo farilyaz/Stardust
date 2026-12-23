@@ -325,6 +325,30 @@ impl Network {
         }
     }
 
+    /// Adds the first `A` rows and subtracts the first `S` in one pass; returns both counts.
+    fn apply<const A: usize, const S: usize>(
+        &self,
+        acc: &mut [i16],
+        adds: &[usize],
+        subs: &[usize],
+    ) -> (usize, usize) {
+        let h = self.hidden;
+        let acc = &mut acc[..h];
+        let a: [&[i16]; A] = std::array::from_fn(|i| &self.row(adds[i])[..h]);
+        let s: [&[i16]; S] = std::array::from_fn(|i| &self.row(subs[i])[..h]);
+        for i in 0..h {
+            let mut x = acc[i];
+            for r in &a {
+                x = x.wrapping_add(r[i]);
+            }
+            for r in &s {
+                x = x.wrapping_sub(r[i]);
+            }
+            acc[i] = x;
+        }
+        (A, S)
+    }
+
     /// Like `refresh_view`, from the saved accumulator for this bucket.
     fn refresh_cached(
         &self,
@@ -343,20 +367,39 @@ impl Network {
         let base = self.base(board, view);
         let slot = (base / FEATURES * 2 + mirror as usize) * 2 + view.idx();
         let (saved, pieces) = &mut cache.entries[slot];
+        // At most 32 pieces can appear and 32 disappear.
+        let (mut adds, mut subs) = ([0usize; 32], [0usize; 32]);
+        let (mut n_add, mut n_sub) = (0, 0);
         for c in Color::ALL {
             for k in Kind::ALL {
                 let now = board.bb(c, k);
                 let was = &mut pieces[c.idx()][k.idx()];
                 for sq in Squares(now & !*was) {
-                    let row = self.row(base + feature(view, mirror, c, k, sq));
-                    saved.iter_mut().zip(row).for_each(|(a, w)| *a = a.wrapping_add(*w));
+                    adds[n_add] = base + feature(view, mirror, c, k, sq);
+                    n_add += 1;
                 }
                 for sq in Squares(*was & !now) {
-                    let row = self.row(base + feature(view, mirror, c, k, sq));
-                    saved.iter_mut().zip(row).for_each(|(a, w)| *a = a.wrapping_sub(*w));
+                    subs[n_sub] = base + feature(view, mirror, c, k, sq);
+                    n_sub += 1;
                 }
                 *was = now;
             }
+        }
+        // Several rows a pass: the saved values are then loaded and stored once for all of them.
+        let (mut adds, mut subs) = (&adds[..n_add], &subs[..n_sub]);
+        while !adds.is_empty() || !subs.is_empty() {
+            let (a, s) = match (adds.len(), subs.len()) {
+                (3.., 3..) => self.apply::<3, 3>(saved, adds, subs),
+                (2.., 2..) => self.apply::<2, 2>(saved, adds, subs),
+                (1.., 1..) => self.apply::<1, 1>(saved, adds, subs),
+                (4.., _) => self.apply::<4, 0>(saved, adds, subs),
+                (2.., _) => self.apply::<2, 0>(saved, adds, subs),
+                (1.., _) => self.apply::<1, 0>(saved, adds, subs),
+                (_, 4..) => self.apply::<0, 4>(saved, adds, subs),
+                (_, 2..) => self.apply::<0, 2>(saved, adds, subs),
+                _ => self.apply::<0, 1>(saved, adds, subs),
+            };
+            (adds, subs) = (&adds[a..], &subs[s..]);
         }
         acc.copy_from_slice(saved);
     }
