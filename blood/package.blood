@@ -1,0 +1,5 @@
+Package {
+    name: "stardust"
+    version: "0.1.0"
+    entry: "stardust.main"
+}

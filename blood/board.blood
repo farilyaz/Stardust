@@ -1,0 +1,610 @@
+// Position state, attack tables and legal move generation, ported from src/board.rs,
+// src/attacks.rs and src/movegen.rs. Colours, kinds, squares and moves are plain integers:
+// white 0, black 1; pawn 0 to king 5; a1 = 0 to h8 = 63; 64 marks "no square".
+namespace stardust
+
+pub const PAWN: u64 = 0
+pub const KNIGHT: u64 = 1
+pub const BISHOP: u64 = 2
+pub const ROOK: u64 = 3
+pub const QUEEN: u64 = 4
+pub const KING: u64 = 5
+pub const EMPTY: u8 = 6
+pub const NO_SQ: u64 = 64
+
+// Move: from (6 bits), to (6), flags (4). Castling is "king takes own rook".
+pub const F_DOUBLE: u64 = 1
+pub const F_CASTLE: u64 = 2
+pub const F_CAPTURE: u64 = 4
+pub const F_EP: u64 = 5
+pub const F_PROMO: u64 = 8
+
+@inline(always) pub fn mv_new(from: u64, to: u64, flag: u64) -> u64 { from | to << 6 | flag << 12 }
+@inline(always) pub fn mv_from(m: u64) -> u64 { m & 63 }
+@inline(always) pub fn mv_to(m: u64) -> u64 { m >> 6 & 63 }
+@inline(always) pub fn mv_flag(m: u64) -> u64 { m >> 12 }
+@inline(always) pub fn mv_capture(m: u64) -> bool { m >> 12 & 4 != 0 }
+@inline(always) pub fn mv_castle(m: u64) -> bool { m >> 12 == F_CASTLE }
+@inline(always) pub fn mv_promotes(m: u64) -> bool { m >> 12 & 8 != 0 }
+/// The piece promoted to; only meaningful when `mv_promotes`.
+@inline(always) pub fn mv_promo(m: u64) -> u64 { 1 + (m >> 12 & 3) }
+@inline(always) pub fn mv_quiet(m: u64) -> bool { m >> 12 < 4 }
+
+pub struct MoveList {
+    moves: [u16; 256]
+    len: u64
+}
+
+pub fn MoveList.new() -> MoveList { MoveList { moves: [0u16; 256], len: 0 } }
+
+@inline(always) @overflow(wrap)
+pub fn MoveList.add(mut l: MoveList, m: u64) {
+    l.moves[l.len & 255] = m.to_u16()
+    l.len += 1
+}
+
+pub struct Rng { s: u64 }
+
+@overflow(wrap)
+pub fn Rng.next(mut r: Rng) -> u64 {
+    r.s += 0x9E37_79B9_7F4A_7C15
+    let z = r.s
+    z = (z ^ (z >> 30)) * 0xBF58_476D_1CE4_E5B9
+    z = (z ^ (z >> 27)) * 0x94D0_49BB_1331_11EB
+    z ^ (z >> 31)
+}
+
+@derive(Copy)
+pub struct Magic {
+    mask: u64
+    magic: u64
+    shift: u64
+    offset: u64
+}
+
+pub struct Tables {
+    knight: [u64; 64]
+    king: [u64; 64]
+    pawn: [u64; 128]
+    rook: [Magic; 64]
+    bishop: [Magic; 64]
+    attacks: Vec<u64>
+    between: [u64; 4096]
+    line: [u64; 4096]
+    k_piece: [u64; 768]
+    k_castle: [u64; 32]
+    k_ep: [u64; 8]
+    k_side: u64
+}
+
+fn step(bb: u64, df: i64, dr: i64) -> u64 {
+    if bb == 0 { return 0 }
+    let sq = bb.trailing_zeros().to_i64()
+    let f = sq % 8 + df
+    let r = sq / 8 + dr
+    if f < 0 || f > 7 || r < 0 || r > 7 { 0 } else { 1u64 << (r * 8 + f).to_u64() }
+}
+
+fn ray(sq: u64, occ: u64, df: i64, dr: i64) -> u64 {
+    let out: u64 = 0
+    let bb = 1u64 << sq
+    while true {
+        bb = step(bb, df, dr)
+        out |= bb
+        if bb == 0 || bb & occ != 0 { break }
+    }
+    out
+}
+
+fn slow_slider(sq: u64, occ: u64, diagonal: bool) -> u64 {
+    if diagonal {
+        ray(sq, occ, 1, 1) | ray(sq, occ, -1, 1) | ray(sq, occ, 1, -1) | ray(sq, occ, -1, -1)
+    } else {
+        ray(sq, occ, 1, 0) | ray(sq, occ, -1, 0) | ray(sq, occ, 0, 1) | ray(sq, occ, 0, -1)
+    }
+}
+
+@overflow(wrap)
+fn find_magic(sq: u64, diagonal: bool, mut rng: Rng, mut attacks: Vec<u64>) -> Magic {
+    let file = 0x0101_0101_0101_0101u64 << (sq & 7)
+    let rank = 0xFFu64 << (8 * (sq >> 3))
+    let edges = (0x8181_8181_8181_8181u64 & ~file) | (0xFF00_0000_0000_00FFu64 & ~rank)
+    let mask = slow_slider(sq, 0, diagonal) & ~edges
+    let bits = mask.popcount()
+    let size = 1u64 << bits
+    let shift = 64 - bits
+    let occs: Vec<u64> = []
+    let atts: Vec<u64> = []
+    let sub: u64 = 0
+    while true {
+        occs.push(sub)
+        atts.push(slow_slider(sq, sub, diagonal))
+        sub = (sub - mask) & mask
+        if sub == 0 { break }
+    }
+    while true {
+        let magic = rng.next() & rng.next() & rng.next()
+        let table: Vec<u64> = []
+        for i in 0..size { table.push(0) }
+        let ok = true
+        for i in 0..occs.len() {
+            let slot = (occs[i] * magic) >> shift
+            if table[slot] != 0 && table[slot] != atts[i] {
+                ok = false
+                break
+            }
+            table[slot] = atts[i]
+        }
+        if ok {
+            let offset = attacks.len()
+            for i in 0..size { attacks.push(table[i]) }
+            return Magic { mask, magic, shift, offset }
+        }
+    }
+    Magic { mask: 0, magic: 0, shift: 0, offset: 0 }
+}
+
+pub fn Tables.new() -> Tables {
+    let none = Magic { mask: 0, magic: 0, shift: 0, offset: 0 }
+    let t = Tables {
+        knight: [0u64; 64], king: [0u64; 64], pawn: [0u64; 128],
+        rook: [none; 64], bishop: [none; 64], attacks: [],
+        between: [0u64; 4096], line: [0u64; 4096],
+        k_piece: [0u64; 768], k_castle: [0u64; 32], k_ep: [0u64; 8], k_side: 0,
+    }
+    for s in 0..64u64 {
+        let b = 1u64 << s
+        t.knight[s] = step(b, 1, 2) | step(b, 2, 1) | step(b, 2, -1) | step(b, 1, -2) | step(b, -1, -2) | step(b, -2, -1) | step(b, -2, 1) | step(b, -1, 2)
+        t.king[s] = step(b, 1, 0) | step(b, 1, 1) | step(b, 0, 1) | step(b, -1, 1) | step(b, -1, 0) | step(b, -1, -1) | step(b, 0, -1) | step(b, 1, -1)
+        t.pawn[s] = step(b, -1, 1) | step(b, 1, 1)
+        t.pawn[64 + s] = step(b, -1, -1) | step(b, 1, -1)
+    }
+    let rng = Rng { s: 0x5354_4152_4455_5354 }
+    let attacks: Vec<u64> = []
+    for s in 0..64u64 {
+        t.rook[s] = find_magic(s, false, mut rng, mut attacks)
+        t.bishop[s] = find_magic(s, true, mut rng, mut attacks)
+    }
+    t.attacks = move attacks
+    for a in 0..64u64 {
+        for b in 0..64u64 {
+            for d in 0..2u64 {
+                let diagonal = d == 1
+                let ab = 1u64 << a
+                let bb = 1u64 << b
+                if a != b && slow_slider(a, 0, diagonal) & bb != 0 {
+                    t.between[a * 64 + b] = slow_slider(a, bb, diagonal) & slow_slider(b, ab, diagonal)
+                    t.line[a * 64 + b] = (slow_slider(a, 0, diagonal) & slow_slider(b, 0, diagonal)) | ab | bb
+                }
+            }
+        }
+    }
+    let k = Rng { s: 0xC4E5_5000 }
+    t.k_side = k.next()
+    for i in 0..768u64 { t.k_piece[i] = k.next() }
+    for i in 0..32u64 { t.k_castle[i] = k.next() }
+    for i in 0..8u64 { t.k_ep[i] = k.next() }
+    t
+}
+
+@inline(always) @overflow(wrap)
+pub fn Tables.rook_att(t: Tables, sq: u64, occ: u64) -> u64 {
+    let m = t.rook[sq & 63]
+    t.attacks[m.offset + (((occ & m.mask) * m.magic) >> m.shift)]
+}
+@inline(always) @overflow(wrap)
+pub fn Tables.bishop_att(t: Tables, sq: u64, occ: u64) -> u64 {
+    let m = t.bishop[sq & 63]
+    t.attacks[m.offset + (((occ & m.mask) * m.magic) >> m.shift)]
+}
+@inline(always) pub fn Tables.pawn_att(t: Tables, c: u64, sq: u64) -> u64 { t.pawn[(c << 6 | sq) & 127] }
+@inline(always) pub fn Tables.between_of(t: Tables, a: u64, b: u64) -> u64 { t.between[(a << 6 | b) & 4095] }
+@inline(always) pub fn Tables.line_of(t: Tables, a: u64, b: u64) -> u64 { t.line[(a << 6 | b) & 4095] }
+
+/// Positions are small and `Copy`: the search copies the board and then moves on it.
+@derive(Copy)
+pub struct Board {
+    pieces: [u64; 6]
+    colors: [u64; 2]
+    hash: u64
+    checkers: u64
+    stm: u64
+    ep: u64
+    halfmove: u64
+    /// Castling rook squares, by colour then side (king side first); 64 = no right.
+    castling: [u8; 4]
+    mailbox: [u8; 64]
+}
+
+@inline(always) pub fn Board.bb(b: Board, c: u64, k: u64) -> u64 { b.pieces[k] & b.colors[c & 1] }
+@inline(always) pub fn Board.occ(b: Board) -> u64 { b.colors[0] | b.colors[1] }
+@inline(always) pub fn Board.king(b: Board, c: u64) -> u64 { (b.pieces[5] & b.colors[c & 1]).trailing_zeros() & 63 }
+/// The kind on a square, 6 if empty.
+@inline(always) pub fn Board.kind_at(b: Board, sq: u64) -> u64 { b.mailbox[sq & 63].to_u64() }
+@inline(always) pub fn Board.in_check(b: Board) -> bool { b.checkers != 0 }
+pub fn Board.has_pieces(b: Board, c: u64) -> bool { b.colors[c & 1] & ~b.pieces[0] & ~b.pieces[5] != 0 }
+
+@inline(always) @overflow(wrap)
+fn Board.toggle(mut b: Board, t: Tables, c: u64, k: u64, sq: u64) {
+    let bit = 1u64 << sq
+    b.pieces[k] ^= bit
+    b.colors[c & 1] ^= bit
+    b.mailbox[sq & 63] = if b.pieces[k] & bit != 0 { k.to_u8() } else { EMPTY }
+    b.hash ^= t.k_piece[c * 384 + k * 64 + sq]
+}
+
+pub fn Board.compute_hash(b: Board, t: Tables) -> u64 {
+    let h: u64 = 0
+    for s in 0..64u64 {
+        let k = b.kind_at(s)
+        if k < 6 {
+            let c: u64 = if b.colors[0] >> s & 1 != 0 { 0 } else { 1 }
+            h ^= t.k_piece[c * 384 + k * 64 + s]
+        }
+    }
+    for i in 0..4u64 {
+        let r = b.castling[i].to_u64()
+        if r < 64 { h ^= t.k_castle[i * 8 + (r & 7)] }
+    }
+    if b.ep < 64 { h ^= t.k_ep[b.ep & 7] }
+    if b.stm == 1 { h ^= t.k_side }
+    h
+}
+
+/// Pieces of both colours attacking `sq`.
+@inline @overflow(wrap)
+pub fn Board.attackers_to(b: Board, t: Tables, sq: u64, occ: u64) -> u64 {
+    (t.pawn_att(1, sq) & b.bb(0, 0)) | (t.pawn_att(0, sq) & b.bb(1, 0)) | (t.knight[sq & 63] & b.pieces[1]) | (t.bishop_att(sq, occ) & (b.pieces[2] | b.pieces[4])) | (t.rook_att(sq, occ) & (b.pieces[3] | b.pieces[4])) | (t.king[sq & 63] & b.pieces[5])
+}
+
+@inline
+pub fn Board.find_checkers(b: Board, t: Tables) -> u64 {
+    b.attackers_to(t, b.king(b.stm), b.occ()) & b.colors[(b.stm ^ 1) & 1]
+}
+
+/// Both pawns leave the board squares, so king safety is checked directly.
+pub fn Board.ep_capture_ok(b: Board, t: Tables, from: u64, sq: u64) -> bool {
+    let captured = 1u64 << (sq ^ 8)
+    let occ = (b.occ() ^ (1u64 << from) ^ captured) | (1u64 << sq)
+    b.attackers_to(t, b.king(b.stm), occ) & b.colors[(b.stm ^ 1) & 1] & ~captured == 0
+}
+
+@overflow(wrap)
+pub fn Board.ep_is_legal(b: Board, t: Tables, sq: u64) -> bool {
+    let from = t.pawn_att(b.stm ^ 1, sq) & b.bb(b.stm, 0)
+    while from != 0 {
+        if b.ep_capture_ok(t, from.trailing_zeros(), sq) { return true }
+        from &= from - 1
+    }
+    false
+}
+
+@inline(always)
+fn Board.drop_right(mut b: Board, t: Tables, slot: u64) {
+    let r = b.castling[slot & 3].to_u64()
+    if r < 64 {
+        b.hash ^= t.k_castle[(slot << 3 | (r & 7)) & 31]
+        b.castling[slot & 3] = 64
+    }
+}
+
+/// Plays a legal move.
+@overflow(wrap)
+pub fn Board.make(mut b: Board, t: Tables, m: u64) {
+    let us = b.stm
+    let them = us ^ 1
+    let from = mv_from(m)
+    let to = mv_to(m)
+    let kind = b.kind_at(from)
+    if b.ep < 64 {
+        b.hash ^= t.k_ep[b.ep & 7]
+        b.ep = NO_SQ
+    }
+    b.halfmove += 1
+    let new_ep = NO_SQ
+    if mv_castle(m) {
+        let king_side = (to & 7) > (from & 7)
+        let base = from & 56
+        b.toggle(t, us, KING, from)
+        b.toggle(t, us, ROOK, to)
+        b.toggle(t, us, KING, base + (if king_side { 6 } else { 2 }))
+        b.toggle(t, us, ROOK, base + (if king_side { 5 } else { 3 }))
+    } else {
+        if mv_capture(m) {
+            let sq = if mv_flag(m) == F_EP { to ^ 8 } else { to }
+            b.toggle(t, them, b.kind_at(sq), sq)
+        }
+        b.toggle(t, us, kind, from)
+        b.toggle(t, us, if mv_promotes(m) { mv_promo(m) } else { kind }, to)
+        if kind == PAWN || mv_capture(m) { b.halfmove = 0 }
+        if mv_flag(m) == F_DOUBLE { new_ep = to ^ 8 }
+    }
+    for side in 0..2u64 {
+        if kind == KING || b.castling[(us * 2 + side) & 3].to_u64() == from { b.drop_right(t, us * 2 + side) }
+        if b.castling[(them * 2 + side) & 3].to_u64() == to { b.drop_right(t, them * 2 + side) }
+    }
+    b.stm = them
+    b.hash ^= t.k_side
+    if new_ep < 64 && b.ep_is_legal(t, new_ep) {
+        b.ep = new_ep
+        b.hash ^= t.k_ep[new_ep & 7]
+    }
+    b.checkers = b.find_checkers(t)
+}
+
+@overflow(wrap)
+pub fn Board.make_null(mut b: Board, t: Tables) {
+    if b.ep < 64 {
+        b.hash ^= t.k_ep[b.ep & 7]
+        b.ep = NO_SQ
+    }
+    b.halfmove += 1
+    b.stm ^= 1
+    b.hash ^= t.k_side
+    b.checkers = 0
+}
+
+pub fn Board.insufficient_material(b: Board) -> bool {
+    if b.pieces[0] | b.pieces[3] | b.pieces[4] != 0 { return false }
+    let dark = 0xAA55_AA55_AA55_AA55u64
+    let n = b.pieces[1]
+    let bs = b.pieces[2]
+    (n | bs).popcount() <= 1 || (n == 0 && (bs & dark == 0 || bs & ~dark == 0))
+}
+
+const SEE_VALUE: [i32; 8] = [100, 320, 330, 500, 950, 20_000, 0, 0]
+
+/// Does the exchange started by `m` win at least `threshold` centipawns?
+@overflow(wrap)
+pub fn Board.see_ge(b: Board, t: Tables, m: u64, threshold: i32) -> bool {
+    if mv_castle(m) { return threshold <= 0 }
+    let from = mv_from(m)
+    let to = mv_to(m)
+    let ep = mv_flag(m) == F_EP
+    let gain = if ep { SEE_VALUE[0] } else { SEE_VALUE[b.kind_at(to) & 7] }
+    let risk = SEE_VALUE[b.kind_at(from) & 7]
+    if mv_promotes(m) {
+        risk = SEE_VALUE[mv_promo(m) & 7]
+        gain += risk - SEE_VALUE[0]
+    }
+    let balance = gain - threshold
+    if balance < 0 { return false }
+    balance -= risk
+    if balance >= 0 { return true }
+    let occ = (b.occ() ^ (1u64 << from)) | (1u64 << to)
+    if ep { occ ^= 1u64 << (to ^ 8) }
+    let diagonal = b.pieces[2] | b.pieces[4]
+    let straight = b.pieces[3] | b.pieces[4]
+    let attackers = b.attackers_to(t, to, occ) & occ
+    let side = b.stm ^ 1
+    while true {
+        let ours = attackers & b.colors[side & 1]
+        if ours == 0 { break }
+        let kind: u64 = 0
+        while kind < 5 && ours & b.pieces[kind] == 0 { kind += 1 }
+        let sq = ours & b.pieces[kind]
+        occ ^= sq & (0 - sq)
+        if kind == PAWN || kind == BISHOP || kind == QUEEN { attackers |= t.bishop_att(to, occ) & diagonal }
+        if kind == ROOK || kind == QUEEN { attackers |= t.rook_att(to, occ) & straight }
+        attackers &= occ
+        side ^= 1
+        balance = -balance - 1 - SEE_VALUE[kind & 7]
+        if balance >= 0 {
+            // A king may not recapture onto a defended square.
+            if kind == KING && attackers & b.colors[side & 1] != 0 { side ^= 1 }
+            break
+        }
+    }
+    side != b.stm
+}
+
+@inline(always)
+fn capture_flag(theirs: u64, to: u64) -> u64 { if theirs >> to & 1 != 0 { F_CAPTURE } else { 0 } }
+
+@overflow(wrap)
+fn Board.pinned(b: Board, t: Tables, ksq: u64) -> u64 {
+    let us = b.stm
+    let them = us ^ 1
+    let queens = b.bb(them, QUEEN)
+    let theirs = b.colors[them & 1]
+    let snipers = (t.rook_att(ksq, theirs) & (b.bb(them, ROOK) | queens)) | (t.bishop_att(ksq, theirs) & (b.bb(them, BISHOP) | queens))
+    let out: u64 = 0
+    while snipers != 0 {
+        let x = t.between_of(ksq, snipers.trailing_zeros()) & b.colors[us & 1]
+        if x != 0 && x & (x - 1) == 0 { out |= x }
+        snipers &= snipers - 1
+    }
+    out
+}
+
+@inline(always)
+fn add_pawn(mut l: MoveList, from: u64, to: u64, flag: u64, promoting: bool) {
+    if promoting {
+        l.add(mv_new(from, to, flag | F_PROMO | 3))
+        l.add(mv_new(from, to, flag | F_PROMO | 0))
+        l.add(mv_new(from, to, flag | F_PROMO | 2))
+        l.add(mv_new(from, to, flag | F_PROMO | 1))
+    } else {
+        l.add(mv_new(from, to, flag))
+    }
+}
+
+/// All legal moves, or only captures and promotions when `noisy`.
+@overflow(wrap)
+pub fn Board.generate(b: Board, t: Tables, mut l: MoveList, noisy: bool) {
+    let us = b.stm
+    let them = us ^ 1
+    let ours = b.colors[us & 1]
+    let theirs = b.colors[them & 1]
+    let occ = ours | theirs
+    let ksq = b.king(us)
+    let wanted = if noisy { theirs } else { ~ours }
+
+    let ks = t.king[ksq & 63] & wanted
+    while ks != 0 {
+        let to = ks.trailing_zeros()
+        ks &= ks - 1
+        if b.attackers_to(t, to, occ ^ (1u64 << ksq)) & theirs == 0 { l.add(mv_new(ksq, to, capture_flag(theirs, to))) }
+    }
+    let checkers = b.checkers
+    if checkers & (checkers - 1) != 0 && checkers != 0 { return }
+    let check_mask = if checkers == 0 { ~0u64 } else { checkers | t.between_of(ksq, checkers.trailing_zeros()) }
+    let pinned = b.pinned(t, ksq)
+
+    for kind in 1..5u64 {
+        let froms = b.bb(us, kind)
+        while froms != 0 {
+            let from = froms.trailing_zeros()
+            froms &= froms - 1
+            let att = if kind == KNIGHT { t.knight[from & 63] } else if kind == BISHOP { t.bishop_att(from, occ) } else if kind == ROOK { t.rook_att(from, occ) } else { t.rook_att(from, occ) | t.bishop_att(from, occ) }
+            let tos = att & wanted & check_mask
+            if pinned >> from & 1 != 0 { tos &= t.line_of(ksq, from) }
+            while tos != 0 {
+                let to = tos.trailing_zeros()
+                tos &= tos - 1
+                l.add(mv_new(from, to, capture_flag(theirs, to)))
+            }
+        }
+    }
+
+    let pawns = b.bb(us, PAWN)
+    let last: u64 = if us == 0 { 6 } else { 1 }
+    let home: u64 = if us == 0 { 1 } else { 6 }
+    while pawns != 0 {
+        let from = pawns.trailing_zeros()
+        pawns &= pawns - 1
+        let mask = if pinned >> from & 1 != 0 { check_mask & t.line_of(ksq, from) } else { check_mask }
+        let promoting = from >> 3 == last
+        let hits = t.pawn_att(us, from) & theirs & mask
+        while hits != 0 {
+            add_pawn(mut l, from, hits.trailing_zeros(), F_CAPTURE, promoting)
+            hits &= hits - 1
+        }
+        let one = if us == 0 { from + 8 } else { from - 8 }
+        if occ >> one & 1 == 0 {
+            if mask >> one & 1 != 0 && (promoting || !noisy) { add_pawn(mut l, from, one, 0, promoting) }
+            if !noisy && from >> 3 == home {
+                let two = if us == 0 { one + 8 } else { one - 8 }
+                if occ >> two & 1 == 0 && mask >> two & 1 != 0 { l.add(mv_new(from, two, F_DOUBLE)) }
+            }
+        }
+        if b.ep < 64 && t.pawn_att(us, from) >> b.ep & 1 != 0 && b.ep_capture_ok(t, from, b.ep) {
+            l.add(mv_new(from, b.ep, F_EP))
+        }
+    }
+    if !noisy && checkers == 0 {
+        for side in 0..2u64 { b.castle(t, mut l, ksq, side, pinned) }
+    }
+}
+
+@overflow(wrap)
+fn Board.castle(b: Board, t: Tables, mut l: MoveList, ksq: u64, side: u64, pinned: u64) {
+    let us = b.stm
+    let rook = b.castling[(us * 2 + side) & 3].to_u64()
+    if rook > 63 { return }
+    let base = ksq & 56
+    let king_to = base + (if side == 0 { 6 } else { 2 })
+    let rook_to = base + (if side == 0 { 5 } else { 3 })
+    let king_path = t.between_of(ksq, king_to) | (1u64 << king_to)
+    let rook_path = t.between_of(rook, rook_to) | (1u64 << rook_to)
+    let others = b.occ() ^ (1u64 << ksq) ^ (1u64 << rook)
+    if (king_path | rook_path) & others != 0 || pinned >> rook & 1 != 0 { return }
+    let path = king_path
+    while path != 0 {
+        if b.attackers_to(t, path.trailing_zeros(), b.occ() ^ (1u64 << ksq)) & b.colors[(us ^ 1) & 1] != 0 { return }
+        path &= path - 1
+    }
+    l.add(mv_new(ksq, rook, F_CASTLE))
+}
+
+pub fn letter_kind(c: u8) -> u64 {
+    let l = c | 32
+    if l == 'p' { 0 } else if l == 'n' { 1 } else if l == 'b' { 2 } else if l == 'r' { 3 } else if l == 'q' { 4 } else if l == 'k' { 5 } else { 6 }
+}
+
+fn number(s: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= '0' && c <= '9' && n < 100_000 { n = n * 10 + (c - '0').to_u64() }
+    }
+    n
+}
+
+/// Reads a FEN. This test engine trusts its input: it checks less than the Rust one.
+pub fn Board.from_fen(t: Tables, fen: str) -> Option<Board> {
+    let parts = fen.trim().split(" ")
+    if parts.len() < 4 { return .None }
+    let b = Board {
+        pieces: [0u64; 6], colors: [0u64; 2], hash: 0, checkers: 0, stm: 0, ep: NO_SQ,
+        halfmove: 0, castling: [64u8; 4], mailbox: [EMPTY; 64],
+    }
+    let rank: u64 = 7
+    let file: u64 = 0
+    for i in 0..parts[0].len() {
+        let c = parts[0].byte(i)
+        if c == '/' {
+            if rank == 0 || file != 8 { return .None }
+            rank -= 1
+            file = 0
+        } else if c >= '1' && c <= '8' {
+            file += (c - '0').to_u64()
+        } else {
+            let k = letter_kind(c)
+            if k > 5 || file > 7 { return .None }
+            b.toggle(t, if c & 32 == 0 { 0 } else { 1 }, k, rank * 8 + file)
+            file += 1
+        }
+    }
+    if rank != 0 || file != 8 { return .None }
+    if b.bb(0, KING).popcount() != 1 || b.bb(1, KING).popcount() != 1 { return .None }
+    b.stm = if parts[1] == "b" { 1 } else { 0 }
+    for i in 0..parts[2].len() {
+        let c = parts[2].byte(i)
+        if c == 'K' { b.castling[0] = 7 }
+        if c == 'Q' { b.castling[1] = 0 }
+        if c == 'k' { b.castling[2] = 63 }
+        if c == 'q' { b.castling[3] = 56 }
+    }
+    if parts[3].len() == 2 {
+        let sq = (parts[3].byte(1) - '1').to_u64() * 8 + (parts[3].byte(0) - 'a').to_u64()
+        if sq < 64 && b.bb(b.stm ^ 1, PAWN) >> (sq ^ 8) & 1 != 0 && b.occ() >> sq & 1 == 0 && b.ep_is_legal(t, sq) { b.ep = sq }
+    }
+    if parts.len() > 4 { b.halfmove = number(parts[4]) }
+    b.hash = b.compute_hash(t)
+    b.checkers = b.find_checkers(t)
+    .Some(b)
+}
+
+/// A move in UCI notation, with castling as the king's two-square move.
+pub fn uci_name(m: u64) -> str {
+    if m == 0 { return "0000" }
+    let from = mv_from(m)
+    let to = mv_to(m)
+    if mv_castle(m) { to = (from & 56) + (if (to & 7) > (from & 7) { 6 } else { 2 }) }
+    let out: Vec<u8> = []
+    out.push('a' + (from & 7).to_u8())
+    out.push('1' + (from >> 3).to_u8())
+    out.push('a' + (to & 7).to_u8())
+    out.push('1' + (to >> 3).to_u8())
+    if mv_promotes(m) {
+        let k = mv_promo(m)
+        out.push(if k == 1 { 'n' } else if k == 2 { 'b' } else if k == 3 { 'r' } else { 'q' })
+    }
+    std.text.from_utf8(out) ?? "0000"
+}
+
+/// Counts leaf positions; compared with published values to prove correctness.
+pub fn perft(t: Tables, b: Board, depth: u64) -> u64 {
+    if depth == 0 { return 1 }
+    let l = MoveList.new()
+    b.generate(t, mut l, false)
+    if depth == 1 { return l.len }
+    let n: u64 = 0
+    for i in 0..l.len {
+        let next = b
+        next.make(t, l.moves[i & 255].to_u64())
+        n += perft(t, next, depth - 1)
+    }
+    n
+}
