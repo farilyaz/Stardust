@@ -65,6 +65,21 @@ pub struct Table {
     age: AtomicU8,
 }
 
+/// Asks the processor to fetch the cache line of `x` ahead of its use.
+#[inline]
+pub fn prefetch<T>(x: &T) {
+    let _p = x as *const T;
+    #[cfg(target_arch = "aarch64")]
+    unsafe {
+        std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) _p, options(nostack, readonly, preserves_flags));
+    }
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
+        _mm_prefetch(_p as *const i8, _MM_HINT_T0);
+    }
+}
+
 impl Table {
     pub fn new(megabytes: usize) -> Self {
         let wanted = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
@@ -88,16 +103,7 @@ impl Table {
     /// Starts loading the bucket for `key`, so a probe soon after finds it in cache.
     #[inline]
     pub fn prefetch(&self, key: u64) {
-        let _p = self.bucket(key) as *const Bucket;
-        #[cfg(target_arch = "aarch64")]
-        unsafe {
-            std::arch::asm!("prfm pldl1keep, [{0}]", in(reg) _p, options(nostack, readonly, preserves_flags));
-        }
-        #[cfg(target_arch = "x86_64")]
-        unsafe {
-            use std::arch::x86_64::{_mm_prefetch, _MM_HINT_T0};
-            _mm_prefetch(_p as *const i8, _MM_HINT_T0);
-        }
+        prefetch(self.bucket(key));
     }
     pub fn get(&self, key: u64) -> Option<Entry> {
         self.bucket(key).0.iter().find_map(|s| {

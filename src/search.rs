@@ -78,7 +78,7 @@ pub struct Report {
 }
 
 /// Entries in each thread's evaluation cache (a power of two).
-const EVAL_CACHE: usize = 1 << 16;
+const EVAL_CACHE: usize = 1 << 18;
 /// Entries in each thread's search-worthiness cache (a power of two).
 const WORTH_CACHE: usize = 1 << 14;
 
@@ -768,6 +768,7 @@ impl Searcher {
         self.keys.push(new.hash);
         self.line[ply + 1] = *new;
         self.ready[ply + 1] = false;
+        crate::tt::prefetch(&self.eval_cache[new.hash as usize & (EVAL_CACHE - 1)]);
         self.worth_ready[ply + 1] = false;
     }
 
