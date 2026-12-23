@@ -3,7 +3,7 @@ use crate::board::Board;
 use crate::clock::Instant;
 use crate::eval::{Eval, Evaluator, MAX_EVAL};
 use crate::nnue::{Accumulator, RefreshCache};
-use crate::pruning::{Context, Pruning};
+use crate::pruning::{Context, Pruning, SCALE};
 use crate::tt::{Bound, Table};
 use crate::types::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -514,7 +514,8 @@ impl Searcher {
             let mut scale = 1.0;
             if clock && depth >= 6 {
                 scale = [1.6, 1.25, 1.0, 0.85, 0.75][stable.min(4)];
-                scale *= 1.0 + ((last_score - report.score) as f64 / 100.0).clamp(0.0, 0.6);
+                scale *= 1.0
+                    + ((last_score - report.score) as f64 / (SCALE as f64 * 100.0)).clamp(0.0, 0.6);
             }
             last_score = report.score;
             self.check_ponder();
@@ -963,7 +964,7 @@ impl Searcher {
             let delta = eval.score + self.evals[ply - 1];
             if reduced >= 2 && delta < 0 {
                 depth += 1;
-            } else if !pv_node && depth >= 2 && delta > 60 {
+            } else if !pv_node && depth >= 2 && delta > (SCALE * 60.0) as i32 {
                 depth -= 1;
             }
         }
@@ -1124,7 +1125,8 @@ impl Searcher {
                 && ply > 0
                 && board.has_pieces(board.stm)
             {
-                let r = self.pruning.null(depth) + ((eval.score - beta) / 200).min(3);
+                let r = self.pruning.null(depth)
+                    + ((eval.score - beta) / (SCALE * 200.0) as i32).min(3);
                 let mut next = *board;
                 next.make_null();
                 self.places[ply] = NO_PLACE;
