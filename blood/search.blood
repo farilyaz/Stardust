@@ -292,7 +292,8 @@ fn Searcher.evaluate(mut s: Searcher, n: Network, b: Board, ply: u64) -> (i32, i
     let e = s.evals_cache[slot]
     if e.key != b.hash || e.unc == -1 {
         s.sync(n, ply)
-        e = Cached { key: b.hash, score: n.score(s.accs, b, ply), unc: n.uncertainty(s.accs, b, ply) }
+        let x = n.both(s.accs, b, ply)
+        e = Cached { key: b.hash, score: x.0, unc: x.1 }
         s.evals_cache[slot] = e
     }
     (s.adjust(b, ply, e.score), e.unc)

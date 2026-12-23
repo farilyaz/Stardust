@@ -226,24 +226,49 @@ pub fn Accs.reset(mut acc: Accs, n: Network, b: Board) {
     acc.refresh_view(n, b, 1, 0)
 }
 
+@inline(always) fn total(v: simd<i32, 8>) -> i64 {
+    let a = v.to_array()
+    a[0].to_i64() + a[1].to_i64() + a[2].to_i64() + a[3].to_i64() + a[4].to_i64() + a[5].to_i64() + a[6].to_i64() + a[7].to_i64()
+}
+
 /// Sum of clamp(v, 0, 255)^2 * w over one row. |w| <= 127, so v * w fits 16 bits, and each
-/// 32-bit lane adds up at most 128 products below 2^23.
+/// 32-bit lane adds up at most 64 products below 2^23.
 @inline(never) @overflow(wrap)
 fn dot(v: [i16], at: u64, w: [i16], from: u64) -> i64 {
     let vs = v[at..at + H]
     let ws = w[from..from + H]
-    let zero = std.simd.i16x16.splat(0)
-    let top = std.simd.i16x16.splat(255)
-    let sum = std.simd.i32x8.splat(0)
+    let zero = std.simd.i16x8.splat(0)
+    let top = std.simd.i16x8.splat(255)
+    let s0 = std.simd.i32x8.splat(0)
+    let s1 = s0
     for j in 0..H / 16 {
         let i = j * 16
-        let x = std.simd.i16x16.load_slice(vs, i).max(zero).min(top)
-        sum = sum.wrapping_add((x * std.simd.i16x16.load_slice(ws, i)).madd(x))
+        let x = std.simd.i16x8.load_slice(vs, i).max(zero).min(top)
+        let y = std.simd.i16x8.load_slice(vs, i + 8).max(zero).min(top)
+        s0 = s0.wrapping_add(std.simd.i32x8.widen_i16(x * std.simd.i16x8.load_slice(ws, i)) * std.simd.i32x8.widen_i16(x))
+        s1 = s1.wrapping_add(std.simd.i32x8.widen_i16(y * std.simd.i16x8.load_slice(ws, i + 8)) * std.simd.i32x8.widen_i16(y))
     }
-    let a = sum.to_array()
-    let total: i64 = 0
-    for i in 0..8u64 { total += a[i].to_i64() }
-    total
+    total(s0) + total(s1)
+}
+
+/// `dot` for two rows of weights at once, sharing the activations.
+@inline(never) @overflow(wrap)
+fn dot_pair(v: [i16], at: u64, w: [i16], from: u64, from2: u64) -> (i64, i64) {
+    let vs = v[at..at + H]
+    let ws = w[from..from + H]
+    let us = w[from2..from2 + H]
+    let zero = std.simd.i16x8.splat(0)
+    let top = std.simd.i16x8.splat(255)
+    let s0 = std.simd.i32x8.splat(0)
+    let s1 = s0
+    for j in 0..H / 8 {
+        let i = j * 8
+        let x = std.simd.i16x8.load_slice(vs, i).max(zero).min(top)
+        let wide = std.simd.i32x8.widen_i16(x)
+        s0 = s0.wrapping_add(std.simd.i32x8.widen_i16(x * std.simd.i16x8.load_slice(ws, i)) * wide)
+        s1 = s1.wrapping_add(std.simd.i32x8.widen_i16(x * std.simd.i16x8.load_slice(us, i)) * wide)
+    }
+    (total(s0), total(s1))
 }
 
 @inline(always) @overflow(wrap)
@@ -266,14 +291,15 @@ pub fn Network.score(n: Network, acc: Accs, b: Board, ply: u64) -> i32 {
     clamp_i(n.output(sum, o), -MAX_EVAL, MAX_EVAL)
 }
 
-/// The expected absolute error of the score.
+/// The score and its expected absolute error.
 @overflow(wrap)
-pub fn Network.uncertainty(n: Network, acc: Accs, b: Board, ply: u64) -> i32 {
-    let o = out_bucket(b) * 2 + 1
+pub fn Network.both(n: Network, acc: Accs, b: Board, ply: u64) -> (i32, i32) {
+    let o = out_bucket(b) * 2
     let us = (ply * 2 + b.stm) * H
     let them = (ply * 2 + (b.stm ^ 1)) * H
-    let sum = dot(acc.v, us, n.out_w, o * 2 * H) + dot(acc.v, them, n.out_w, (o * 2 + 1) * H)
-    clamp_i(n.output(sum, o), 0, 400)
+    let x = dot_pair(acc.v, us, n.out_w, o * 2 * H, (o * 2 + 2) * H)
+    let y = dot_pair(acc.v, them, n.out_w, (o * 2 + 1) * H, (o * 2 + 3) * H)
+    (clamp_i(n.output(x.0 + y.0, o), -MAX_EVAL, MAX_EVAL), clamp_i(n.output(x.1 + y.1, o + 1), 0, 400))
 }
 
 @inline(always) pub fn clamp_i(x: i32, lo: i32, hi: i32) -> i32 { if x < lo { lo } else if x > hi { hi } else { x } }
