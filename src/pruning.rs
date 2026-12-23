@@ -5,10 +5,12 @@
 //! They are learned from game results, in `selfplay::learn_pruning`.
 pub const WEIGHTS: usize = 41;
 
-/// The margins were tuned on a network whose scores were about twice as large
-/// as the Leela-trained ones, so the fixed part of each is narrowed to match.
-/// The uncertainty part follows the network by itself.
-const MARGIN: f32 = 0.6;
+/// The search was tuned on a network whose scores were about twice as large as
+/// the Leela-trained ones. The fixed part of the pruning margins, and limits
+/// that compare search scores with each other (aspiration window, singular
+/// margins, null-move bonus and the like), are narrowed to match. The
+/// uncertainty part of a margin follows the network by itself.
+pub const SCALE: f32 = 0.6;
 
 /// What the search knows about a move just before searching it.
 #[derive(Clone, Copy, Debug, Default)]
@@ -88,7 +90,7 @@ impl Pruning {
             + when(c.killer, 5)
             + when(c.gives_check || c.in_check, 6)
             + 0.15 * w[7] * c.history as f32 / 10_000.0
-            + 0.2 * w[8] * (c.margin as f32 / 400.0).clamp(-2.0, 2.0)
+            + 0.2 * w[8] * (c.margin as f32 / (SCALE * 400.0)).clamp(-2.0, 2.0)
             + 0.2 * w[9] * c.uncertainty as f32 / 200.0
             + when(c.tt_capture, 10)
             + when(!c.quiet, 11)
@@ -107,7 +109,7 @@ impl Pruning {
     pub fn futility(&self, depth: i32, uncertainty: i32) -> i32 {
         let w = &self.0;
         let margin = 90.0 + 15.0 * w[16] + (90.0 + 12.0 * w[17]) * depth as f32;
-        (MARGIN * margin + uncertainty as f32 * (1.0 + 0.3 * w[18])) as i32
+        (SCALE * margin + uncertainty as f32 * (1.0 + 0.3 * w[18])) as i32
     }
 
     /// Quiet moves with a worse history than this are skipped.
@@ -125,12 +127,12 @@ impl Pruning {
     pub fn winning(&self, depth: i32, uncertainty: i32) -> i32 {
         let w = &self.0;
         let margin = (75.0 + 9.0 * w[21]) * depth as f32;
-        (MARGIN * margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
+        (SCALE * margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
     }
 
     /// A position this far below alpha only has its captures searched.
     pub fn losing(&self, depth: i32, uncertainty: i32) -> i32 {
-        (MARGIN * (220.0 + 25.0 * self.0[23])) as i32 * depth + uncertainty
+        (SCALE * (220.0 + 25.0 * self.0[23])) as i32 * depth + uncertainty
     }
 
     /// Reduction after passing the move.
@@ -140,18 +142,21 @@ impl Pruning {
 
     /// First aspiration window, and how much it widens after a miss.
     pub fn window(&self) -> (i32, f32) {
-        ((20.0 + 3.0 * self.0[26]) as i32, 3.0 + 0.3 * self.0[27])
+        ((SCALE * (20.0 + 3.0 * self.0[26])) as i32, 3.0 + 0.3 * self.0[27])
     }
 
     /// How far below the hash move the others must stay for it to be extended,
     /// and how much further for a double extension.
     pub fn singular(&self, depth: i32) -> (i32, i32) {
-        ((depth as f32 * (2.0 + 0.3 * self.0[28])) as i32, (20.0 + 4.0 * self.0[29]) as i32)
+        (
+            (SCALE * depth as f32 * (2.0 + 0.3 * self.0[28])) as i32,
+            (SCALE * (20.0 + 4.0 * self.0[29])) as i32,
+        )
     }
 
     /// Captures that cannot lift the score this close to alpha are skipped.
     pub fn delta(&self) -> i32 {
-        (MARGIN * (180.0 + 25.0 * self.0[30])) as i32
+        (SCALE * (180.0 + 25.0 * self.0[30])) as i32
     }
 
     /// Captures in quiescence that lose more than this are skipped.
@@ -169,7 +174,7 @@ impl Pruning {
     /// node where it is tried.
     pub fn probcut(&self, depth: i32) -> Option<i32> {
         let from = 5.0 + 0.4 * self.0[39];
-        ((depth as f32) >= from).then(|| (MARGIN * (200.0 + 20.0 * self.0[38])) as i32)
+        ((depth as f32) >= from).then(|| (SCALE * (200.0 + 20.0 * self.0[38])) as i32)
     }
 
     /// How much capture history counts in move ordering, out of 1024.
@@ -192,7 +197,7 @@ mod tests {
     #[test]
     fn zeros_are_the_rules() {
         let p = Pruning::RULES;
-        assert_eq!((p.window(), p.delta(), p.capture_limit()), ((20, 3.0), 108, 0));
+        assert_eq!((p.window(), p.delta(), p.capture_limit()), ((12, 3.0), 108, 0));
         assert_eq!((p.probcut(4), p.probcut(5), p.capture_weight()), (None, Some(120), 64));
         for depth in 1..12 {
             assert_eq!(p.move_count(depth, true), 3 + depth * depth);
@@ -204,7 +209,7 @@ mod tests {
             assert_eq!(p.winning(depth, 30), 45 * depth + 15);
             assert_eq!(p.losing(depth, 30), 132 * depth + 30);
             assert_eq!(p.null(depth), 3 + depth / 4);
-            assert_eq!(p.singular(depth), (2 * depth, 20));
+            assert_eq!(p.singular(depth), ((1.2 * depth as f32) as i32, 12));
             assert_eq!(p.bonus(depth), (depth * depth * 16).min(1600));
             for (rule, last) in [7, 3, 6, 4].into_iter().enumerate() {
                 assert!(p.reaches(last, rule) && !p.reaches(last + 1, rule));
