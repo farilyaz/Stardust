@@ -113,6 +113,7 @@ pub fn run() {
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
                 say("option name LookAgain type spin default 100 min 0 max 100000");
+                say("option name LookAgainFixed type spin default 0 min 0 max 1000");
                 say("option name WorthFile type string default <empty>");
                 say(&format!(
                     "option name WorthMode type spin default {} min 0 max 6",
@@ -188,6 +189,11 @@ impl Uci {
                 .parse::<i32>()
                 .map(|n| s.gate = n.clamp(0, 100_000))
                 .map_err(|_| "bad LookAgain".to_string()),
+            // The same with a fixed distance in centipawns; 0 leaves it to LookAgain.
+            "lookagainfixed" => value
+                .parse::<i32>()
+                .map(|n| s.fixed_gate = n.clamp(0, 1000))
+                .map_err(|_| "bad LookAgainFixed".to_string()),
             // The GUI decides when to ponder; nothing to change here.
             "ponder" => Ok(()),
             "clear hash" => {
@@ -326,6 +332,10 @@ impl Uci {
                 Some(m) => format!(" ponder {}", m.uci(board.chess960)),
                 None => String::new(),
             };
+            if s.looks[1] > 0 {
+                let [again, glances] = std::mem::take(&mut s.looks);
+                say(&format!("info string looked again at {again} of {glances} positions"));
+            }
             say(&format!("bestmove {}{reply}", r.best.uci(board.chess960)));
         }));
     }

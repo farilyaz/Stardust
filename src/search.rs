@@ -229,6 +229,9 @@ pub struct Searcher {
     /// Doubletake networks: how far from the window the glance may land, in
     /// percent of its own expected error, for search to look again.
     pub gate: i32,
+    /// If above zero, a fixed distance in centipawns instead: the control that
+    /// shows whether the network's own error is the better judge.
+    pub fixed_gate: i32,
     /// Second looks taken and glances they were chosen from.
     pub looks: [u64; 2],
     /// Whether each cached evaluation is already a second look.
@@ -287,6 +290,7 @@ impl Searcher {
             worth_prune_depth: 4,
             worth_counts: [WorthCounts::default(); WORTH_BUCKETS],
             gate: 100,
+            fixed_gate: 0,
             looks: [0; 2],
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
             worth_cache: vec![(0, 0.0); WORTH_CACHE],
@@ -412,6 +416,7 @@ impl Searcher {
             for h in &mut helpers {
                 h.evaluator = self.evaluator.clone();
                 h.gate = self.gate;
+                h.fixed_gate = self.fixed_gate;
                 h.worth = self.worth.clone();
                 h.worth_mode = self.worth_mode;
                 h.worth_random = self.worth_random;
@@ -708,7 +713,11 @@ impl Searcher {
         let slot = board.hash as usize & (EVAL_CACHE - 1);
         self.looks[1] += 1;
         let off = (glance.score - beta).max(alpha - glance.score);
-        if self.looked[slot] || off * 100 >= self.gate * glance.uncertainty {
+        let reach = match self.fixed_gate {
+            0 => self.gate * glance.uncertainty,
+            fixed => fixed * 100,
+        };
+        if self.looked[slot] || off * 100 >= reach {
             return glance;
         }
         self.looks[0] += 1;
