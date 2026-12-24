@@ -1212,17 +1212,19 @@ impl Searcher {
                 && self.worth_mode != 6
                 && !board.gives_check(m, checks.get_or_insert_with(|| board.check_info()))
             {
-                if quiet {
-                    let count = self.pruning.move_count(depth, improving);
-                    if self.pruning.reaches(depth, 2) && index as i32 > count {
-                        continue;
+                if quiet
+                    && self.pruning.reaches(depth, 2)
+                    && (index as i32 > self.pruning.move_count(depth, improving)
+                        || !pv_node
+                            && eval.score + self.pruning.futility(depth, eval.uncertainty)
+                                <= alpha)
+                {
+                    // Neither reason goes away, so every quiet move left goes at once,
+                    // except those that give check.
+                    if let Some(info) = &checks {
+                        picker.retain(|m| !m.is_quiet() || board.gives_check(m, info));
                     }
-                    if self.pruning.reaches(depth, 2)
-                        && !pv_node
-                        && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha
-                    {
-                        continue;
-                    }
+                    continue;
                 }
                 if quiet && self.pruning.reaches(depth, 3) {
                     let h = self.quiet_history(board, m, ply);
@@ -1455,7 +1457,7 @@ impl Searcher {
 
     fn order(&self, board: &Board, m: Move, tt_move: Move, killers: &[Move; 2], ply: usize) -> i32 {
         if m == tt_move {
-            return 1 << 30;
+            return 4 * GOOD_CAPTURE;
         }
         if !m.is_quiet() {
             let victim = board.kind_at(m.to()).map_or(0, |k| k.idx() as i32);
@@ -1516,21 +1518,26 @@ impl Searcher {
         let killers = [Move::NONE; 2];
         let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply));
         let mut best_move = Move::NONE;
+        // Too little to win back to alpha, even if the piece came for free. Alpha only
+        // rises, so moves that fail this now need no closer look.
+        let ahead = stand + self.pruning.delta();
+        let hopeless = |m: Move, alpha: i32| {
+            let gain = [100, 320, 330, 500, 950, 0][board.kind_at(m.to()).map_or(0, |k| k.idx())];
+            !in_check && m.promotion().is_none() && ahead + gain <= alpha
+        };
+        picker.retain(|m| !hopeless(m, alpha));
         while let Some(m) = picker.next(board) {
             if !in_check {
-                let gain =
-                    [100, 320, 330, 500, 950, 0][board.kind_at(m.to()).map_or(0, |k| k.idx())];
-                if m.promotion().is_none() && stand + gain + self.pruning.delta() <= alpha {
+                if hopeless(m, alpha) {
                     continue;
                 }
                 // The picker already knows which captures lose material.
                 let limit = self.pruning.capture_limit();
-                let keep = if limit == 0 && m != tt_move {
-                    !picker.losing
-                } else {
-                    board.see_ge(m, limit)
-                };
-                if !keep {
+                if limit == 0 && m != tt_move {
+                    if picker.losing {
+                        break; // and so are the rest
+                    }
+                } else if !board.see_ge(m, limit) {
                     continue;
                 }
             }
@@ -1576,47 +1583,55 @@ const NULL_MARK: Move = Move(65);
 /// ones are moved below the quiet moves, but only once they come up.
 const GOOD_CAPTURE: i32 = 1 << 20;
 
-/// Selection-sorts moves lazily, since most nodes need only the first few.
-struct Picker {
-    moves: MoveList,
-    scores: [i32; 256],
-    at: usize,
+/// Hands out moves best first, finding each only when asked: most nodes need
+/// just the first few.
+struct Picker<'a> {
+    moves: &'a [Move],
+    /// Each move's score, then its place in the list counted down, in one number:
+    /// a plain maximum finds the first of the best. `GONE` once handed out.
+    keys: [i32; 256],
     /// Whether the last move returned is a capture that loses material.
     losing: bool,
 }
 
-impl Picker {
-    fn new(list: &MoveList, score: impl Fn(Move) -> i32) -> Self {
-        let mut p = Picker { moves: *list, scores: [0; 256], at: 0, losing: false };
-        for (slot, &m) in p.scores.iter_mut().zip(list.iter()) {
-            *slot = score(m);
+const GONE: i32 = i32::MIN;
+
+impl<'a> Picker<'a> {
+    fn new(moves: &'a [Move], score: impl Fn(Move) -> i32) -> Self {
+        let mut keys = [GONE; 256];
+        for (i, (key, &m)) in keys.iter_mut().zip(moves).enumerate() {
+            *key = score(m) << 8 | (255 - i as i32);
         }
-        p
+        Picker { moves, keys, losing: false }
+    }
+
+    /// Drops the moves left that `keep` turns down.
+    fn retain(&mut self, keep: impl Fn(Move) -> bool) {
+        for (key, &m) in self.keys.iter_mut().zip(self.moves) {
+            if *key != GONE && !keep(m) {
+                *key = GONE;
+            }
+        }
     }
 
     fn next(&mut self, board: &Board) -> Option<Move> {
-        let len = self.moves.len();
-        while self.at < len {
-            // The first of the highest scores, in one pass.
-            let (mut top, mut best) = (i32::MIN, self.at);
-            for (i, &s) in self.scores[..len].iter().enumerate().skip(self.at) {
-                if s > top {
-                    (top, best) = (s, i);
-                }
+        let len = self.moves.len().next_multiple_of(8);
+        loop {
+            let top = self.keys[..len].iter().fold(GONE, |a, &b| a.max(b));
+            if top == GONE {
+                return None;
             }
-            let m = self.moves[best];
+            let i = 255 - (top & 255) as usize;
+            let (m, score) = (self.moves[i], top >> 8);
             // Most captures are never reached, so the exchange is worked out here.
-            let unchecked = (GOOD_CAPTURE / 2..2 * GOOD_CAPTURE).contains(&top);
+            let unchecked = (GOOD_CAPTURE / 2..2 * GOOD_CAPTURE).contains(&score);
             if unchecked && !board.see_ge(m, 0) {
-                self.scores[best] -= 2 * GOOD_CAPTURE;
+                self.keys[i] -= (2 * GOOD_CAPTURE) << 8;
                 continue;
             }
-            self.scores.swap(self.at, best);
-            self.moves.swap(self.at, best);
-            self.at += 1;
-            self.losing = top < -GOOD_CAPTURE / 2;
+            self.keys[i] = GONE;
+            self.losing = score < -GOOD_CAPTURE / 2;
             return Some(m);
         }
-        None
     }
 }
