@@ -306,11 +306,12 @@ impl FloatNet {
         Network {
             hidden: h,
             kings: self.kings,
-            feature_weights: short(0..bias, QA),
+            feature_weights: short(0..bias, QA).into(),
             feature_biases: short(bias..out, QA),
             output_weights: (0..BUCKETS)
                 .flat_map(|b| short(start(b)..start(b) + 4 * h, QB))
-                .collect(),
+                .collect::<Vec<_>>()
+                .into(),
             output_biases: (0..BUCKETS)
                 .flat_map(|b| [start(b) + 4 * h, start(b) + 4 * h + 1])
                 .map(|i| (self.w[i] * (QA * QB) as f32).round() as i32)
