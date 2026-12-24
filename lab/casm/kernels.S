@@ -1,0 +1,117 @@
+.text
+.p2align 4
+.globl _asm_update
+_asm_update: // to, from, a, s, t: 1024 numbers, 64 a turn
+ mov w9, #16
+1: ldp q0,q1,[x1],#32
+ ldp q2,q3,[x1],#32
+ ldp q4,q5,[x1],#32
+ ldp q6,q7,[x1],#32
+ ldp q16,q17,[x2],#32
+ ldp q18,q19,[x2],#32
+ ldp q20,q21,[x2],#32
+ ldp q22,q23,[x2],#32
+ ldp q24,q25,[x3],#32
+ ldp q26,q27,[x3],#32
+ ldp q28,q29,[x3],#32
+ ldp q30,q31,[x3],#32
+ add v0.8h,v0.8h,v16.8h
+ add v1.8h,v1.8h,v17.8h
+ add v2.8h,v2.8h,v18.8h
+ add v3.8h,v3.8h,v19.8h
+ add v4.8h,v4.8h,v20.8h
+ add v5.8h,v5.8h,v21.8h
+ add v6.8h,v6.8h,v22.8h
+ add v7.8h,v7.8h,v23.8h
+ ldp q16,q17,[x4],#32
+ ldp q18,q19,[x4],#32
+ ldp q20,q21,[x4],#32
+ ldp q22,q23,[x4],#32
+ sub v0.8h,v0.8h,v24.8h
+ sub v1.8h,v1.8h,v25.8h
+ sub v2.8h,v2.8h,v26.8h
+ sub v3.8h,v3.8h,v27.8h
+ sub v4.8h,v4.8h,v28.8h
+ sub v5.8h,v5.8h,v29.8h
+ sub v6.8h,v6.8h,v30.8h
+ sub v7.8h,v7.8h,v31.8h
+ sub v0.8h,v0.8h,v16.8h
+ sub v1.8h,v1.8h,v17.8h
+ sub v2.8h,v2.8h,v18.8h
+ sub v3.8h,v3.8h,v19.8h
+ sub v4.8h,v4.8h,v20.8h
+ sub v5.8h,v5.8h,v21.8h
+ sub v6.8h,v6.8h,v22.8h
+ sub v7.8h,v7.8h,v23.8h
+ stp q0,q1,[x0],#32
+ stp q2,q3,[x0],#32
+ stp q4,q5,[x0],#32
+ stp q6,q7,[x0],#32
+ subs w9,w9,#1
+ b.ne 1b
+ ret
+.p2align 4
+.globl _asm_sums
+_asm_sums: // v, a, b, out: 256 numbers, 32 a turn, eight running sums each
+ movi v16.2d,#0
+ movi v17.2d,#0
+ movi v18.2d,#0
+ movi v19.2d,#0
+ movi v20.2d,#0
+ movi v21.2d,#0
+ movi v22.2d,#0
+ movi v23.2d,#0
+ movi v30.2d,#0
+ mov w9,#255
+ dup v31.8h,w9
+ mov w9,#8
+1: ldp q0,q1,[x0],#32
+ ldp q2,q3,[x0],#32
+ ldp q4,q5,[x1],#32
+ ldp q6,q7,[x1],#32
+ ldp q24,q25,[x2],#32
+ ldp q26,q27,[x2],#32
+ smax v0.8h,v0.8h,v30.8h
+ smax v1.8h,v1.8h,v30.8h
+ smax v2.8h,v2.8h,v30.8h
+ smax v3.8h,v3.8h,v30.8h
+ smin v0.8h,v0.8h,v31.8h
+ smin v1.8h,v1.8h,v31.8h
+ smin v2.8h,v2.8h,v31.8h
+ smin v3.8h,v3.8h,v31.8h
+ mul v4.8h,v4.8h,v0.8h
+ mul v5.8h,v5.8h,v1.8h
+ mul v6.8h,v6.8h,v2.8h
+ mul v7.8h,v7.8h,v3.8h
+ mul v24.8h,v24.8h,v0.8h
+ mul v25.8h,v25.8h,v1.8h
+ mul v26.8h,v26.8h,v2.8h
+ mul v27.8h,v27.8h,v3.8h
+ smlal v16.4s,v4.4h,v0.4h
+ smlal2 v17.4s,v4.8h,v0.8h
+ smlal v18.4s,v5.4h,v1.4h
+ smlal2 v19.4s,v5.8h,v1.8h
+ smlal v16.4s,v6.4h,v2.4h
+ smlal2 v17.4s,v6.8h,v2.8h
+ smlal v18.4s,v7.4h,v3.4h
+ smlal2 v19.4s,v7.8h,v3.8h
+ smlal v20.4s,v24.4h,v0.4h
+ smlal2 v21.4s,v24.8h,v0.8h
+ smlal v22.4s,v25.4h,v1.4h
+ smlal2 v23.4s,v25.8h,v1.8h
+ smlal v20.4s,v26.4h,v2.4h
+ smlal2 v21.4s,v26.8h,v2.8h
+ smlal v22.4s,v27.4h,v3.4h
+ smlal2 v23.4s,v27.8h,v3.8h
+ subs w9,w9,#1
+ b.ne 1b
+ add v16.4s,v16.4s,v17.4s
+ add v18.4s,v18.4s,v19.4s
+ add v16.4s,v16.4s,v18.4s
+ add v20.4s,v20.4s,v21.4s
+ add v22.4s,v22.4s,v23.4s
+ add v20.4s,v20.4s,v22.4s
+ addv s0,v16.4s
+ addv s1,v20.4s
+ stp s0,s1,[x3]
+ ret

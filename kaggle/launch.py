@@ -210,6 +210,13 @@ for name, opts in [("mentor256", "--arch mentor --hidden 256 --batch 4096 --lr 0
          {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
           "metadata": notebook("stray.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=True,
          kernels=[f"{USER}/stardust-lab-data"])
+elif what == "speed":
+    # speed REF...: C and assembly against Rust, then engines by nodes per second (lab/casm/run.sh, CPU)
+    run = ("!curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -q\n!git clone -q -b lab https://github.com/farilyaz/Stardust /tmp/sd\n"
+           "!cd /tmp/sd && PATH=~/.cargo/bin:$PATH bash lab/casm/run.sh " + " ".join(sys.argv[2:]) + " 2>&1 | tee /kaggle/working/results.txt")
+    push("stardust-speed", "stardust-speed",
+         {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
+          "metadata": notebook("stray.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
 elif what == "stray":
     # stray SEED [HOURS] [tpu]: odd positions scored by Stardust (CPU, or the TPU machine's processor)
     seed, tpu = int(sys.argv[2]), "tpu" in sys.argv
