@@ -110,6 +110,9 @@ pub struct DataOptions {
     pub nodes: u64,
     pub threads: usize,
     pub seed: u64,
+    /// `score-games`: random legal moves played before a position is scored, so
+    /// that the network also sees what a search visits and games never reach.
+    pub stray: usize,
     pub evaluator: Evaluator,
 }
 
@@ -424,19 +427,27 @@ pub fn score_games(o: &DataOptions) -> std::io::Result<()> {
     let out = Mutex::new(BufWriter::new(std::fs::File::create(&o.output)?));
     let done = AtomicUsize::new(0);
     std::thread::scope(|scope| {
-        for _ in 0..o.threads.max(1) {
-            scope.spawn(|| {
+        for t in 0..o.threads.max(1) as u64 {
+            let (input, out, done) = (&input, &out, &done);
+            scope.spawn(move || {
+                let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(t));
                 let mut searcher = Searcher::new(8, o.evaluator.clone());
                 let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
                 loop {
                     let Some(Ok(line)) = input.lock().unwrap().next() else { break };
                     let mut parts = line.split('|');
                     let (Some(fen), Some(result)) = (parts.next(), parts.next()) else { continue };
-                    let (Ok(board), Ok(result)) =
+                    let (Ok(mut board), Ok(result)) =
                         (Board::from_fen(fen), result.trim().parse::<f32>())
                     else {
                         continue;
                     };
+                    for _ in 0..o.stray {
+                        let moves = board.legal_moves();
+                        if !moves.is_empty() {
+                            board.make_move(moves[rng.below(moves.len())]);
+                        }
+                    }
                     if board.in_check() || board.legal_moves().is_empty() {
                         continue;
                     }

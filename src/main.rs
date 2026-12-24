@@ -23,6 +23,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       --syzygy (tablebase folder: ends games early)
   score-games         score fen|result lines from standard input with Stardust's search:
                       --out --nodes --threads --net (quiet positions, binary)
+                      --stray N (play N random moves first) --seed
   blame               the position each search took its score from, for fen|score lines from
                       standard input: --out --nodes --threads --net
   convert             text positions to binary: --data (- for standard input) --out
@@ -113,6 +114,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             games: o.get("games", 100)?,
             nodes: o.get("nodes", 5000)?,
             seed: o.get("seed", 1)?,
+            stray: o.get("stray", 0)?,
             evaluator: o.evaluator("net")?,
             threads,
         })
