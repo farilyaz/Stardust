@@ -829,12 +829,16 @@ impl Searcher {
 
     /// Everything known about how well a quiet move has done.
     fn quiet_history(&self, board: &Board, m: Move, ply: usize) -> i32 {
-        let place = Self::place(board, m);
-        let mut h = self.history[board.stm.idx()][m.from().idx()][m.to().idx()];
-        for back in 1..=2 {
-            h += self.follow_slot(ply, back, place).map_or(0, |i| self.follow[i] as i32);
-        }
-        h
+        self.quiet_tables(board, ply).score(board, m)
+    }
+
+    /// The parts of the history tables that matter at this node.
+    fn quiet_tables(&self, board: &Board, ply: usize) -> QuietTables<'_> {
+        let follow = |back| {
+            let i = self.follow_slot(ply, back, 0)?;
+            self.follow[i..].first_chunk()
+        };
+        QuietTables { plain: &self.history[board.stm.idx()], follow: [follow(1), follow(2)] }
     }
 
     #[inline(always)]
@@ -1158,7 +1162,9 @@ impl Searcher {
         {
             let noisy = board.noisy_moves();
             let killers = [Move::NONE; 2];
-            let mut picker = Picker::new(&noisy, |m| self.order(board, m, tt_move, &killers, ply));
+            let quiets = self.quiet_tables(board, ply);
+            let mut picker =
+                Picker::new(&noisy, |m| self.order(board, m, tt_move, &killers, &quiets));
             while let Some(m) = picker.next(board) {
                 if !board.see_ge(m, probcut - eval.score) {
                     continue;
@@ -1191,13 +1197,22 @@ impl Searcher {
             return if in_check { -MATE + ply as i32 } else { 0 };
         }
         let killers = self.killers[ply];
-        let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply));
+        let quiets = self.quiet_tables(board, ply);
+        let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, &quiets));
         let original_alpha = alpha;
         let (mut best, mut best_move) = (-INF, Move::NONE);
         let (mut tried, mut n_tried) = ([Move::NONE; 64], 0);
         let (mut tried_captures, mut n_captures) = ([Move::NONE; 32], 0);
         let mut index = 0;
         let mut checks = None;
+        // What the pruning rules allow here, the same for every move.
+        let (skips_quiets, uses_history) =
+            (self.pruning.reaches(depth, 2), self.pruning.reaches(depth, 3));
+        let move_count = self.pruning.move_count(depth, improving);
+        let futile =
+            !pv_node && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha;
+        let history_limit = self.pruning.history(depth);
+        let exchange = [false, true].map(|quiet| self.pruning.exchange(depth, quiet));
 
         while let Some(m) = picker.next(board) {
             if m == excluded || (ply == 0 && self.root_skip.contains(&m)) {
@@ -1212,12 +1227,7 @@ impl Searcher {
                 && self.worth_mode != 6
                 && !board.gives_check(m, checks.get_or_insert_with(|| board.check_info()))
             {
-                if quiet
-                    && self.pruning.reaches(depth, 2)
-                    && (index as i32 > self.pruning.move_count(depth, improving)
-                        || !pv_node
-                            && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha)
-                {
+                if quiet && skips_quiets && (index as i32 > move_count || futile) {
                     // Neither reason goes away, so every quiet move left goes at once,
                     // except those that give check.
                     if let Some(info) = &checks {
@@ -1225,15 +1235,14 @@ impl Searcher {
                     }
                     continue;
                 }
-                if quiet && self.pruning.reaches(depth, 3) {
+                if quiet && uses_history {
                     let h = self.quiet_history(board, m, ply);
-                    if h < self.pruning.history(depth) {
+                    if h < history_limit {
                         continue;
                     }
                     history = Some(h);
                 }
-                let limit = self.pruning.exchange(depth, quiet);
-                if depth <= 6 && !board.see_ge(m, limit) {
+                if depth <= 6 && !board.see_ge(m, exchange[quiet as usize]) {
                     continue;
                 }
             }
@@ -1454,7 +1463,14 @@ impl Searcher {
         Self::place(board, m) * 6 + victim.map_or(0, |k| k.idx())
     }
 
-    fn order(&self, board: &Board, m: Move, tt_move: Move, killers: &[Move; 2], ply: usize) -> i32 {
+    fn order(
+        &self,
+        board: &Board,
+        m: Move,
+        tt_move: Move,
+        killers: &[Move; 2],
+        quiets: &QuietTables,
+    ) -> i32 {
         if m == tt_move {
             return 4 * GOOD_CAPTURE;
         }
@@ -1474,7 +1490,7 @@ impl Searcher {
         if m == killers[1] {
             return 100_000;
         }
-        self.quiet_history(board, m, ply)
+        quiets.score(board, m)
     }
 
     fn quiesce(&mut self, board: &Board, mut alpha: i32, beta: i32, ply: usize) -> i32 {
@@ -1515,7 +1531,8 @@ impl Searcher {
         let moves = if in_check { board.legal_moves() } else { board.noisy_moves() };
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let killers = [Move::NONE; 2];
-        let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, ply));
+        let quiets = self.quiet_tables(board, ply);
+        let mut picker = Picker::new(&moves, |m| self.order(board, m, tt_move, &killers, &quiets));
         let mut best_move = Move::NONE;
         // Too little to win back to alpha, even if the piece came for free. Alpha only
         // rises, so moves that fail this now need no closer look.
@@ -1564,6 +1581,21 @@ impl Searcher {
         let bound = if best >= beta { Bound::Lower } else { Bound::Upper };
         self.tt.put(board.hash, best_move, to_tt(best, ply), 0, bound);
         best
+    }
+}
+
+/// The history tables' rows for one node: by square, and after each of the last two moves.
+struct QuietTables<'a> {
+    plain: &'a [[i32; 64]; 64],
+    follow: [Option<&'a [i16; PLACES]>; 2],
+}
+
+impl QuietTables<'_> {
+    #[inline]
+    fn score(&self, board: &Board, m: Move) -> i32 {
+        let place = Searcher::place(board, m);
+        let after = |t: Option<&[i16; PLACES]>| t.map_or(0, |t| t[place] as i32);
+        self.plain[m.from().idx()][m.to().idx()] + after(self.follow[0]) + after(self.follow[1])
     }
 }
 
