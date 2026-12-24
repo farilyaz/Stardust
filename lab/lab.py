@@ -217,6 +217,9 @@ MODELS = {
     "relations": lambda: Relations(128),
     "transformer": lambda: Transformer(64), "attack": lambda: Transformer(64, graph=True),
     "graph": lambda: GraphNet(64),
+    "graph128": lambda: GraphNet(128, 3),
+    "transformer128": lambda: Transformer(128, 4, 8), "attack128": lambda: Transformer(128, 4, 8, graph=True),
+    "attack256": lambda: Transformer(256, 6, 8, graph=True),
 }
 KINGS = torch.tensor(T.KING_LAYOUT)
 
@@ -236,9 +239,16 @@ def main():
     ap.add_argument("--lr", type=float, default=0.002)
     ap.add_argument("--scale", type=float, default=1.0, help="multiplies the teacher's scores")
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--tpu", action="store_true")
+    ap.add_argument("--rest", type=float, default=0, help="after each step, rest this many times as long: 1 leaves a desktop usable")
     ap.add_argument("--out", default="", help="a folder for the trained models")
     args = ap.parse_args()
-    dev = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
+    xm = None
+    if args.tpu:
+        import torch_xla, torch_xla.core.xla_model as xm
+        dev = xm.xla_device()
+    else:
+        dev = "cuda" if torch.cuda.is_available() else "mps" if torch.backends.mps.is_available() else "cpu"
     raw = np.memmap(args.data, dtype=np.uint8, mode="r").reshape(-1, 32)
     held = min(len(raw) // 20, 100_000)
     edges, train = edges_of(args.data), raw[:-held]
@@ -255,14 +265,27 @@ def main():
             done = n / steps if steps else (time.time() - start) / (60 * args.minutes)
             for g in opt.param_groups:
                 g["lr"] = args.lr * min(1, (n + 1) / 200) * (0.02 + 0.98 * (1 + math.cos(math.pi * min(done, 1))) / 2)
+            began = time.time()
             at = np.sort(rng.integers(0, len(train), args.batch))
             b = get(at)
             opt.zero_grad(set_to_none=True)
             loss_of(model, b).backward()
             nn.utils.clip_grad_norm_(model.parameters(), 1.0)
             opt.step()
+            if xm:
+                xm.mark_step()
+                if n % 50 == 0:
+                    xm.wait_device_ops()  # so that the clock measures work done
             n += 1
+            if n % 2000 == 0:
+                print(f"  {name}: {n * args.batch / 1e6:.0f}M positions, {time.time() - start:.0f} s", flush=True)
+            if args.rest:
+                if dev == "mps":
+                    torch.mps.synchronize()  # one short job at a time
+                time.sleep(args.rest * (time.time() - began))
         took = time.time() - start
+        # A graphics error can spoil a step without stopping the run.
+        assert all(torch.isfinite(p).all() for p in model.parameters()), f"{name}: broken weights"
         with torch.no_grad():
             loss = 0.0
             for i in range(len(train), len(raw), 4096):
@@ -272,7 +295,7 @@ def main():
         print(f"{name:12} loss {loss:.5f}  cost {model.cost():>8,} multiply-adds  {size:>9,} weights  "
               f"{n * args.batch / 1e6:.1f}M positions in {took:.0f} s", flush=True)
         if args.out:
-            torch.save(model.state_dict(), os.path.join(args.out, name + ".pt"))
+            torch.save({k: v.cpu() for k, v in model.state_dict().items()}, os.path.join(args.out, name + ".pt"))
 
 
 if __name__ == "__main__":

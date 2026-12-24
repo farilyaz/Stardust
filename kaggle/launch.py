@@ -66,7 +66,7 @@ def notebook(name, settings):
     return nb
 
 
-def push(slug, title, nb, gpu, sources=(), kernels=()):
+def push(slug, title, nb, gpu, sources=(), kernels=(), accelerator=None):
     folder = tempfile.mkdtemp()
     json.dump(nb, open(os.path.join(folder, "run.ipynb"), "w"))
     json.dump({"id": f"{USER}/{slug}", "title": title, "code_file": "run.ipynb",
@@ -75,7 +75,7 @@ def push(slug, title, nb, gpu, sources=(), kernels=()):
                "dataset_sources": list(sources), "kernel_sources": list(kernels),
                "competition_sources": []},
               open(os.path.join(folder, "kernel-metadata.json"), "w"))
-    print(kaggle("kernels", "push", "-p", folder))
+    print(kaggle("kernels", "push", "-p", folder, *(["--accelerator", accelerator] if accelerator else [])))
     shutil.rmtree(folder)
 
 
@@ -183,6 +183,15 @@ elif what == "doubletake":
     check_quota(hours)
     push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{slug(r - 1)}"] if r > 1 else [])
+elif what == "lab":
+    # lab N [POSITIONS_IN_MILLIONS] [EPOCHS] [MODELS]: small architectures on equal terms (TPU)
+    n, million = int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 5
+    settings = {"POSITIONS": int(million * 1e6), "MEGABYTES": int(20 + 16 * million)}
+    if len(sys.argv) > 4:
+        settings["EPOCHS"] = float(sys.argv[4])
+    if len(sys.argv) > 5:
+        settings["MODELS"] = sys.argv[5]
+    push(f"stardust-lab-{n}", f"stardust-lab-{n}", notebook("lab.ipynb", settings), gpu=False, accelerator="TpuV5E8")
 elif what == "tune":
     # tune [KERNEL]: tune for the network in that notebook's output (nova-1024.nnue or v3-1024.nnue,
     # e.g. stardust-v3-train-2)
