@@ -14,8 +14,8 @@ main() {
 set -u
 PRICE=${PRICE:-0.45}
 WORK=${WORK:-$HOME/speed-test}
-POSITIONS=${POSITIONS:-20000000}   # training positions to convert
-MEGABYTES=${MEGABYTES:-1500}       # how much of the Leela file to download
+POSITIONS=${POSITIONS:-8000000}   # training positions to convert
+MEGABYTES=${MEGABYTES:-600}       # how much of the Leela file to download
 MINUTES=${MINUTES:-5}              # per training measurement
 BRANCH=${BRANCH:-main}
 LEELA=${LEELA:-1}                  # 0 skips the second measurement
