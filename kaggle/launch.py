@@ -192,14 +192,19 @@ elif what == "stray":
     push(f"stardust-stray-{seed}", f"stardust-stray-{seed}", notebook("stray.ipynb", {"SEED": seed, "HOURS": hours}),
          gpu=False, accelerator="TpuV5E8" if tpu else None)
 elif what == "lab":
-    # lab N [POSITIONS_IN_MILLIONS] [EPOCHS] [MODELS]: small architectures on equal terms (TPU)
+    # lab N [POSITIONS_IN_MILLIONS] [EPOCHS] [MODELS] [prepare]: small architectures on equal terms (GPU).
     n, million = int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 5
     settings = {"POSITIONS": int(million * 1e6), "MEGABYTES": int(20 + 16 * million)}
     if len(sys.argv) > 4:
         settings["EPOCHS"] = float(sys.argv[4])
-    if len(sys.argv) > 5:
+    if len(sys.argv) > 5 and sys.argv[5] != "prepare":
         settings["MODELS"] = sys.argv[5]
-    push(f"stardust-lab-{n}", f"stardust-lab-{n}", notebook("lab.ipynb", settings), gpu=False, accelerator="TpuV5E8")
+    # `prepare` makes the data on a CPU; the GPU run N then takes it from stardust-lab-data.
+    if "prepare" in sys.argv:
+        push("stardust-lab-data", "stardust-lab-data", notebook("lab.ipynb", dict(settings, PREPARE=True)), gpu=False)
+    else:
+        push(f"stardust-lab-{n}", f"stardust-lab-{n}", notebook("lab.ipynb", settings), gpu=True,
+             kernels=[f"{USER}/stardust-lab-data"])
 elif what == "tune":
     # tune [KERNEL]: tune for the network in that notebook's output (nova-1024.nnue or v3-1024.nnue,
     # e.g. stardust-v3-train-2)
