@@ -191,6 +191,22 @@ elif what == "rehearse":
     push("stardust-rehearse", "stardust-rehearse",
          {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
           "metadata": notebook("stray.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
+elif what == "gpu-check":
+    # gpu-check: a minute of each of the three trainings on a GPU, with the lab's data (a few minutes of quota)
+    run = """import glob, os, subprocess, time
+subprocess.run("git clone -q --depth 1 -b lab https://github.com/farilyaz/Stardust /tmp/sd; nvidia-smi -L; mkdir -p /tmp/o", shell=True)
+data = max(glob.glob("/kaggle/input/**/*.bin", recursive=True), key=os.path.getsize)
+subprocess.run(f"head -c 64000000 {data} > /tmp/o/a.bin; tail -c 6400000 {data} > /tmp/o/odd", shell=True)
+for name, opts in [("mentor256", "--arch mentor --hidden 256 --batch 8192 --lr 0.001"), ("mentor128", "--arch mentor --hidden 128 --batch 8192 --lr 0.001"),
+                   ("doubletake", "--arch doubletake --hidden 1024 --init nets/doubletake.nnue --lr 0.0005"),
+                   ("basic", "--hidden 1024 --init nets/stardust.nnue --lr 0.0005")]:
+    r = subprocess.run(f"timeout 100 python3 kaggle/train_gpu.py --watch /tmp/o/a.bin --epoch-positions 2000000 --patience 1000 --extra /tmp/o/odd --extra-share 0.1 --hours 0.008 --out /tmp/o/{name} {opts}", shell=True, cwd="/tmp/sd", capture_output=True, text=True)
+    print("==", name, "exit", r.returncode, "\\n".join((r.stdout + r.stderr).splitlines()[-4:]), flush=True)
+"""
+    push("stardust-gpu-check", "stardust-gpu-check",
+         {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
+          "metadata": notebook("stray.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=True,
+         kernels=[f"{USER}/stardust-lab-data"])
 elif what == "stray":
     # stray SEED [HOURS] [tpu]: odd positions scored by Stardust (CPU, or the TPU machine's processor)
     seed, tpu = int(sys.argv[2]), "tpu" in sys.argv
