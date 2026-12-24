@@ -1247,6 +1247,14 @@ impl Searcher {
                     }
                     history = Some(h);
                 }
+                // A capture that leaves the score short of alpha even if it wins the piece.
+                if !quiet && !pv_node && m.promotion().is_none() && self.pruning.reaches(depth, 2) {
+                    let gain = GAIN[board.kind_at(m.to()).map_or(0, |k| k.idx())];
+                    let hope = gain + self.pruning.futility(depth, eval.uncertainty);
+                    if eval.score + hope <= alpha {
+                        continue;
+                    }
+                }
                 let limit = self.pruning.exchange(depth, quiet);
                 if depth <= 6 && !board.see_ge(m, limit) {
                     continue;
@@ -1618,6 +1626,10 @@ fn pawn_slot(board: &Board) -> usize {
         ^ pawns(Color::Black).wrapping_mul(0xC2B2_AE3D_27D4_EB4F).rotate_left(32);
     ((h ^ h >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 50) as usize
 }
+
+/// What winning each kind of piece adds to the network's score, whose units are
+/// `SCALE` times those of the exchange values.
+const GAIN: [i32; 6] = [60, 192, 198, 300, 570, 0];
 
 /// Stored in the killer slot of a node reached by a null move. From == to, so
 /// it can never equal a legal move.
