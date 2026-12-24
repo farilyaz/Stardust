@@ -784,8 +784,18 @@ impl Searcher {
     /// structure, White's and Black's other pieces, and the two moves that led
     /// here (slot 0 of the last table when they are unknown).
     fn correction_slots(&self, board: &Board, ply: usize) -> [usize; CORRECTIONS] {
-        let others =
-            |c| (board.color(c) & !board.bb(c, Kind::Pawn)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        // Which pieces stand where, not only which squares are taken.
+        let others = |c| {
+            const KEYS: [(Kind, u64); 5] = [
+                (Kind::Knight, 0x9E37_79B9_7F4A_7C15),
+                (Kind::Bishop, 0xC2B2_AE3D_27D4_EB4F),
+                (Kind::Rook, 0x1656_67B1_9E37_79F9),
+                (Kind::Queen, 0xD6E8_FEB8_6659_FD93),
+                (Kind::King, 0xA076_1D64_78BD_642F),
+            ];
+            KEYS.iter()
+                .fold(0, |h: u64, &(k, key)| (h ^ board.bb(c, k)).wrapping_mul(key).rotate_left(23))
+        };
         let mix = |h: u64| ((h ^ h >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 50) as usize;
         let moves = match (
             ply.checked_sub(2).map(|p| self.places[p]),
