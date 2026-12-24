@@ -316,6 +316,7 @@ impl FloatNet {
                 .map(|i| (self.w[i] * (QA * QB) as f32).round() as i32)
                 .collect(),
             head: None,
+            second: None,
         }
     }
 }
@@ -407,7 +408,8 @@ pub fn convert(input: &str, output: &str) -> Result<(), String> {
 
 /// Loss of a saved network on the first positions of a binary file, measured
 /// the way `train-nnue` measures it. Checks networks trained elsewhere.
-/// Nova networks are scored by the engine's own evaluation, so their loss
+/// Nova and Doubletake networks (their second look, taken every time) are
+/// scored by the engine's own evaluation, so their loss
 /// includes the rounding of the quantised network; positions that do not make
 /// a legal board are left out.
 pub fn nnue_loss(net: &str, data: &str, count: usize, threads: usize) -> Result<f32, String> {
@@ -420,13 +422,14 @@ pub fn nnue_loss(net: &str, data: &str, count: usize, threads: usize) -> Result<
     }
     let test: Vec<Position> =
         bytes[..n * RECORD].as_chunks::<RECORD>().0.iter().map(|b| read_record(&b[..])).collect();
-    if q.head.is_some() {
+    if q.head.is_some() || q.second.is_some() {
         let test: Vec<_> = test.into_iter().filter_map(|p| Some((board_of(&p)?, p))).collect();
         if test.is_empty() {
             return Err("no positions".into());
         }
         let (_, loss) = batch_gradient(&test, 0, threads, |(board, p), _| {
-            let e = q.evaluate(&q.refresh(board), board);
+            let acc = q.refresh(board);
+            let e = q.look_again(&acc, board, q.evaluate(&acc, board));
             loss(e.score as f32 / SCALE as f32, e.uncertainty as f32 / SCALE as f32, p)
         });
         return Ok(loss);

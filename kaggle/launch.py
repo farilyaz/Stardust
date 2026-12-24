@@ -6,6 +6,7 @@
     python3 kaggle/launch.py leela N REPO FILE   # convert one Leela-scored binpack from Hugging Face (CPU)
     python3 kaggle/launch.py nova [HOURS] [ROUND] # train Nova on Leela months; round 2+ continues the last round (GPU)
     python3 kaggle/launch.py v3 [HOURS] [ROUND]   # the fast 1024 net on Leela data, 5-10 hour checked rounds (GPU)
+    python3 kaggle/launch.py doubletake [HOURS] [ROUND]  # the second look of DOUBLETAKE.md over the installed net (GPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
     python3 kaggle/launch.py worth  [SEED...]    # move-pruner labels: every legal move judged by a depth-16 search (CPU)
     python3 kaggle/launch.py harvest [SEED...]   # the same, named stardust-harvest-SEED: only these feed rounds
@@ -169,6 +170,17 @@ elif what == "v3":
     check_quota(hours)
     push(slug(r, threats, hard), slug(r, threats, hard), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{src_slug}"] if r > 1 else [])
+elif what == "doubletake":
+    # The glance is the installed network, untouched; only the second look is trained.
+    # Round r continues round r-1. Runs from the branch `doubletake`.
+    hours = float(sys.argv[2]) if len(sys.argv) > 2 else 2
+    r = int(sys.argv[3]) if len(sys.argv) > 3 else 1
+    slug = lambda r: f"stardust-doubletake-train-{r}"
+    settings = {"HOURS": hours, "ARCH": "doubletake", "FREEZE": True, "BRANCH": "doubletake", "KEEP": 4,
+                "LR": 0.001 if r == 1 else 0.0005, "MONTHS": ["apr jun", "feb mar", "may jan"][r % 3]}
+    check_quota(hours)
+    push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
+         kernels=[f"{USER}/{slug(r - 1)}"] if r > 1 else [])
 elif what == "tune":
     # tune [KERNEL]: tune for the network in that notebook's output (nova-1024.nnue or v3-1024.nnue,
     # e.g. stardust-v3-train-2)

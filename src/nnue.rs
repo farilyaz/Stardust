@@ -10,11 +10,16 @@
 //! incremental updates, then take a pairwise product and a deep head per
 //! output bucket instead of the single output layer.
 //!
+//! Doubletake networks (`SDNNUE07`, DOUBLETAKE.md) are such a network, the
+//! glance, followed by a second look that search asks for only when the
+//! glance's own error could change its decision.
+//!
 //! File layout (little endian): magic, u32 hidden size, u8 king bucket for each
 //! of the 32 king squares (rank by rank, files a to d, from that side's view),
 //! i16 feature weights [768 K][H], i16 feature biases [H], i16 output weights
 //! [8][2][2H], i32 output biases [8][2]. Older files without the king buckets
 //! load as one bucket.
+use crate::attacks;
 use crate::board::Board;
 use crate::eval::{Eval, MAX_EVAL};
 use crate::types::*;
@@ -53,6 +58,14 @@ pub const NOVA_MAGIC: &[u8; 8] = b"SDNNUE05";
 pub const NOVA_BUCKETS: usize = 16;
 const L2: usize = 16;
 const L3: usize = 32;
+pub const DOUBLETAKE_MAGIC: &[u8; 8] = b"SDNNUE07";
+/// Relations, as one side sees them: an attacker (own or enemy, 6 kinds) times
+/// the piece it attacks or defends (own or enemy, 6 kinds) times its square.
+pub const RELATIONS: usize = 12 * 12 * 64;
+/// Largest first layer (per side) a Doubletake network may have.
+const SECOND_MAX: usize = 1024;
+/// Neurons per side fed by the relations.
+pub const RELATION_WIDTH: usize = 128;
 /// The pairwise product's scale: `(a * b) >> 9` of two values up to 255.
 const QP: f32 = 127.0;
 /// Largest first layer a Nova network may have (per side).
@@ -76,6 +89,18 @@ pub struct Network {
     pub output_biases: Vec<i32>,
     /// Nova's deep head; `None` for the single output layer.
     pub head: Option<Box<Head>>,
+    /// Doubletake's second look; `None` for every other network.
+    pub second: Option<Box<Second>>,
+}
+
+/// The second look: which piece attacks or defends which, and a deep head over
+/// that and the first layer. Its outputs are added to the glance's.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Second {
+    /// [relation][RELATION_WIDTH], scale QA.
+    pub weights: Vec<i8>,
+    pub biases: Vec<i16>,
+    pub head: Head,
 }
 
 /// Nova's layers after the first, for each of the 16 output buckets.
@@ -180,28 +205,65 @@ impl Network {
             }
             return out;
         }
-        let mut out = MAGIC.to_vec();
+        let magic = if self.second.is_some() { DOUBLETAKE_MAGIC } else { MAGIC };
+        let mut out = magic.to_vec();
         out.extend((self.hidden as u32).to_le_bytes());
         out.extend(self.kings);
         for part in [&self.feature_weights, &self.feature_biases, &self.output_weights] {
             out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
         }
         out.extend(self.output_biases.iter().flat_map(|b| b.to_le_bytes()));
+        if let Some(s) = &self.second {
+            out.extend(s.weights.iter().map(|&w| w as u8));
+            out.extend(s.biases.iter().flat_map(|w| w.to_le_bytes()));
+            out.extend(s.head.w2.iter().map(|&w| w as u8));
+            for part in [&s.head.b2, &s.head.w3, &s.head.b3, &s.head.w4, &s.head.b4] {
+                out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
+            }
+        }
         out
+    }
+
+    /// This network with a second look that changes nothing yet: its last layer
+    /// is zero and the layers before it random, ready to be trained.
+    pub fn with_blank_second_look(mut self, seed: u64) -> Result<Self, String> {
+        if self.head.is_some() || !self.hidden.is_multiple_of(16) || self.hidden > SECOND_MAX {
+            return Err("only a plain network can be given a second look".into());
+        }
+        let mut rng = Rng(seed | 1);
+        let mut unit = |n: usize| -> Vec<f32> {
+            (0..n).map(|_| rng.below(20_001) as f32 / 10_000.0 - 1.0).collect()
+        };
+        let (nb, inputs) = (BUCKETS, 2 * self.hidden + RELATION_WIDTH);
+        let small = |v: Vec<f32>, by: f32| v.into_iter().map(|x| x * by).collect::<Vec<f32>>();
+        let whole = |v: Vec<f32>, by: f32| v.into_iter().map(|x| (x * by) as i8).collect();
+        let head = Head::new(
+            whole(unit(nb * inputs * L2), 6.0),
+            vec![0.25; nb * L2],
+            small(unit(nb * L3 * 2 * L2), 0.25),
+            vec![0.0; nb * L3],
+            vec![0.0; nb * 2 * (L3 + 2 * L2)],
+            vec![0.0; nb * 2],
+        );
+        let weights = whole(unit(RELATIONS * RELATION_WIDTH), 25.0);
+        let second = Second { weights, biases: vec![64; RELATION_WIDTH], head };
+        self.second = Some(Box::new(second));
+        Ok(self)
     }
 
     pub fn from_bytes(data: &[u8]) -> Result<Self, String> {
         if data.len() >= 8 && &data[..8] == NOVA_MAGIC {
             return Self::from_nova_bytes(data);
         }
-        if data.len() < 12 || (&data[..8] != MAGIC && &data[..8] != MAGIC_V2) {
+        let double = data.len() >= 8 && &data[..8] == DOUBLETAKE_MAGIC;
+        if data.len() < 12 || (&data[..8] != MAGIC && &data[..8] != MAGIC_V2 && !double) {
             return Err("not a Stardust network".into());
         }
         let hidden = u32::from_le_bytes(data[8..12].try_into().unwrap()) as usize;
         if hidden == 0 || hidden > MAX_HIDDEN {
             return Err("unsupported hidden size".into());
         }
-        let (kings, start) = match &data[..8] == MAGIC {
+        let (kings, start) = match double || &data[..8] == MAGIC {
             true if data.len() >= 44 => (data[12..44].try_into().unwrap(), 44),
             true => return Err("network file has the wrong length".into()),
             false => (FLAT, 12),
@@ -211,10 +273,15 @@ impl Network {
         }
         let rows = FEATURES * king_buckets(&kings);
         let shorts = rows * hidden + hidden + BUCKETS * 4 * hidden;
-        if data.len() != start + shorts * 2 + BUCKETS * 8 {
+        let glance = start + shorts * 2 + BUCKETS * 8;
+        if data.len() != glance + if double { Second::bytes(hidden) } else { 0 } {
             return Err("network file has the wrong length".into());
         }
-        let data = &data[start..];
+        if double && (!hidden.is_multiple_of(16) || hidden > SECOND_MAX) {
+            return Err("unsupported hidden size".into());
+        }
+        let second = double.then(|| Box::new(Second::from_bytes(&data[glance..], hidden)));
+        let data = &data[start..glance];
         let mut w =
             data[..shorts * 2].as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes([b[0], b[1]]));
         let mut take = |n: usize| w.by_ref().take(n).collect::<Vec<i16>>();
@@ -235,6 +302,7 @@ impl Network {
             output_weights,
             output_biases,
             head: None,
+            second,
         })
     }
 
@@ -298,6 +366,7 @@ impl Network {
             output_weights: Vec::new(),
             output_biases: Vec::new(),
             head: Some(Box::new(Head::new(w2, b2, w3, b3, w4, b4))),
+            second: None,
         })
     }
 
@@ -553,12 +622,137 @@ impl Network {
             let (lo, hi) = acc.0[view.idx() * h..][..h].split_at(half);
             pair_products(lo, hi, &mut prods[i * half..][..half]);
         }
+        let [score, uncertainty] = head.run(b, &prods[..h]);
+        Eval { score: score.clamp(-MAX_EVAL, MAX_EVAL), uncertainty: uncertainty.clamp(0, 400) }
+    }
+
+    /// Doubletake's second look: the glance corrected by the deep head. Costs
+    /// several times the glance, so search asks only where it could matter.
+    pub fn look_again(&self, acc: &Accumulator, board: &Board, glance: Eval) -> Eval {
+        let Some(second) = &self.second else { return glance };
+        let (h, half) = (self.hidden, RELATION_WIDTH / 2);
+        let mut prods = [0u8; 2 * SECOND_MAX + RELATION_WIDTH];
+        let mut related = [[0i16; RELATION_WIDTH]; 2];
+        second.relate(board, &mut related);
+        for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
+            // The first layer was trained on squares, so the head reads squares too.
+            let values = &acc.0[view.idx() * h..][..h];
+            pair_products(values, values, &mut prods[i * h..][..h]);
+            let (lo, hi) = related[view.idx()].split_at(half);
+            pair_products(lo, hi, &mut prods[2 * h + i * half..][..half]);
+        }
+        let inputs = 2 * h + RELATION_WIDTH;
+        let [score, uncertainty] = second.head.run(bucket(board), &prods[..inputs]);
+        Eval {
+            score: (glance.score + score).clamp(-MAX_EVAL, MAX_EVAL),
+            uncertainty: (glance.uncertainty + uncertainty).clamp(0, 400),
+        }
+    }
+}
+
+/// Every attacked or defended piece on the board, as (attacker, victim, square)
+/// with pieces numbered 0 to 11, White's first.
+pub fn relations(board: &Board, mut each: impl FnMut(usize, usize, usize)) {
+    let occ = board.occ();
+    let number = |c: Color, k: Kind| c.idx() * 6 + k.idx();
+    for sq in Squares(occ) {
+        let Some((c, k)) = board.piece_at(sq) else { continue };
+        let reach = if k == Kind::Pawn { attacks::pawn(c, sq) } else { attacks::piece(k, sq, occ) };
+        for to in Squares(reach & occ) {
+            if let Some((vc, vk)) = board.piece_at(to) {
+                each(number(c, k), number(vc, vk), to.idx());
+            }
+        }
+    }
+}
+
+/// A relation's row as `view` sees it: own pieces first, from its side of the
+/// board, mirrored like the first layer.
+pub fn relation_row(view: Color, mirror: bool, by: usize, to: usize, sq: usize) -> usize {
+    let own = |p: usize| if view == Color::White { p } else { (p + 6) % 12 };
+    let flip = if view == Color::White { 0 } else { 56 } ^ if mirror { 7 } else { 0 };
+    (own(by) * 12 + own(to)) * 64 + (sq ^ flip)
+}
+
+impl Second {
+    fn bytes(hidden: usize) -> usize {
+        let floats = L2 + L3 * 2 * L2 + L3 + 2 * (L3 + 2 * L2) + 2;
+        RELATIONS * RELATION_WIDTH
+            + RELATION_WIDTH * 2
+            + BUCKETS * ((2 * hidden + RELATION_WIDTH) * L2 + floats * 4)
+    }
+
+    /// `data` has exactly `bytes(hidden)` bytes.
+    fn from_bytes(data: &[u8], hidden: usize) -> Self {
+        let mut at = 0;
+        let mut take = |n: usize| {
+            at += n;
+            &data[at - n..at]
+        };
+        let i8s = |d: &[u8]| d.iter().map(|&b| b as i8).collect::<Vec<i8>>();
+        let weights = i8s(take(RELATIONS * RELATION_WIDTH));
+        let biases = take(RELATION_WIDTH * 2)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|b| i16::from_le_bytes(*b))
+            .collect();
+        let w2 = i8s(take(BUCKETS * (2 * hidden + RELATION_WIDTH) * L2));
+        let mut f32s = |n: usize| -> Vec<f32> {
+            take(BUCKETS * n * 4)
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|b| f32::from_le_bytes(*b))
+                .collect()
+        };
+        let (b2, w3, b3) = (f32s(L2), f32s(L3 * 2 * L2), f32s(L3));
+        let (w4, b4) = (f32s(2 * (L3 + 2 * L2)), f32s(2));
+        Second { weights, biases, head: Head::new(w2, b2, w3, b3, w4, b4) }
+    }
+
+    /// Adds up the rows of every relation on the board, for White and Black.
+    fn relate(&self, board: &Board, out: &mut [[i16; RELATION_WIDTH]; 2]) {
+        /// Neurons summed at a time: few enough to stay in registers.
+        const TILE: usize = 64;
+        /// More than any legal position has: 32 pieces reach at most 8 others each.
+        const MOST: usize = 256;
+        let mirrors = Color::ALL.map(|v| mirrored(board, v));
+        let mut rows = [[0u32; MOST]; 2];
+        let mut n = 0;
+        relations(board, |by, to, sq| {
+            for (view, rows) in Color::ALL.into_iter().zip(rows.iter_mut()) {
+                let row = relation_row(view, mirrors[view.idx()], by, to, sq);
+                rows[n] = (row * RELATION_WIDTH) as u32;
+            }
+            n += 1;
+        });
+        for (rows, half) in rows.iter().zip(out.iter_mut()) {
+            for (t, sums) in half.as_chunks_mut::<TILE>().0.iter_mut().enumerate() {
+                let mut x: [i16; TILE] = self.biases[t * TILE..][..TILE].try_into().unwrap();
+                for &at in &rows[..n] {
+                    let row: &[i8; TILE] =
+                        self.weights[at as usize + t * TILE..][..TILE].try_into().unwrap();
+                    for (x, &w) in x.iter_mut().zip(row) {
+                        *x = x.wrapping_add(w as i16);
+                    }
+                }
+                *sums = x;
+            }
+        }
+    }
+}
+
+impl Head {
+    /// The two outputs of bucket `b` for these products, in centipawns.
+    fn run(&self, b: usize, prods: &[u8]) -> [i32; 2] {
+        let (head, h) = (self, prods.len());
         // L2 as integers, visiting only non-zero products; blocks of 8 zeros are skipped at once.
         let w2 = &head.w2[b * h * L2..][..h * L2];
         // First the indices of the non-zero products, without branching on each byte.
         // Products are at most 127, so adding 0x7F to a byte sets its top bit exactly when it is
         // not zero, with no carry into the next byte. Blocks of eight zeros cost one test.
-        let y = sparse_l2(&prods[..h], w2);
+        let y = sparse_l2(prods, w2);
         // L2's dual activation: clipped, and clipped squared.
         let mut d = [0f32; 2 * L2];
         let b2 = &head.b2[b * L2..][..L2];
@@ -593,7 +787,7 @@ impl Network {
             let s = lanes.iter().sum::<f32>() + head.b4[b * 2 + o];
             (s * SCALE as f32).round() as i32
         };
-        Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
+        [out(0), out(1)]
     }
 }
 
@@ -717,6 +911,7 @@ pub(crate) mod tests {
             output_weights: v(64 * BUCKETS, 60),
             output_biases: vec![100; 2 * BUCKETS],
             head: None,
+            second: None,
         }
     }
 
@@ -781,6 +976,7 @@ pub(crate) mod tests {
             output_weights: Vec::new(),
             output_biases: Vec::new(),
             head: Some(Box::new(head)),
+            second: None,
         }
     }
 
@@ -804,6 +1000,49 @@ pub(crate) mod tests {
             scores.insert(e.score);
         }
         assert!(scores.len() > 1, "different positions should score differently");
+    }
+
+    #[test]
+    fn a_blank_second_look_changes_nothing() {
+        let plain = random_net();
+        let net = plain.clone().with_blank_second_look(9).unwrap();
+        let back = Network::from_bytes(&net.to_bytes()).unwrap();
+        assert_eq!(net, back);
+        assert!(Network::from_bytes(&net.to_bytes()[1..]).is_err());
+        let mut rng = Rng(17);
+        let mut board = Board::startpos();
+        for _ in 0..80 {
+            let acc = net.refresh(&board);
+            let glance = net.evaluate(&acc, &board);
+            assert_eq!(glance, plain.evaluate(&acc, &board));
+            assert_eq!(back.look_again(&acc, &board, glance), glance);
+            let moves = board.legal_moves();
+            if moves.is_empty() {
+                break;
+            }
+            board.make_move(moves[rng.below(moves.len())]);
+        }
+    }
+
+    #[test]
+    fn relations_are_the_same_for_both_colours() {
+        // The same position with colours and ranks swapped: each side must see
+        // exactly what the other saw.
+        let rows = |fen: &str, view: Color| {
+            let board = Board::from_fen(fen).unwrap();
+            let mut v = Vec::new();
+            relations(&board, |by, to, sq| {
+                v.push(relation_row(view, mirrored(&board, view), by, to, sq));
+            });
+            v.sort();
+            v
+        };
+        let a = "r1bqk2r/ppp2ppp/2n2n2/3pp3/1b2P3/2NP1N2/PPP1BPPP/R1BQ1RK1 w - - 0 1";
+        let b = "r1bq1rk1/ppp1bppp/2np1n2/1B2p3/3PP3/2N2N2/PPP2PPP/R1BQK2R b - - 0 1";
+        assert!(rows(a, Color::White).len() > 20);
+        assert_eq!(rows(a, Color::White), rows(b, Color::Black));
+        assert_eq!(rows(a, Color::Black), rows(b, Color::White));
+        assert!(rows(a, Color::White).iter().all(|&r| r < RELATIONS));
     }
 
     #[test]
@@ -861,6 +1100,87 @@ pub(crate) mod tests {
 #[cfg(test)]
 mod speed {
     use super::*;
+
+    /// cargo test --release second_look_speed -- --ignored --nocapture
+    /// DOUBLETAKE=path uses a trained network instead of a blank one.
+    #[test]
+    #[ignore]
+    fn second_look_speed() {
+        let net = match std::env::var("DOUBLETAKE") {
+            Ok(path) => Network::load(&path).unwrap(),
+            Err(_) => Network::from_bytes(include_bytes!("../nets/stardust.nnue"))
+                .and_then(|n| n.with_blank_second_look(1))
+                .unwrap(),
+        };
+        let second = net.second.as_ref().unwrap();
+        let (h, half) = (net.hidden, RELATION_WIDTH / 2);
+        for fen in [
+            "r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2PBPN2/PP1N1PPP/R2QK2R w KQ - 0 8",
+            "5r2/6k1/4ppp1/pbq5/4P1NP/1P4P1/PQ6/3R2K1 w - - 1 29",
+        ] {
+            let board = Board::from_fen(fen).unwrap();
+            let acc = net.refresh(&board);
+            let glance = net.evaluate(&acc, &board);
+            let mut prods = vec![0u8; 2 * h + RELATION_WIDTH];
+            let mut related = [[0i16; RELATION_WIDTH]; 2];
+            second.relate(&board, &mut related);
+            for i in 0..2 {
+                let v = &acc.0[i * h..][..h];
+                pair_products(v, v, &mut prods[i * h..][..h]);
+                let (lo, hi) = related[i].split_at(half);
+                pair_products(lo, hi, &mut prods[2 * h + i * half..][..half]);
+            }
+            let on = |p: &[u8]| p.iter().filter(|&&x| x != 0).count();
+            let mut n = 0;
+            relations(&board, |_, _, _| n += 1);
+            println!(
+                "{n} relations; inputs on: first layer {} of {}, relations {} of {RELATION_WIDTH}",
+                on(&prods[..2 * h]),
+                2 * h,
+                on(&prods[2 * h..])
+            );
+            let b = std::hint::black_box(&board);
+            let mut out = [[0i16; RELATION_WIDTH]; 2];
+            type Part<'a> = (&'a str, Box<dyn FnMut() -> i64 + 'a>);
+            let mut parts: [Part; 5] = [
+                ("glance", Box::new(|| net.evaluate(&acc, b).score as i64)),
+                ("second look", Box::new(|| net.look_again(&acc, b, glance).score as i64)),
+                (
+                    "  finding relations",
+                    Box::new(|| {
+                        let mut n = 0;
+                        relations(b, |x, y, z| n += x * y + z);
+                        n as i64
+                    }),
+                ),
+                (
+                    "  finding and adding them",
+                    Box::new(|| {
+                        second.relate(b, &mut out);
+                        out[0][0] as i64
+                    }),
+                ),
+                (
+                    "  deep head",
+                    Box::new(|| second.head.run(bucket(b), std::hint::black_box(&prods))[0] as i64),
+                ),
+            ];
+            // Taken in turns, so a busy moment does not land on one part alone.
+            let mut best = [f64::MAX; 5];
+            for _ in 0..200 {
+                for ((_, f), best) in parts.iter_mut().zip(&mut best) {
+                    let t = std::time::Instant::now();
+                    for _ in 0..1000 {
+                        std::hint::black_box(f());
+                    }
+                    *best = best.min(t.elapsed().as_nanos() as f64 / 1000.0);
+                }
+            }
+            for ((name, _), ns) in parts.iter().zip(best) {
+                println!("{name}: {ns:.0} ns");
+            }
+        }
+    }
 
     /// NOVA=path cargo test --release nova_speed -- --ignored --nocapture (any network file)
     #[test]

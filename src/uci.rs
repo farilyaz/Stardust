@@ -112,6 +112,7 @@ pub fn run() {
                 say("option name Ponder type check default false");
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
+                say("option name LookAgain type spin default 100 min 0 max 100000");
                 say("option name WorthFile type string default <empty>");
                 say(&format!(
                     "option name WorthMode type spin default {} min 0 max 6",
@@ -181,6 +182,12 @@ impl Uci {
                 }
                 Err(_) => Err("bad move overhead".to_string()),
             },
+            // For Doubletake networks: percent of the glance's expected error within which
+            // the search looks again. 0 never does, 100000 practically always.
+            "lookagain" => value
+                .parse::<i32>()
+                .map(|n| s.gate = n.clamp(0, 100_000))
+                .map_err(|_| "bad LookAgain".to_string()),
             // The GUI decides when to ponder; nothing to change here.
             "ponder" => Ok(()),
             "clear hash" => {

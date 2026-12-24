@@ -226,6 +226,13 @@ pub struct Searcher {
     aborted: bool,
     /// Raw evaluations by position hash; see `evaluate`.
     eval_cache: Vec<(u64, Eval)>,
+    /// Doubletake networks: how far from the window the glance may land, in
+    /// percent of its own expected error, for search to look again.
+    pub gate: i32,
+    /// Second looks taken and glances they were chosen from.
+    pub looks: [u64; 2],
+    /// Whether each cached evaluation is already a second look.
+    looked: Vec<bool>,
     /// The move pruner's probability by position hash (context-free models
     /// only), and which model filled it: positions recur every iteration. It
     /// holds only the probability, since a cache of first-layer sums (4 MB)
@@ -268,6 +275,7 @@ impl Searcher {
         Searcher {
             tt: Arc::new(Table::new(hash_mb)),
             helpers: Vec::new(),
+            looked: vec![false; if evaluator.looks_twice() { EVAL_CACHE } else { 0 }],
             evaluator,
             pruning: Pruning::builtin(),
             worth: None,
@@ -278,6 +286,8 @@ impl Searcher {
             moves_pruned: 0,
             worth_prune_depth: 4,
             worth_counts: [WorthCounts::default(); WORTH_BUCKETS],
+            gate: 100,
+            looks: [0; 2],
             eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
             worth_cache: vec![(0, 0.0); WORTH_CACHE],
             worth_owner: usize::MAX,
@@ -401,6 +411,7 @@ impl Searcher {
         let report = std::thread::scope(|scope| {
             for h in &mut helpers {
                 h.evaluator = self.evaluator.clone();
+                h.gate = self.gate;
                 h.worth = self.worth.clone();
                 h.worth_mode = self.worth_mode;
                 h.worth_random = self.worth_random;
@@ -581,6 +592,7 @@ impl Searcher {
         if owner != self.cache_owner {
             self.eval_cache.iter_mut().for_each(|e| e.0 = 0);
             self.cache_owner = owner;
+            self.looked = vec![false; if self.evaluator.looks_twice() { EVAL_CACHE } else { 0 }];
         }
         let worth_owner = self.worth.as_ref().map_or(0, |w| Arc::as_ptr(w) as usize);
         if worth_owner != self.worth_owner {
@@ -676,9 +688,36 @@ impl Searcher {
             _ => {
                 let e = self.network_eval(board, ply);
                 self.eval_cache[slot] = (board.hash, e);
+                if let Some(l) = self.looked.get_mut(slot) {
+                    *l = false;
+                }
                 e
             }
         };
+        Eval { score: self.adjust(board, ply, e.score), ..e }
+    }
+
+    /// Like `evaluate`, for a search that only needs to know where the score
+    /// stands against `alpha` and `beta`. A Doubletake network looks again if
+    /// its glance is closer to either than its own expected error.
+    fn evaluate_for(&mut self, board: &Board, ply: usize, alpha: i32, beta: i32) -> Eval {
+        let glance = self.evaluate(board, ply);
+        if self.looked.is_empty() {
+            return glance;
+        }
+        let slot = board.hash as usize & (EVAL_CACHE - 1);
+        self.looks[1] += 1;
+        let off = (glance.score - beta).max(alpha - glance.score);
+        if self.looked[slot] || off * 100 >= self.gate * glance.uncertainty {
+            return glance;
+        }
+        self.looks[0] += 1;
+        self.sync_accumulators(ply);
+        let first = self.eval_cache[slot].1;
+        let net = self.evaluator.network().expect("only a network looks twice");
+        let e = net.look_again(&self.acc[ply], board, first);
+        self.eval_cache[slot] = (board.hash, e);
+        self.looked[slot] = true;
         Eval { score: self.adjust(board, ply, e.score), ..e }
     }
 
@@ -953,7 +992,7 @@ impl Searcher {
         let eval = if in_check {
             Eval { score: alpha.clamp(-MAX_EVAL, MAX_EVAL), uncertainty: 0 }
         } else {
-            self.evaluate(board, ply)
+            self.evaluate_for(board, ply, alpha, beta)
         };
         self.evals[ply] = if in_check { -INF } else { eval.score };
         let improving = !in_check && ply >= 2 && eval.score > self.evals[ply - 2];
@@ -1502,7 +1541,11 @@ impl Searcher {
         let mut best = -MATE + ply as i32;
         let mut stand = 0;
         if !in_check {
-            stand = self.evaluate_score(board, ply);
+            stand = if self.looked.is_empty() {
+                self.evaluate_score(board, ply)
+            } else {
+                self.evaluate_for(board, ply, alpha, beta).score
+            };
             best = stand;
             if best >= beta {
                 return best;
