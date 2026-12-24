@@ -65,14 +65,57 @@ pub const QB: i32 = 64;
 pub const SCALE: i32 = 400;
 const MAX_HIDDEN: usize = 4096;
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[repr(align(64))]
+struct Line([i16; 32]);
+
+/// Numbers that start on a cache line, so that no vector register is ever loaded from
+/// two lines. A whole number of lines is kept; the length counts what was asked for.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Aligned(Vec<Line>, usize);
+
+impl Aligned {
+    pub fn zeros(n: usize) -> Self {
+        let lines = n.div_ceil(32);
+        let mut v = crate::tt::roomy(lines);
+        v.resize(lines, Line([0; 32]));
+        Aligned(v, n)
+    }
+}
+
+impl From<Vec<i16>> for Aligned {
+    fn from(v: Vec<i16>) -> Self {
+        let mut a = Aligned::zeros(v.len());
+        a.copy_from_slice(&v);
+        a
+    }
+}
+
+impl std::ops::Deref for Aligned {
+    type Target = [i16];
+    #[inline]
+    fn deref(&self) -> &[i16] {
+        // SAFETY: the lines are 32 numbers each, one after another, and hold at least the length.
+        unsafe { std::slice::from_raw_parts(self.0.as_ptr().cast(), self.1) }
+    }
+}
+
+impl std::ops::DerefMut for Aligned {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [i16] {
+        // SAFETY: as above, and borrowed for writing.
+        unsafe { std::slice::from_raw_parts_mut(self.0.as_mut_ptr().cast(), self.1) }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Network {
     pub hidden: usize,
     /// King bucket for each king square, as in `king_slot`.
     pub kings: [u8; 32],
-    pub feature_weights: Vec<i16>,
+    pub feature_weights: Aligned,
     pub feature_biases: Vec<i16>,
-    pub output_weights: Vec<i16>,
+    pub output_weights: Aligned,
     pub output_biases: Vec<i32>,
     /// Nova's deep head; `None` for the single output layer.
     pub head: Option<Box<Head>>,
@@ -124,7 +167,7 @@ pub fn nova_bucket(board: &Board) -> usize {
 
 /// Hidden layer values seen from White and from Black, stored back to back.
 #[derive(Clone, Default, Debug, PartialEq)]
-pub struct Accumulator(pub Vec<i16>);
+pub struct Accumulator(pub Aligned);
 
 /// Saved accumulators, one for each side, half of the board and king bucket,
 /// with the pieces each was computed for. When a king move changes bucket, the
@@ -134,7 +177,7 @@ pub struct Accumulator(pub Vec<i16>);
 pub struct RefreshCache {
     /// The network the entries belong to.
     owner: usize,
-    entries: Vec<(Vec<i16>, [[u64; 6]; 2])>,
+    entries: Vec<(Aligned, [[u64; 6]; 2])>,
 }
 
 /// Is the view of this colour flipped left to right?
@@ -171,7 +214,7 @@ impl Network {
             out.extend((self.hidden as u32).to_le_bytes());
             out.extend(self.kings);
             out.extend([NOVA_BUCKETS as u8, L2 as u8, L3 as u8, 0]);
-            for part in [&self.feature_weights, &self.feature_biases] {
+            for part in [&self.feature_weights[..], &self.feature_biases] {
                 out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
             }
             out.extend(head.w2.iter().map(|&w| w as u8));
@@ -183,7 +226,7 @@ impl Network {
         let mut out = MAGIC.to_vec();
         out.extend((self.hidden as u32).to_le_bytes());
         out.extend(self.kings);
-        for part in [&self.feature_weights, &self.feature_biases, &self.output_weights] {
+        for part in [&self.feature_weights[..], &self.feature_biases, &self.output_weights] {
             out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
         }
         out.extend(self.output_biases.iter().flat_map(|b| b.to_le_bytes()));
@@ -234,9 +277,9 @@ impl Network {
         Ok(Network {
             hidden,
             kings,
-            feature_weights,
+            feature_weights: feature_weights.into(),
             feature_biases,
-            output_weights,
+            output_weights: output_weights.into(),
             output_biases,
             head: None,
         })
@@ -297,9 +340,9 @@ impl Network {
         Ok(Network {
             hidden,
             kings,
-            feature_weights,
+            feature_weights: feature_weights.into(),
             feature_biases,
-            output_weights: Vec::new(),
+            output_weights: Aligned::default(),
             output_biases: Vec::new(),
             head: Some(Box::new(Head::new(w2, b2, w3, b3, w4, b4))),
         })
@@ -364,7 +407,7 @@ impl Network {
         let owner = self.feature_weights.as_ptr() as usize;
         let slots = 2 * 2 * king_buckets(&self.kings);
         if cache.owner != owner || cache.entries.len() != slots {
-            let empty = (self.feature_biases.clone(), [[0; 6]; 2]);
+            let empty = (self.feature_biases.clone().into(), [[0; 6]; 2]);
             *cache = RefreshCache { owner, entries: vec![empty; slots] };
         }
         let mirror = mirrored(board, view);
@@ -409,7 +452,7 @@ impl Network {
     }
 
     pub fn refresh(&self, board: &Board) -> Accumulator {
-        let mut acc = vec![0; 2 * self.hidden];
+        let mut acc = Aligned::zeros(2 * self.hidden);
         for (view, half) in Color::ALL.into_iter().zip(acc.chunks_exact_mut(self.hidden)) {
             self.refresh_view(board, view, half);
         }
@@ -426,7 +469,9 @@ impl Network {
         cache: &mut RefreshCache,
     ) {
         let h = self.hidden;
-        next.0.resize(2 * h, 0);
+        if next.0.len() != 2 * h {
+            next.0 = Aligned::zeros(2 * h);
+        }
         // A move changes at most four piece squares; null moves change none.
         let mut added = [(Color::White, Kind::Pawn, Square(0)); 4];
         let mut removed = added;
@@ -746,9 +791,9 @@ pub(crate) mod tests {
         Network {
             hidden: 16,
             kings: KING_LAYOUT,
-            feature_weights: v(FEATURES * king_buckets(&KING_LAYOUT) * 16, 40),
+            feature_weights: v(FEATURES * king_buckets(&KING_LAYOUT) * 16, 40).into(),
             feature_biases: v(16, 40),
-            output_weights: v(64 * BUCKETS, 60),
+            output_weights: v(64 * BUCKETS, 60).into(),
             output_biases: vec![100; 2 * BUCKETS],
             head: None,
         }
@@ -783,7 +828,7 @@ pub(crate) mod tests {
     fn old_files_load_as_one_bucket() {
         let mut net = random_net();
         net.kings = FLAT;
-        net.feature_weights.truncate(FEATURES * 16);
+        net.feature_weights = net.feature_weights[..FEATURES * 16].to_vec().into();
         let mut old = MAGIC_V2.to_vec();
         old.extend(16u32.to_le_bytes());
         old.extend(&net.to_bytes()[44..]);
@@ -826,9 +871,9 @@ pub(crate) mod tests {
         Network {
             hidden: h,
             kings: NOVA_KINGS,
-            feature_weights: fw,
+            feature_weights: fw.into(),
             feature_biases: fb,
-            output_weights: Vec::new(),
+            output_weights: Aligned::default(),
             output_biases: Vec::new(),
             head: Some(Box::new(head)),
         }
