@@ -16,6 +16,7 @@
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
     python3 kaggle/launch.py match TEST [BASE] [TC] [SEED]  # a search change by games: TEST vs BASE (its parent), 60+0.6, SPRT (CPU)
+    python3 kaggle/launch.py stockfish REF [REF...]  # 50 games each against full-strength Stockfish at 20+0.2 (CPU)
     python3 kaggle/launch.py status              # what is running
 
 Needs the Kaggle CLI signed in (kaggle auth login, or a token in ~/.kaggle) and a phone-verified account
@@ -209,6 +210,11 @@ elif what == "match":
     # Older matches of the same pair used the built-in book of 50 lines.
     slug += "-v"
     push(slug, slug, notebook("match.ipynb", {"TEST": t, "BASE": b, "TC": tc, "SEED": seed}), gpu=False)
+elif what == "stockfish":
+    refs = [subprocess.run(["git", "rev-parse", "--short=8", r], cwd=HERE, check=True, capture_output=True,
+                           text=True).stdout.strip() for r in sys.argv[2:] or ["origin/main"]]
+    slug = "stardust-stockfish-" + "-".join(refs)
+    push(slug, slug, notebook("stockfish.ipynb", {"REFS": " ".join(refs)}), gpu=False)
 elif what == "worth-train":
     # One model from the labels of every finished worth notebook.
     done = [k for k in mine("stardust-worth-") if not k.endswith("-train") and "COMPLETE" in kaggle("kernels", "status", k)]
