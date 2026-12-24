@@ -279,7 +279,7 @@ impl Searcher {
             moves_pruned: 0,
             worth_prune_depth: 4,
             worth_counts: [WorthCounts::default(); WORTH_BUCKETS],
-            eval_cache: vec![(0, Eval { score: 0, uncertainty: 0 }); EVAL_CACHE],
+            eval_cache: filled(EVAL_CACHE, (0, Eval { score: 0, uncertainty: 0 })),
             worth_cache: vec![(0, 0.0); WORTH_CACHE],
             worth_owner: usize::MAX,
             cache_owner: usize::MAX,
@@ -290,7 +290,7 @@ impl Searcher {
             pondering: false,
             history: Box::new([[[0; 64]; 64]; 2]),
             captures: vec![0; PLACES * 6],
-            follow: vec![0; 2 * PLACES * PLACES],
+            follow: filled(2 * PLACES * PLACES, 0),
             correction: vec![[0; 2]; CORRECTIONS * CORRECTION_SIZE],
             killers: [[Move::NONE; 2]; MAX_PLY + 2],
             places: [NO_PLACE; MAX_PLY + 2],
@@ -1604,6 +1604,12 @@ impl QuietTables<'_> {
         let after = |t: Option<&[i16; PLACES]>| t.map_or(0, |t| t[place] as i32);
         self.plain[m.from().idx()][m.to().idx()] + after(self.follow[0]) + after(self.follow[1])
     }
+}
+
+fn filled<T: Clone>(n: usize, value: T) -> Vec<T> {
+    let mut v = crate::tt::roomy(n);
+    v.resize(n, value);
+    v
 }
 
 fn pawn_slot(board: &Board) -> usize {

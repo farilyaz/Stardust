@@ -80,12 +80,36 @@ pub fn prefetch<T>(x: &T) {
     }
 }
 
+/// An empty vector with room for `n`. On Linux a big one asks for 2 MB memory pages
+/// before it is filled: with 4 KB pages, most reads of a large table must also look up
+/// where its page is. Elsewhere, and if refused, it is an ordinary vector.
+pub fn roomy<T>(n: usize) -> Vec<T> {
+    let v = Vec::with_capacity(n);
+    #[cfg(target_os = "linux")]
+    {
+        extern "C" {
+            fn madvise(at: *mut std::ffi::c_void, len: usize, advice: i32) -> i32;
+        }
+        const HUGE: usize = 2 << 20;
+        const MADV_HUGEPAGE: i32 = 14;
+        let (from, bytes) = (v.as_ptr() as usize, n * std::mem::size_of::<T>());
+        let (start, end) = (from.next_multiple_of(HUGE), (from + bytes) / HUGE * HUGE);
+        if start < end {
+            // SAFETY: whole pages inside the vector's own memory; the advice changes no contents.
+            unsafe { madvise(start as *mut _, end - start, MADV_HUGEPAGE) };
+        }
+    }
+    v
+}
+
 impl Table {
     pub fn new(megabytes: usize) -> Self {
         let wanted = (megabytes.max(1) * 1024 * 1024 / std::mem::size_of::<Bucket>()).max(1);
         // Largest power of two that fits.
         let size = 1usize << wanted.ilog2();
-        Table { buckets: (0..size).map(|_| Bucket::default()).collect(), age: AtomicU8::new(0) }
+        let mut buckets = roomy(size);
+        buckets.resize_with(size, Bucket::default);
+        Table { buckets, age: AtomicU8::new(0) }
     }
     pub fn clear(&self) {
         for s in self.buckets.iter().flat_map(|b| &b.0) {
