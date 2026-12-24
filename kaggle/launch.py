@@ -190,7 +190,7 @@ elif what == "rehearse":
     run = "!curl -sSfL https://raw.githubusercontent.com/farilyaz/Stardust/lab/scripts/rehearse-three.sh -o /tmp/r.sh; bash /tmp/r.sh"
     push("stardust-rehearse", "stardust-rehearse",
          {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
-          "metadata": {}, "nbformat": 4, "nbformat_minor": 5}, gpu=False)
+          "metadata": notebook("stray.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
 elif what == "stray":
     # stray SEED [HOURS] [tpu]: odd positions scored by Stardust (CPU, or the TPU machine's processor)
     seed, tpu = int(sys.argv[2]), "tpu" in sys.argv
