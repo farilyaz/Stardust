@@ -71,7 +71,7 @@ def push(slug, title, nb, gpu, sources=(), kernels=(), accelerator=None):
     json.dump(nb, open(os.path.join(folder, "run.ipynb"), "w"))
     json.dump({"id": f"{USER}/{slug}", "title": title, "code_file": "run.ipynb",
                "language": "python", "kernel_type": "notebook", "is_private": True,
-               "enable_gpu": gpu, "enable_internet": True,
+               "enable_gpu": gpu, "enable_tpu": bool(accelerator), "enable_internet": True,
                "dataset_sources": list(sources), "kernel_sources": list(kernels),
                "competition_sources": []},
               open(os.path.join(folder, "kernel-metadata.json"), "w"))
