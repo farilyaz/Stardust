@@ -65,7 +65,7 @@ train() { # name, trainer options
     ${extra[@]+"${extra[@]}"} --out "$WORK/out/$name" "$@" >> "$WORK/out/$name.log" 2>&1
 }
 # The transformer's batch and rate are its own; the other two share theirs.
-mentor() { echo --arch mentor --hidden "$1" --batch "${MENTOR_BATCH:-8192}" --lr "${MENTOR_LR:-0.001}"; }
+mentor() { echo --arch mentor --hidden "$1" --batch "${MENTOR_BATCH:-$(($1 > 256 ? 4096 : 8192))}" --lr "${MENTOR_LR:-0.001}"; }
 
 case " $RUNS " in *" mentor "*)
   [ -e "$WORK/mentor-width" ] && MENTOR=$(cat "$WORK/mentor-width")

@@ -781,8 +781,9 @@ def main():
 
     def held_out_loss():
         with torch.no_grad():
-            mean = lambda t: sum(loss_of(net, t[i : i + 65536], kings).item() * len(t[i : i + 65536])
-                                 for i in range(0, len(t), 65536)) / len(t)
+            step = 4096 if MENTOR else 65536  # attention needs far more memory a position
+            mean = lambda t: sum(loss_of(net, t[i : i + step], kings).item() * len(t[i : i + step])
+                                 for i in range(0, len(t), step)) / len(t)
             if extra_test is None:
                 return mean(test)
             # The best network is best on the mixture it is trained on.
