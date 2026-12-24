@@ -1214,8 +1214,7 @@ impl Searcher {
                     && self.pruning.reaches(depth, 2)
                     && (index as i32 > self.pruning.move_count(depth, improving)
                         || !pv_node
-                            && eval.score + self.pruning.futility(depth, eval.uncertainty)
-                                <= alpha)
+                            && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha)
                 {
                     // Neither reason goes away, so every quiet move left goes at once,
                     // except those that give check.
