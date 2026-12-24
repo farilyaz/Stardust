@@ -17,6 +17,8 @@ pub const MATE_BOUND: i32 = MATE - 1000;
 /// A tablebase win, less the ply it is found at; above any evaluation, below mates.
 pub const TB_WIN: i32 = MATE_BOUND - 1 - MAX_PLY as i32;
 const HISTORY_MAX: i32 = 16_384;
+/// A stored score this far above beta is trusted from up to four plies shallower.
+const STORED_MARGIN: i32 = 200;
 /// Colour, piece and target square of a move, as one index.
 const PLACES: usize = 12 * 64;
 const NO_PLACE: usize = usize::MAX;
@@ -920,6 +922,11 @@ impl Searcher {
                 Bound::None => false,
             };
             if !pv_node && usable && e.depth as i32 >= depth && board.halfmove < 90 {
+                // The move that refuted this position before did so again.
+                let own = board.piece_at(e.mv.from()).is_some_and(|(c, _)| c == board.stm);
+                if s >= beta && !e.mv.is_none() && e.mv.is_quiet() && own {
+                    self.reward(board, ply, e.mv, &[], depth);
+                }
                 return s;
             }
         }
@@ -1140,6 +1147,14 @@ impl Searcher {
                 if s >= beta {
                     return if is_mate(s) { beta } else { s };
                 }
+            }
+        }
+        // A slightly shallower search already cleared beta by a wide margin.
+        if let Some(e) = entry.filter(|_| !pv_node && !is_mate(beta) && excluded.is_none()) {
+            let s = from_tt(e.score as i32, ply);
+            let sure = beta + STORED_MARGIN;
+            if e.bound == Bound::Lower && e.depth as i32 >= depth - 4 && s >= sure && !is_mate(s) {
+                return sure;
             }
         }
         // ProbCut: a capture that clears beta by a wide margin in a shallow
