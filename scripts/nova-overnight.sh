@@ -106,6 +106,7 @@ log "training ${ARCH:-nova}"
 python3 kaggle/train_gpu.py --arch "${ARCH:-nova}" --hidden 1024 --init "${INIT:-nets/stardust.nnue}" \
   --watch "$WORK/shards/*.bin" --epoch-positions "$EPOCH" --hours "$HOURS" \
   --lr "$LR" --batch "$BATCH" --patience 1000 --threads "$THREADS" --out "$OUT" ${THREATS:+--threats} ${HARD:+--hard "$HARD"} ${FREEZE:+--freeze} \
+  ${EXTRA:+--extra "$EXTRA" --extra-share "${EXTRA_SHARE:-0.25}"} \
   2>&1 | tee -a "$WORK/logs/train.txt"
 log "training done: $(ls -la "$OUT" 2>&1)"
 "$SD" nnue-loss --net "$OUT" --data "$(ls "$WORK"/shards/*.bin | head -1)" --count 200000 --threads 2 \

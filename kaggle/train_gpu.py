@@ -622,6 +622,9 @@ def main():
     ap.add_argument("--watch", default="",
                     help="a glob of .bin shards that grows while training (converters adding to it); "
                          "each epoch samples --epoch-positions from every shard finished so far")
+    ap.add_argument("--extra", default="",
+                    help="more .bin files (commas), repeated so that they are --extra-share of what --watch trains on")
+    ap.add_argument("--extra-share", type=float, default=0.25)
     ap.add_argument("--epoch-positions", type=int, default=100_000_000)
     ap.add_argument("--ema", type=float, default=0.9995,
                     help="decay of the weight average kept beside the weights (0: none)")
@@ -659,6 +662,17 @@ def main():
     held = min(HELD_OUT, total // 40 + 1)
     test = torch.from_numpy(np.array(parts[0][:held])).to(dev)
     parts[0] = parts[0][held:]
+    extra, extra_test = [], None
+    if args.extra:
+        if not args.watch or not 0 < args.extra_share < 1:
+            raise SystemExit("--extra needs --watch, and a share between 0 and 1")
+        # The last 5% of each file is held out: `score-games` keeps the order of the games.
+        cut = lambda p: len(p) - max(1, len(p) // 20)
+        files = load(args.extra.split(","), True)
+        extra = [(p[: cut(p)], i) for p in files for i in range(0, cut(p), STREAM_CHUNK)]
+        extra_test = torch.from_numpy(np.concatenate([np.array(p[cut(p) :]) for p in files])).to(dev)
+        print(f"extra: {sum(cut(p) for p in files):,} positions, {len(extra_test):,} held out, "
+              f"{args.extra_share:.0%} of the training", flush=True)
     if args.watch:
         # Shards keep arriving: each epoch maps any new ones and samples chunks from all of them.
         first_path = args.data
@@ -675,6 +689,11 @@ def main():
             count = sum(len(p) for p in maps.values())
             print(f"{len(maps)} shards, {count:,} positions so far", flush=True)
             order = torch.randperm(len(chunks))[: max(1, args.epoch_positions // STREAM_CHUNK)].tolist()
+            if extra:
+                more = max(1, round(len(order) * args.extra_share / (1 - args.extra_share)))
+                order += (len(chunks) + torch.randint(len(extra), (more,))).tolist()
+                order = [order[k] for k in torch.randperm(len(order)).tolist()]
+                chunks = chunks + extra
             for g in range(0, len(order), STREAM_MIX):
                 group = [chunks[k] for k in order[g : g + STREAM_MIX]]
                 block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group]))
@@ -746,9 +765,14 @@ def main():
 
     def held_out_loss():
         with torch.no_grad():
-            total = sum(loss_of(net, test[i : i + 65536], kings).item() * len(test[i : i + 65536])
-                        for i in range(0, len(test), 65536))
-        return total / len(test)
+            mean = lambda t: sum(loss_of(net, t[i : i + 65536], kings).item() * len(t[i : i + 65536])
+                                 for i in range(0, len(t), 65536)) / len(t)
+            if extra_test is None:
+                return mean(test)
+            # The best network is best on the mixture it is trained on.
+            plain, odd = mean(test), mean(extra_test)
+        print(f"  games {plain:.5f}, extra {odd:.5f}", flush=True)
+        return (1 - args.extra_share) * plain + args.extra_share * odd
 
     checkpoint = args.out + ".pt"
     name = os.path.basename(args.out)

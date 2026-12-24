@@ -178,11 +178,19 @@ elif what == "doubletake":
     hours = float(sys.argv[2]) if len(sys.argv) > 2 else 2
     r = int(sys.argv[3]) if len(sys.argv) > 3 else 1
     slug = lambda r: f"stardust-doubletake-train-{r}"
-    settings = {"HOURS": hours, "ARCH": "doubletake", "FREEZE": True, "BRANCH": "doubletake", "KEEP": 4,
+    odd = "odd" in sys.argv  # a quarter of the training is stardust-stray-1's odd positions
+    settings = {"HOURS": hours, "ARCH": "doubletake", "FREEZE": True, "BRANCH": "lab", "KEEP": 4,
+                "EXTRA_SHARE": 0.25 if odd else 0,
                 "LR": 0.001 if r == 1 else 0.0005, "MONTHS": ["apr jun", "feb mar", "may jan"][r % 3]}
     check_quota(hours)
     push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
-         kernels=[f"{USER}/{slug(r - 1)}"] if r > 1 else [])
+         kernels=([f"{USER}/{slug(r - 1)}"] if r > 1 else []) + ([f"{USER}/stardust-stray-1"] if odd else []))
+elif what == "stray":
+    # stray SEED [HOURS] [tpu]: odd positions scored by Stardust (CPU, or the TPU machine's processor)
+    seed, tpu = int(sys.argv[2]), "tpu" in sys.argv
+    hours = float(sys.argv[3]) if len(sys.argv) > 3 and sys.argv[3] != "tpu" else 8
+    push(f"stardust-stray-{seed}", f"stardust-stray-{seed}", notebook("stray.ipynb", {"SEED": seed, "HOURS": hours}),
+         gpu=False, accelerator="TpuV5E8" if tpu else None)
 elif what == "lab":
     # lab N [POSITIONS_IN_MILLIONS] [EPOCHS] [MODELS]: small architectures on equal terms (TPU)
     n, million = int(sys.argv[2]), float(sys.argv[3]) if len(sys.argv) > 3 else 5
