@@ -28,6 +28,11 @@ impl Adam {
     }
 }
 
+/// The share of the points a score in centipawns stands for in training.
+pub fn win_chance(score: i32) -> f32 {
+    sigmoid(score as f32 / SCALE as f32)
+}
+
 fn sigmoid(x: f32) -> f32 {
     1.0 / (1.0 + (-x).exp())
 }

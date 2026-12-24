@@ -456,6 +456,12 @@ pub fn score_games(o: &DataOptions) -> std::io::Result<()> {
                         continue;
                     }
                     let score = if board.stm == Color::White { found.score } else { -found.score };
+                    // The game's result says little after a random move: draw one that has
+                    // the scored win chance as its mean instead.
+                    let result = match o.stray {
+                        0 => result,
+                        _ => (rng.unit() < crate::train::win_chance(score)) as u8 as f32,
+                    };
                     if let Some(r) = crate::train::record(&board, score, result) {
                         let mut out = out.lock().unwrap();
                         out.write_all(&r).ok();
