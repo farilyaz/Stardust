@@ -16,13 +16,15 @@
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
     python3 kaggle/launch.py match TEST [BASE] [TC] [SEED]  # a search change by games: TEST vs BASE (its parent), 60+0.6, SPRT (CPU)
+                                                 # net=KERNEL:FILE plays TEST with a trained network,
+                                                 # test=Name=Value,... and base=... set UCI options
     python3 kaggle/launch.py stockfish REF [REF...] [vs sf_18@20+0.2 sf_19:3190@60+0.6]  # 50 games against each Stockfish (CPU)
     python3 kaggle/launch.py status              # what is running
 
 Needs the Kaggle CLI signed in (kaggle auth login, or a token in ~/.kaggle) and a phone-verified account
 (for internet and GPUs). Everything it makes is private.
 """
-import json, os, shutil, subprocess, sys, tempfile
+import hashlib, json, os, shutil, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 def kaggle(*args):
@@ -196,11 +198,13 @@ elif what == "worth-round":
          notebook("worth-round.ipynb", {"ROUND": n}), gpu=False, kernels=kernels + rounds)
 elif what == "match":
     # One search change judged by games: TEST against BASE (default TEST's parent) at TC.
-    test = sys.argv[2]
-    base = sys.argv[3] if len(sys.argv) > 3 else f"{test}~1"
-    tc = sys.argv[4] if len(sys.argv) > 4 else "60+0.6"
+    named = {k: v for k, v in (a.split("=", 1) for a in sys.argv[2:] if a.startswith(("net=", "test=", "base=")))}
+    argv = [a for a in sys.argv if not a.startswith(("net=", "test=", "base="))]
+    test = argv[2]
+    base = argv[3] if len(argv) > 3 else f"{test}~1"
+    tc = argv[4] if len(argv) > 4 else "60+0.6"
     # Where in books/varied.txt to start: a repeat of a match needs other openings.
-    seed = int(sys.argv[5]) if len(sys.argv) > 5 else 1
+    seed = int(argv[5]) if len(argv) > 5 else 1
     sha = lambda ref: subprocess.run(["git", "rev-parse", "--short=8", ref], cwd=HERE, check=True,
                                      capture_output=True, text=True).stdout.strip()
     t, b = sha(test), sha(base)
@@ -209,7 +213,15 @@ elif what == "match":
         slug += f"-s{seed}"
     # Older matches of the same pair used the built-in book of 50 lines.
     slug += "-v"
-    push(slug, slug, notebook("match.ipynb", {"TEST": t, "BASE": b, "TC": tc, "SEED": seed}), gpu=False)
+    settings = {"TEST": t, "BASE": b, "TC": tc, "SEED": seed}
+    kernels = []
+    if named:
+        kernel, _, file = named.get("net", "").partition(":")
+        settings.update(TEST_NET=file, TEST_OPTIONS=named.get("test", ""), BASE_OPTIONS=named.get("base", ""))
+        kernels = [f"{USER}/{kernel}"] if kernel else []
+        # The same commits with other networks or options are another match.
+        slug += "-" + hashlib.sha1(repr(sorted(named.items())).encode()).hexdigest()[:5]
+    push(slug, slug, notebook("match.ipynb", settings), gpu=False, kernels=kernels)
 elif what == "stockfish":
     args = sys.argv[2:]
     cut = args.index("vs") if "vs" in args else len(args)
