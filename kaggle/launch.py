@@ -16,7 +16,7 @@
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
     python3 kaggle/launch.py match TEST [BASE] [TC] [SEED]  # a search change by games: TEST vs BASE (its parent), 60+0.6, SPRT (CPU)
-    python3 kaggle/launch.py stockfish REF [REF...]  # 50 games each against full-strength Stockfish at 20+0.2 (CPU)
+    python3 kaggle/launch.py stockfish REF [REF...] [vs sf_18@20+0.2 sf_19:3190@60+0.6]  # 50 games against each Stockfish (CPU)
     python3 kaggle/launch.py status              # what is running
 
 Needs the Kaggle CLI signed in (kaggle auth login, or a token in ~/.kaggle) and a phone-verified account
@@ -211,10 +211,14 @@ elif what == "match":
     slug += "-v"
     push(slug, slug, notebook("match.ipynb", {"TEST": t, "BASE": b, "TC": tc, "SEED": seed}), gpu=False)
 elif what == "stockfish":
+    args = sys.argv[2:]
+    cut = args.index("vs") if "vs" in args else len(args)
+    opponents = args[cut + 1:] or ["sf_19@20+0.2"]
     refs = [subprocess.run(["git", "rev-parse", "--short=8", r], cwd=HERE, check=True, capture_output=True,
-                           text=True).stdout.strip() for r in sys.argv[2:] or ["origin/main"]]
-    slug = "stardust-stockfish-" + "-".join(refs)
-    push(slug, slug, notebook("stockfish.ipynb", {"REFS": " ".join(refs)}), gpu=False)
+                           text=True).stdout.strip() for r in args[:cut] or ["origin/main"]]
+    names = [o.split("@")[0].replace("_", "").replace(":", "-") for o in opponents]
+    slug = "-".join(["stardust", "stockfish", *refs, *names])
+    push(slug, slug, notebook("stockfish.ipynb", {"REFS": " ".join(refs), "OPPONENTS": " ".join(opponents)}), gpu=False)
 elif what == "worth-train":
     # One model from the labels of every finished worth notebook.
     done = [k for k in mine("stardust-worth-") if not k.endswith("-train") and "COMPLETE" in kaggle("kernels", "status", k)]
