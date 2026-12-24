@@ -185,6 +185,12 @@ elif what == "doubletake":
     check_quota(hours)
     push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
          kernels=([f"{USER}/{slug(r - 1)}"] if r > 1 else []) + ([f"{USER}/stardust-stray-1"] if odd else []))
+elif what == "rehearse":
+    # rehearse: scripts/rehearse-three.sh, before paying for a GPU (CPU)
+    run = "!curl -sSfL https://raw.githubusercontent.com/farilyaz/Stardust/lab/scripts/rehearse-three.sh -o /tmp/r.sh; bash /tmp/r.sh"
+    push("stardust-rehearse", "stardust-rehearse",
+         {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
+          "metadata": {}, "nbformat": 4, "nbformat_minor": 5}, gpu=False)
 elif what == "stray":
     # stray SEED [HOURS] [tpu]: odd positions scored by Stardust (CPU, or the TPU machine's processor)
     seed, tpu = int(sys.argv[2]), "tpu" in sys.argv
