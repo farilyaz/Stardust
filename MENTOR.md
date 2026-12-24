@@ -1,6 +1,6 @@
 # Mentor: a transformer that advises a fast network
 
-**Status (2026-12-24): design. Nothing here has been trained at size or played a game.**
+**Status (2026-12-24): a first small training run, too small to decide (see below). No games yet.**
 
 Stardust compares three evaluators:
 
@@ -43,6 +43,22 @@ So the mentor must be much more accurate than Doubletake. These are game positio
 2. Repeat the table above with that transformer. Stop if it carries little more than Doubletake does.
 3. Put it in the search and play at equal nodes, then at 60+0.6. Only a win there justifies a larger one.
 4. Train at full size on Leela data, and later on Stardust's own.
+
+## First small run (`stardust-lab-2`, 2026-12-24)
+
+Four million positions each, the same 100,000 held out, two Kaggle T4s:
+
+| | held-out loss | multiply-adds a position | training time |
+|---|---|---|---|
+| small NNUE, 128 wide | 0.00322 | 1,280 | 17 s |
+| small NNUE, 512 wide | 0.00319 | 5,120 | 30 s |
+| transformer, 128 wide, 4 layers | 0.00310 | 12 million | 307 s |
+| the same, seeing attacks | 0.00310 | 12 million | 336 s |
+| 256 wide, 6 layers, seeing attacks | 0.00310 | 71 million | 1,075 s |
+
+For scale, on 100,000 other positions made in nearly the same way (`lab/floor.py`): a constant guess scores 0.00465, counting pieces 0.00360, the installed network (billions of positions, possibly these too) 0.00246, and nothing can score below about 0.00054, because part of the target is the game's result.
+
+So the transformers beat the wide small NNUE by about 3%, one seed, no error bars; neither their size nor seeing attacks made a difference, which suggests that data or training length is the limit. All are far behind the installed network. Step 1 is therefore **undecided**: repeat with at least 100 million positions before going on or stopping.
 
 ## Novelty
 
