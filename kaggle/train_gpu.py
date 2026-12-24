@@ -30,6 +30,7 @@ import argparse, glob
 import math
 import os
 import struct
+import sys
 import threading
 import time
 
@@ -164,6 +165,7 @@ class Net(torch.nn.Module):
 
 
 NOVA = False  # set by --arch nova
+MENTOR = False  # set by --arch mentor
 
 
 class Nova(torch.nn.Module):
@@ -448,7 +450,7 @@ def loss_of(net, rec, kings, train=False):
             w = gu.detach().clamp(0.01, 1)
             thought = thought * (w / w.mean())
         return thought.mean() if net.frozen else (per(gx, gu).mean() + thought.mean()) / 2
-    x, u = net(own_b, opp_b, own, opp, bucket)
+    x, u = net(rec, own) if MENTOR else net(own_b, opp_b, own, opp, bucket)
     target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
     guess = torch.sigmoid(x)
     error = (x - score).abs().clamp(max=1).detach()
@@ -470,6 +472,10 @@ def rounded(x, scale):
 
 
 def save(net, path):
+    if MENTOR:  # no engine format yet: the plain weights
+        with open(path + ".tmp", "wb") as f:
+            torch.save({"dim": net.dim, "net": {k: v.cpu() for k, v in net.state_dict().items()}}, f)
+        return os.replace(path + ".tmp", path)
     if isinstance(net, Doubletake):
         return save_doubletake(net, path)
     if isinstance(net, Nova):
@@ -614,8 +620,9 @@ def main():
                     help="stop after this many epochs without a better held-out loss")
     ap.add_argument("--stream", action="store_true",
                     help="read data from disk in shuffled chunks instead of loading it all")
-    ap.add_argument("--arch", choices=["v3", "nova", "doubletake"], default="v3",
-                    help="nova: the SDNNUE05 network of ARCHITECTURE.md; doubletake: SDNNUE07, DOUBLETAKE.md")
+    ap.add_argument("--arch", choices=["v3", "nova", "doubletake", "mentor"], default="v3",
+                    help="nova: the SDNNUE05 network of ARCHITECTURE.md; doubletake: SDNNUE07, DOUBLETAKE.md; "
+                         "mentor: the transformer of MENTOR.md, --hidden 128, 256 or 384 wide")
     ap.add_argument("--freeze", action="store_true",
                     help="doubletake: leave the glance exactly as it is and train only the second look")
     ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
@@ -640,10 +647,11 @@ def main():
         args.stream = True
     # A warm start only needs to adjust a trained network; a full rate undoes it.
     args.lr = args.lr or (0.0003 if args.init else 0.001)
-    global RESULT_WEIGHT, NOVA, HARD
+    global RESULT_WEIGHT, NOVA, HARD, MENTOR
     RESULT_WEIGHT = args.result_weight
     HARD = args.hard
     NOVA = args.arch == "nova"
+    MENTOR = args.arch == "mentor"
     timed = args.hours > 0
     if timed:
         args.epochs = 0  # recorded in the checkpoint; a timed run has no fixed count
@@ -696,10 +704,9 @@ def main():
                 chunks = chunks + extra
             for g in range(0, len(order), STREAM_MIX):
                 group = [chunks[k] for k in order[g : g + STREAM_MIX]]
-                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group]))
-                block = block[torch.randperm(len(block))]
-                for i in range(0, len(block), args.batch):
-                    yield block[i : i + args.batch].to(dev)
+                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group])).to(dev)
+                block = block[torch.randperm(len(block), device=dev)]
+                yield from block.split(args.batch)
 
         where = "disk, growing shards"
     elif args.stream:
@@ -711,10 +718,9 @@ def main():
             order = torch.randperm(len(chunks)).tolist()
             for g in range(0, len(order), STREAM_MIX):
                 group = [chunks[k] for k in order[g : g + STREAM_MIX]]
-                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group]))
-                block = block[torch.randperm(len(block))]
-                for i in range(0, len(block), args.batch):
-                    yield block[i : i + args.batch].to(dev)
+                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group])).to(dev)
+                block = block[torch.randperm(len(block), device=dev)]
+                yield from block.split(args.batch)
 
         where = "disk, streamed"
     else:
@@ -741,7 +747,17 @@ def main():
     kings = torch.tensor(layout, device=dev)
     layers = ("nova",) if NOVA else tuple(int(x) for x in args.layers.split(",") if x)
     double = args.arch == "doubletake"
-    if double:
+    if MENTOR:
+        if args.init:
+            raise SystemExit("mentor starts fresh; a checkpoint beside --out is resumed")
+        sys.modules.setdefault("train_gpu", sys.modules[__name__])
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
+        from lab import Mentor
+
+        torch.set_float32_matmul_precision("high")
+        layers = ("mentor",)
+        net = Mentor(args.hidden).to(dev)
+    elif double:
         layers = ("doubletake",)
         net = Doubletake(args.hidden, layout, args.freeze).to(dev)
     else:
@@ -820,13 +836,13 @@ def main():
     print(f"start: held-out loss {start_loss:.5f}", flush=True)
     if first == 1 and args.init:
         best = start_loss  # a warm start must beat the network it started from
-    epoch = first
+    epoch, steps = first, 0
     while (used < budget) if timed else (epoch <= args.epochs):
         lr = rate(used / budget if timed else (epoch - 1) / args.epochs)
         for g in opt.param_groups:
             g["lr"] = lr
         start = time.time()
-        tick, last_save = start, start
+        tick, last_save, seen = start, start, 0
         for n, batch in enumerate(batches()):
             if timed and n % 100 == 0:
                 now = time.time()
@@ -845,10 +861,17 @@ def main():
                                 f"During epoch {epoch}: {used / 3600:.2f} h used")
             opt.zero_grad(set_to_none=True)
             loss_of(net, batch, kings, train=True).backward()
+            if MENTOR:  # transformers need a gentle start and bounded steps
+                torch.nn.utils.clip_grad_norm_(params, 1.0)
+                if steps < 1000:
+                    for g in opt.param_groups:
+                        g["lr"] = rate(used / budget if timed else (epoch - 1) / args.epochs) * (steps + 1) / 1000
             opt.step()
+            steps += 1
+            seen += len(batch)
             if isinstance(net, (Nova, Doubletake)):
                 net.clamp_weights()  # only the integer layers; the head is float
-            else:
+            elif not MENTOR:
                 with torch.no_grad():
                     for p in net.parameters():
                         p.clamp_(-LIMIT, LIMIT)
@@ -858,6 +881,7 @@ def main():
                     torch._foreach_lerp_(ema, [p.detach() for p in params], 1 - args.ema)
         if timed:
             used += time.time() - tick
+        speed = seen / max(time.time() - start, 1e-9)
         loss = held_out_loss()
         if ema is not None:
             swap_in_ema()
@@ -878,6 +902,7 @@ def main():
         lr = opt.param_groups[0]["lr"]
         print(f"epoch {epoch}: held-out loss {loss:.5f}, lr {lr:.6f}, "
               f"{time.time() - start:.0f} s" + (f", {used / 3600:.2f} h of {args.hours} used" if timed else "")
+              + f", {speed:,.0f} positions a second"
               + (", best so far" if improved else f", no better for {stale}"), flush=True)
         if hf:
             stem = name.removesuffix(".nnue")

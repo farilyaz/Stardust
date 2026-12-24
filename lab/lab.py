@@ -152,41 +152,71 @@ class Block(nn.Module):
     def forward(self, x, pad, edges):
         n, k, d = x.shape
         q, key, v = self.qkv(self.n1(x)).view(n, k, 3, self.heads, d // self.heads).permute(2, 0, 3, 1, 4)
-        a = q @ key.transpose(-1, -2) / math.sqrt(d // self.heads)
+        mask = pad[:, None, None, :] * -1e4
         if self.graph:
-            a = a + torch.einsum("hr,nrij->nhij", self.bias, edges)
-        a = a.masked_fill(pad[:, None, None, :], -1e4).softmax(-1)
-        x = x + self.out((a @ v).transpose(1, 2).reshape(n, k, d))
+            mask = mask + torch.einsum("hr,nrij->nhij", self.bias, edges)
+        a = F.scaled_dot_product_attention(q, key, v, attn_mask=mask.to(q.dtype))
+        x = x + self.out(a.transpose(1, 2).reshape(n, k, d))
         return x + self.mlp(self.n2(x))
 
 
 class Transformer(nn.Module):
     """One token per piece. With `graph`, attention also knows who attacks whom."""
 
-    def __init__(self, dim=64, layers=2, heads=4, graph=False):
+    def __init__(self, dim=64, layers=2, heads=4, graph=False, outputs=1):
         super().__init__()
         self.dim, self.layers, self.graph = dim, layers, graph
         self.embed = nn.Embedding(769, dim, padding_idx=768)
         nn.init.normal_(self.embed.weight, std=0.1)
         self.blocks = nn.ModuleList(Block(dim, heads, graph) for _ in range(layers))
-        self.norm, self.head = nn.LayerNorm(dim), nn.Linear(dim, 1)
+        self.norm, self.head = nn.LayerNorm(dim), nn.Linear(dim, outputs)
         nn.init.zeros_(self.head.weight); nn.init.zeros_(self.head.bias)
 
     def forward(self, b):
-        pad = b.token == 768
-        edges = None
-        if self.graph:
-            g = attack_graph(b)
-            edges = torch.stack([g, g.transpose(1, 2)], 1)
-        x = self.embed(b.token)
+        return self.read(b.token, attack_graph(b) if self.graph else None).squeeze(1)
+
+    def read(self, token, g):
+        pad = token == 768
+        edges = torch.stack([g, g.transpose(1, 2)], 1) if self.graph else None
+        x = self.embed(token)
         for block in self.blocks:
             x = block(x, pad, edges)
         live = (~pad).unsqueeze(2)
-        return self.head((self.norm(x) * live).sum(1) / live.sum(1)).squeeze(1)
+        return self.head((self.norm(x) * live).sum(1) / live.sum(1))
 
     def cost(self):  # 22 pieces on an ordinary board
         k, d = 22, self.dim
         return self.layers * (k * (3 * d * d + d * d + 4 * d * d) + 2 * k * k * d)
+
+
+class Mentor(nn.Module):
+    """The transformer of MENTOR.md for the full trainer (`train_gpu.py --arch mentor`): it works out
+    who attacks whom from the raw records, and gives a score and its expected error."""
+
+    SIZES = {128: (4, 8), 256: (6, 8), 384: (8, 12)}  # width: blocks, heads
+
+    def __init__(self, dim):
+        super().__init__()
+        self.dim, self.rows, self.tables = dim, T.FEATURES * 8, None
+        self.body = Transformer(dim, *self.SIZES[dim], graph=True, outputs=2)
+
+    def zero_padding(self):  # the empty slot is masked and never trained
+        pass
+
+    def forward(self, rec, own):
+        """`own` is the piece on each square, as `decode` gives it."""
+        if self.tables is None:
+            self.tables = T.move_tables(rec.device)
+        n, bits = len(rec), own != T.FEATURES
+        slot = (bits.long().cumsum(1) - 1).clamp(0, PIECES - 1)
+        token = torch.full((n, PIECES + 1), 768, device=rec.device)
+        token.scatter_(1, torch.where(bits, slot, PIECES), torch.where(bits, own, 768))
+        who, src, dst = relation_slots(rec, self.tables, slot)
+        g = torch.zeros(n, PIECES, PIECES, device=rec.device)
+        g[who, src, dst] = 1
+        with torch.autocast("cuda", torch.bfloat16, enabled=rec.is_cuda):
+            out = self.body.read(token[:, :PIECES], g)
+        return out.float().unbind(1)
 
 
 class GraphNet(nn.Module):

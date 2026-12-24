@@ -99,6 +99,13 @@ for ((c = 0; c < CONVERTERS; c++)); do
     done ) &
 done
 
+# PREPARE=1: only the data, for runs that must all see the same shards from the start.
+if [ -n "${PREPARE:-}" ]; then
+  wait
+  log "data ready: $(ls "$WORK"/shards/*.bin 2>/dev/null | wc -l) shards, scale $SCALE"
+  exit 0
+fi
+
 # ARCH=nova (default): a Nova INIT continues it; an SDNNUE03 INIT gives only the first layer.
 # ARCH=v3: the fast SDNNUE03 network, continued in full from INIT.
 # ARCH=doubletake: the second look of DOUBLETAKE.md over INIT; FREEZE=1 leaves INIT itself untouched.

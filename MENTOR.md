@@ -63,3 +63,13 @@ So the transformers beat the wide small NNUE by about 3%, one seed, no error bar
 ## Novelty
 
 Leela Chess Zero evaluates with transformers inside a Monte Carlo tree search, and attention biased by board geometry is known (Chessformer, arXiv 2605.19091). One quick search found no engine that carries a transformer's correction through an alpha-beta subtree. That is not a literature review; do one before claiming novelty.
+
+## Full training (from 2026-12-25)
+
+The user chose to train all three architectures at once on a rented GPU, about $3 each, instead of
+waiting for the free 100-million-position run. `scripts/train-three.sh` makes the data first, then
+gives Basic, Doubletake (both looks trained together) and Mentor the same positions and hours, with
+a share of odd positions, and reports each on the same held-out positions. Mentor
+(`train_gpu.py --arch mentor`) is 128, 256 or 384 wide: the widest that still sees 600 million
+positions in its hours, measured on the machine. It is saved as plain weights; playing games with it
+still needs engine code.
