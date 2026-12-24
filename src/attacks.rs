@@ -32,18 +32,43 @@ static KING: [Bitboard; 64] =
     leaper(&[(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]);
 static PAWN: [[Bitboard; 64]; 2] = [leaper(&[(-1, 1), (1, 1)]), leaper(&[(-1, -1), (1, -1)])];
 
-const ROOK_DIRS: [(i8, i8); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
-const BISHOP_DIRS: [(i8, i8); 4] = [(1, 1), (-1, 1), (1, -1), (-1, -1)];
+/// Directions as file and rank steps. The first two of each four count squares
+/// up and the last two down, each opposite the one two places before.
+const DIRS: [(i8, i8); 8] = [(1, 0), (0, 1), (-1, 0), (0, -1), (1, 1), (-1, 1), (-1, -1), (1, -1)];
+/// The first direction of the rook and of the bishop, which have four each.
+const ROOK_DIRS: usize = 0;
+const BISHOP_DIRS: usize = 4;
 
-const fn slow_slider(sq: usize, occ: Bitboard, dirs: &[(i8, i8); 4]) -> Bitboard {
-    let mut out = 0;
-    let mut d = 0;
-    while d < 4 {
-        let mut bb = step(1 << sq, dirs[d].0, dirs[d].1);
+/// Everything on an empty board from a square in one direction.
+const RAYS: [[Bitboard; 64]; 8] = {
+    let mut rays = [[0; 64]; 8];
+    let mut i = 0;
+    while i < 8 * 64 {
+        let (df, dr) = DIRS[i / 64];
+        let mut bb = step(1 << (i % 64), df, dr);
         while bb != 0 {
-            out |= bb;
-            bb = if bb & occ != 0 { 0 } else { step(bb, dirs[d].0, dirs[d].1) };
+            rays[i / 64][i % 64] |= bb;
+            bb = step(bb, df, dr);
         }
+        i += 1;
+    }
+    rays
+};
+
+/// What a slider on `sq` reaches: each ray as far as the first blocker.
+const fn slider(sq: usize, occ: Bitboard, dirs: usize) -> Bitboard {
+    let mut out = 0;
+    let mut d = dirs;
+    while d < dirs + 4 {
+        let ray = RAYS[d][sq];
+        let hit = ray & occ;
+        out |= if hit == 0 {
+            ray
+        } else if d % 4 < 2 {
+            ray ^ RAYS[d][hit.trailing_zeros() as usize]
+        } else {
+            ray ^ RAYS[d][63 - hit.leading_zeros() as usize]
+        };
         d += 1;
     }
     out
@@ -193,10 +218,7 @@ const BISHOP_MAGICS: [u64; 64] = [
 ];
 
 /// One attack table for all rook or all bishop squares, and where to look in it.
-const fn sliders<const N: usize>(
-    magics: &[u64; 64],
-    dirs: &[(i8, i8); 4],
-) -> ([Magic; 64], [Bitboard; N]) {
+const fn sliders<const N: usize>(magics: &[u64; 64], dirs: usize) -> ([Magic; 64], [Bitboard; N]) {
     const FILES_AH: u64 = 0x8181_8181_8181_8181;
     const RANKS_18: u64 = 0xFF00_0000_0000_00FF;
     let mut squares = [Magic { mask: 0, magic: 0, shift: 0, offset: 0 }; 64];
@@ -206,13 +228,13 @@ const fn sliders<const N: usize>(
         let file = 0x0101_0101_0101_0101u64 << (sq % 8);
         let rank = 0xFFu64 << (sq / 8 * 8);
         let edges = (FILES_AH & !file) | (RANKS_18 & !rank);
-        let mask = slow_slider(sq, 0, dirs) & !edges;
+        let mask = slider(sq, 0, dirs) & !edges;
         let (magic, shift) = (magics[sq], 64 - mask.count_ones());
         squares[sq] = Magic { mask, magic, shift, offset: offset as u32 };
         let mut blockers = 0u64;
         loop {
             let slot = offset + (blockers.wrapping_mul(magic) >> shift) as usize;
-            let reach = slow_slider(sq, blockers, dirs);
+            let reach = slider(sq, blockers, dirs);
             // Attacks are never empty, so 0 marks an unused slot.
             assert!(attacks[slot] == 0 || attacks[slot] == reach);
             attacks[slot] = reach;
@@ -229,33 +251,32 @@ const fn sliders<const N: usize>(
 
 // Worked out by the compiler, so a lookup has nothing to check first.
 #[allow(long_running_const_eval)]
-static ROOK: ([Magic; 64], [Bitboard; 102_400]) = sliders(&ROOK_MAGICS, &ROOK_DIRS);
+static ROOK: ([Magic; 64], [Bitboard; 102_400]) = sliders(&ROOK_MAGICS, ROOK_DIRS);
 #[allow(long_running_const_eval)]
-static BISHOP: ([Magic; 64], [Bitboard; 5_248]) = sliders(&BISHOP_MAGICS, &BISHOP_DIRS);
+static BISHOP: ([Magic; 64], [Bitboard; 5_248]) = sliders(&BISHOP_MAGICS, BISHOP_DIRS);
 
 /// For every two aligned squares: the squares strictly between them, or the whole line.
 const fn aligned(whole: bool) -> [[Bitboard; 64]; 64] {
     let mut table = [[0; 64]; 64];
     let mut i = 0;
-    while i < 2 * 64 * 64 {
-        let (dirs, a, b) =
-            (if i % 2 == 0 { &ROOK_DIRS } else { &BISHOP_DIRS }, i / 128, i / 2 % 64);
-        let (from_a, one, two) = (slow_slider(a, 0, dirs), 1u64 << a, 1u64 << b);
-        if from_a & two != 0 {
+    while i < 8 * 64 {
+        let (d, a) = (i / 64, i % 64);
+        let mut left = RAYS[d][a];
+        while left != 0 {
+            let b = left.trailing_zeros() as usize;
             table[a][b] = if whole {
-                (from_a & slow_slider(b, 0, dirs)) | one | two
+                RAYS[d][a] | RAYS[d ^ 2][a] | 1 << a
             } else {
-                slow_slider(a, two, dirs) & slow_slider(b, one, dirs)
+                RAYS[d][a] & RAYS[d ^ 2][b]
             };
+            left &= left - 1;
         }
         i += 1;
     }
     table
 }
 
-#[allow(long_running_const_eval)]
 static BETWEEN: [[Bitboard; 64]; 64] = aligned(false);
-#[allow(long_running_const_eval)]
 static LINE: [[Bitboard; 64]; 64] = aligned(true);
 
 pub fn knight(sq: Square) -> Bitboard {
@@ -303,14 +324,44 @@ pub fn line(a: Square, b: Square) -> Bitboard {
 mod tests {
     use super::*;
 
+    /// One step at a time: slow, and too simple to be wrong.
+    fn walk(sq: Square, occ: Bitboard, dirs: usize) -> Bitboard {
+        let mut out = 0;
+        for (df, dr) in &DIRS[dirs..dirs + 4] {
+            let mut bb = sq.bb();
+            loop {
+                bb = step(bb, *df, *dr);
+                out |= bb;
+                if bb == 0 || bb & occ != 0 {
+                    break;
+                }
+            }
+        }
+        out
+    }
+
     #[test]
     fn magics_match_ray_walk() {
         let mut rng = Rng(7);
         for _ in 0..20_000 {
             let sq = Square(rng.below(64) as u8);
             let occ = rng.next() & rng.next();
-            assert_eq!(rook(sq, occ), slow_slider(sq.idx(), occ, &ROOK_DIRS));
-            assert_eq!(bishop(sq, occ), slow_slider(sq.idx(), occ, &BISHOP_DIRS));
+            assert_eq!(rook(sq, occ), walk(sq, occ, ROOK_DIRS));
+            assert_eq!(bishop(sq, occ), walk(sq, occ, BISHOP_DIRS));
+        }
+    }
+
+    #[test]
+    fn lines_match_ray_walk() {
+        for (a, b) in (0..64 * 64).map(|i| (Square((i / 64) as u8), Square((i % 64) as u8))) {
+            let (mut inside, mut whole) = (0, 0);
+            for dirs in [ROOK_DIRS, BISHOP_DIRS] {
+                if a != b && walk(a, 0, dirs) & b.bb() != 0 {
+                    inside = walk(a, b.bb(), dirs) & walk(b, a.bb(), dirs);
+                    whole = (walk(a, 0, dirs) & walk(b, 0, dirs)) | a.bb() | b.bb();
+                }
+            }
+            assert_eq!((between(a, b), line(a, b)), (inside, whole));
         }
     }
 }
