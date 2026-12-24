@@ -198,12 +198,12 @@ subprocess.run("git clone -q --depth 1 -b lab https://github.com/farilyaz/Stardu
 data = max(glob.glob("/kaggle/input/**/*.bin", recursive=True), key=os.path.getsize)
 subprocess.run(f"head -c 64000000 {data} > /tmp/o/a.bin; tail -c 6400000 {data} > /tmp/o/odd", shell=True)
 ONLY = "ALL"
-for name, opts in [("mentor256", "--arch mentor --hidden 256 --batch 8192 --lr 0.001"), ("mentor128", "--arch mentor --hidden 128 --batch 8192 --lr 0.001"),
+for name, opts in [("mentor256", "--arch mentor --hidden 256 --batch 4096 --lr 0.001"), ("mentor128", "--arch mentor --hidden 128 --batch 8192 --lr 0.001"),
                    ("doubletake", "--arch doubletake --hidden 1024 --init nets/doubletake.nnue --lr 0.0005"),
                    ("basic", "--hidden 1024 --init nets/stardust.nnue --lr 0.0005")]:
     if ONLY != "ALL" and ONLY not in name:
         continue
-    r = subprocess.run(f"timeout 150 python3 kaggle/train_gpu.py --watch /tmp/o/a.bin --epoch-positions 600000 --patience 1000 --extra /tmp/o/odd --extra-share 0.1 --hours 0.008 --out /tmp/o/{name} {opts}", shell=True, cwd="/tmp/sd", capture_output=True, text=True)
+    r = subprocess.run(f"timeout 150 python3 kaggle/train_gpu.py --watch /tmp/o/a.bin --epoch-positions 200000 --patience 1000 --extra /tmp/o/odd --extra-share 0.1 --hours 0.008 --out /tmp/o/{name} {opts}", shell=True, cwd="/tmp/sd", capture_output=True, text=True)
     print("==", name, "exit", r.returncode, "\\n".join((r.stdout + r.stderr).splitlines()[-4:]), flush=True)
 """.replace('ONLY = "ALL"', f'ONLY = "{sys.argv[2] if len(sys.argv) > 2 else "ALL"}"')
     push("stardust-gpu-check", "stardust-gpu-check",

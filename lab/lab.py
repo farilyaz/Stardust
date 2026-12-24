@@ -198,6 +198,7 @@ class Mentor(nn.Module):
     def __init__(self, dim):
         super().__init__()
         self.dim, self.rows, self.tables = dim, T.FEATURES * 8, None
+        self.half = torch.cuda.is_available() and torch.cuda.is_bf16_supported(including_emulation=False)
         self.body = Transformer(dim, *self.SIZES[dim], graph=True, outputs=2)
 
     def zero_padding(self):  # the empty slot is masked and never trained
@@ -214,7 +215,7 @@ class Mentor(nn.Module):
         who, src, dst = relation_slots(rec, self.tables, slot)
         g = torch.zeros(n, PIECES, PIECES, device=rec.device)
         g[who, src, dst] = 1
-        with torch.autocast("cuda", torch.bfloat16, enabled=rec.is_cuda):
+        with torch.autocast("cuda", torch.bfloat16, enabled=self.half and rec.is_cuda):
             out = self.body.read(token[:, :PIECES], g)
         return out.float().unbind(1)
 

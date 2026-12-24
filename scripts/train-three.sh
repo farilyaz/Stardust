@@ -64,8 +64,9 @@ train() { # name, trainer options
   python3 kaggle/train_gpu.py --watch "$WORK/shards/*.bin" --epoch-positions "$EPOCH" --patience 1000 \
     ${extra[@]+"${extra[@]}"} --out "$WORK/out/$name" "$@" >> "$WORK/out/$name.log" 2>&1
 }
-# The transformer's batch and rate are its own; the other two share theirs.
-mentor() { echo --arch mentor --hidden "$1" --batch "${MENTOR_BATCH:-$(($1 > 256 ? 4096 : 8192))}" --lr "${MENTOR_LR:-0.001}"; }
+# The transformer's batch and rate are its own, about 8 GB of GPU memory at any width;
+# the other two share theirs.
+mentor() { echo --arch mentor --hidden "$1" --batch "${MENTOR_BATCH:-$((1048576 / $1))}" --lr "${MENTOR_LR:-0.001}"; }
 
 case " $RUNS " in *" mentor "*)
   [ -e "$WORK/mentor-width" ] && MENTOR=$(cat "$WORK/mentor-width")
