@@ -1,6 +1,7 @@
 //! Stardust chess engine.
 pub mod arena;
 pub mod attacks;
+pub mod blame;
 pub mod board;
 pub mod clock;
 pub mod eval;

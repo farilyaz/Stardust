@@ -23,6 +23,8 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       --syzygy (tablebase folder: ends games early)
   score-games         score fen|result lines from standard input with Stardust's search:
                       --out --nodes --threads --net (quiet positions, binary)
+  blame               the position each search took its score from, for fen|score lines from
+                      standard input: --out --nodes --threads --net
   convert             text positions to binary: --data (- for standard input) --out
   worth-eval          search-worthiness probability of --fen with --worth (version 4: --depth --margin --uncertainty)
   depth-check         nodes and time to --depth with and without --worth, and agreement with a
@@ -132,6 +134,13 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         "gen-positions" => {
             selfplay::generate_positions(&data("positions.txt")?).map_err(|e| e.to_string())
         }
+        "blame" => stardust::blame::run(
+            &o.text("out", "blame.txt"),
+            o.get("nodes", 5000)?,
+            threads,
+            &o.evaluator("net")?,
+        )
+        .map_err(|e| e.to_string()),
         "score-games" => selfplay::score_games(&data("scored.bin")?).map_err(|e| e.to_string()),
         "convert" => {
             train::convert(&o.text("data", "positions.txt"), &o.text("out", "positions.bin"))
