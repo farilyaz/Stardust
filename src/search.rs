@@ -1119,7 +1119,9 @@ impl Searcher {
                 }
             }
             let last_was_null = ply > 0 && self.killers[ply][0] == NULL_MARK;
+            // Only where the parent expects a cutoff: elsewhere it rarely comes.
             if depth >= 3
+                && cut_node
                 && eval.score >= beta
                 && !last_was_null
                 && ply > 0
