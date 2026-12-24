@@ -1174,7 +1174,7 @@ impl Searcher {
             let mut picker =
                 Picker::new(&noisy, |m| self.order(board, m, tt_move, &killers, &quiets));
             while let Some(m) = picker.next(board) {
-                if !board.see_ge(m, probcut - eval.score) {
+                if !board.see_ge(m, ((probcut - eval.score) as f32 / SCALE) as i32) {
                     continue;
                 }
                 self.prefetch(board.hash_after(m));
@@ -1545,7 +1545,7 @@ impl Searcher {
         // rises, so moves that fail this now need no closer look.
         let ahead = stand + self.pruning.delta();
         let hopeless = |m: Move, alpha: i32| {
-            let gain = [100, 320, 330, 500, 950, 0][board.kind_at(m.to()).map_or(0, |k| k.idx())];
+            let gain = GAIN[board.kind_at(m.to()).map_or(0, |k| k.idx())];
             !in_check && m.promotion().is_none() && ahead + gain <= alpha
         };
         picker.retain(|m| !hopeless(m, alpha));
@@ -1618,6 +1618,10 @@ fn pawn_slot(board: &Board) -> usize {
         ^ pawns(Color::Black).wrapping_mul(0xC2B2_AE3D_27D4_EB4F).rotate_left(32);
     ((h ^ h >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 50) as usize
 }
+
+/// What winning each kind of piece adds to the network's score, whose units are
+/// `SCALE` times those of the exchange values.
+const GAIN: [i32; 6] = [60, 192, 198, 300, 570, 0];
 
 /// Stored in the killer slot of a node reached by a null move. From == to, so
 /// it can never equal a legal move.
