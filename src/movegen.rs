@@ -22,7 +22,8 @@ impl Board {
         found.or_else(|| moves.iter().find(|m| m.is_castle() && m.uci(true) == s)).copied()
     }
 
-    fn generate(&self, list: &mut MoveList, noisy: bool) {
+    /// Adds the legal moves to `list`, or only captures and promotions if `noisy`.
+    pub fn generate(&self, list: &mut MoveList, noisy: bool) {
         let (us, them) = (self.stm, !self.stm);
         let (ours, theirs, occ) = (self.color(us), self.color(them), self.occ());
         let ksq = self.king(us);

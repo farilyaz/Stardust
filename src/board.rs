@@ -389,6 +389,24 @@ impl Board {
         self.checkers = self.find_checkers();
     }
 
+    /// The hash after `m`, to load its table entry before the move is made. Castling,
+    /// en passant and lost castling rights are left out: rare, and a wrong guess is harmless.
+    #[inline]
+    pub fn hash_after(&self, m: Move) -> u64 {
+        let (us, them) = (self.stm.idx(), (!self.stm).idx());
+        let (from, to) = (m.from().idx(), m.to().idx());
+        let kind = self.kind_at(m.from()).map_or(0, |k| k.idx());
+        let lands = m.promotion().map_or(kind, |k| k.idx());
+        let mut h = self.hash ^ KEYS.side ^ KEYS.piece[us][kind][from] ^ KEYS.piece[us][lands][to];
+        if let Some(victim) = self.kind_at(m.to()) {
+            h ^= KEYS.piece[them][victim.idx()][to];
+        }
+        if let Some(e) = self.ep {
+            h ^= KEYS.ep[e.file() as usize];
+        }
+        h
+    }
+
     pub fn check_info(&self) -> CheckInfo {
         let (us, king, occ) = (self.stm, self.king(!self.stm), self.occ());
         let (rook, bishop) = (attacks::rook(king, occ), attacks::bishop(king, occ));

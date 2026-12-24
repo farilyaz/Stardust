@@ -1,5 +1,6 @@
 //! Basic chess types shared by the whole engine.
 use std::fmt;
+use std::mem::MaybeUninit;
 
 pub type Bitboard = u64;
 
@@ -152,21 +153,24 @@ impl Move {
 }
 
 /// Fixed-size move list; no legal chess position exceeds 218 moves.
+/// Only the first `len` are ever written or read: blanking the rest of the list
+/// at every node would cost more than filling it.
 #[derive(Clone, Copy)]
 pub struct MoveList {
-    moves: [Move; 256],
+    moves: [MaybeUninit<Move>; 256],
     len: usize,
 }
 
 impl Default for MoveList {
+    #[inline(always)]
     fn default() -> Self {
-        MoveList { moves: [Move::NONE; 256], len: 0 }
+        MoveList { moves: [MaybeUninit::uninit(); 256], len: 0 }
     }
 }
 
 impl MoveList {
     pub fn push(&mut self, m: Move) {
-        self.moves[self.len] = m;
+        self.moves[self.len].write(m);
         self.len += 1;
     }
 }
@@ -174,13 +178,15 @@ impl MoveList {
 impl std::ops::Deref for MoveList {
     type Target = [Move];
     fn deref(&self) -> &[Move] {
-        &self.moves[..self.len]
+        // SAFETY: `push` wrote the first `len`.
+        unsafe { self.moves[..self.len].assume_init_ref() }
     }
 }
 
 impl std::ops::DerefMut for MoveList {
     fn deref_mut(&mut self) -> &mut [Move] {
-        &mut self.moves[..self.len]
+        // SAFETY: `push` wrote the first `len`.
+        unsafe { self.moves[..self.len].assume_init_mut() }
     }
 }
 

@@ -6,6 +6,7 @@ use crate::nnue::{Accumulator, RefreshCache};
 use crate::pruning::{Context, Pruning, SCALE};
 use crate::tt::{Bound, Table};
 use crate::types::*;
+use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -764,12 +765,18 @@ impl Searcher {
         w.verdict(&self.acc[ply], board)
     }
 
+    /// Starts loading what the search will ask first about the position with this hash.
+    #[inline]
+    fn prefetch(&self, hash: u64) {
+        self.tt.prefetch(hash);
+        crate::tt::prefetch(&self.eval_cache[hash as usize & (EVAL_CACHE - 1)]);
+    }
+
     fn enter(&mut self, new: &Board, ply: usize) {
         self.nodes += 1;
         self.keys.push(new.hash);
         self.line[ply + 1] = *new;
         self.ready[ply + 1] = false;
-        crate::tt::prefetch(&self.eval_cache[new.hash as usize & (EVAL_CACHE - 1)]);
         self.worth_ready[ply + 1] = false;
     }
 
@@ -1134,6 +1141,7 @@ impl Searcher {
                     + ((eval.score - beta) / (SCALE * 200.0) as i32).min(3);
                 let mut next = *board;
                 next.make_null();
+                self.prefetch(next.hash);
                 self.places[ply] = NO_PLACE;
                 self.enter(&next, ply);
                 let saved = std::mem::replace(&mut self.killers[ply + 1][0], NULL_MARK);
@@ -1169,9 +1177,9 @@ impl Searcher {
                 if !board.see_ge(m, probcut - eval.score) {
                     continue;
                 }
+                self.prefetch(board.hash_after(m));
                 let mut next = *board;
                 next.make_move(m);
-                self.tt.prefetch(next.hash);
                 self.places[ply] = Self::place(board, m);
                 self.enter(&next, ply);
                 let mut s = -self.quiesce(&next, -probcut, -probcut + 1, ply + 1);
@@ -1205,14 +1213,6 @@ impl Searcher {
         let (mut tried_captures, mut n_captures) = ([Move::NONE; 32], 0);
         let mut index = 0;
         let mut checks = None;
-        // What the pruning rules allow here, the same for every move.
-        let (skips_quiets, uses_history) =
-            (self.pruning.reaches(depth, 2), self.pruning.reaches(depth, 3));
-        let move_count = self.pruning.move_count(depth, improving);
-        let futile =
-            !pv_node && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha;
-        let history_limit = self.pruning.history(depth);
-        let exchange = [false, true].map(|quiet| self.pruning.exchange(depth, quiet));
 
         while let Some(m) = picker.next(board) {
             if m == excluded || (ply == 0 && self.root_skip.contains(&m)) {
@@ -1227,7 +1227,12 @@ impl Searcher {
                 && self.worth_mode != 6
                 && !board.gives_check(m, checks.get_or_insert_with(|| board.check_info()))
             {
-                if quiet && skips_quiets && (index as i32 > move_count || futile) {
+                if quiet
+                    && self.pruning.reaches(depth, 2)
+                    && (index as i32 > self.pruning.move_count(depth, improving)
+                        || !pv_node
+                            && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha)
+                {
                     // Neither reason goes away, so every quiet move left goes at once,
                     // except those that give check.
                     if let Some(info) = &checks {
@@ -1235,21 +1240,22 @@ impl Searcher {
                     }
                     continue;
                 }
-                if quiet && uses_history {
+                if quiet && self.pruning.reaches(depth, 3) {
                     let h = self.quiet_history(board, m, ply);
-                    if h < history_limit {
+                    if h < self.pruning.history(depth) {
                         continue;
                     }
                     history = Some(h);
                 }
-                if depth <= 6 && !board.see_ge(m, exchange[quiet as usize]) {
+                let limit = self.pruning.exchange(depth, quiet);
+                if depth <= 6 && !board.see_ge(m, limit) {
                     continue;
                 }
             }
 
+            self.prefetch(board.hash_after(m));
             let mut next = *board;
             next.make_move(m);
-            self.tt.prefetch(next.hash);
             let gives_check = next.in_check();
 
             // The move pruner (modes 5 and 6): the model looks at the position
@@ -1528,7 +1534,8 @@ impl Searcher {
             }
             alpha = alpha.max(best);
         }
-        let moves = if in_check { board.legal_moves() } else { board.noisy_moves() };
+        let mut moves = MoveList::default();
+        board.generate(&mut moves, !in_check);
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let killers = [Move::NONE; 2];
         let quiets = self.quiet_tables(board, ply);
@@ -1557,9 +1564,9 @@ impl Searcher {
                     continue;
                 }
             }
+            self.prefetch(board.hash_after(m));
             let mut next = *board;
             next.make_move(m);
-            self.tt.prefetch(next.hash);
             self.places[ply] = Self::place(board, m);
             self.enter(&next, ply);
             let s = -self.quiesce(&next, -beta, -alpha, ply + 1);
@@ -1620,7 +1627,9 @@ struct Picker<'a> {
     moves: &'a [Move],
     /// Each move's score, then its place in the list counted down, in one number:
     /// a plain maximum finds the first of the best. `GONE` once handed out.
-    keys: [i32; 256],
+    /// Only the first `len` are filled: the moves, and `GONE` up to a multiple of eight.
+    keys: [MaybeUninit<i32>; 256],
+    len: usize,
     /// Whether the last move returned is a capture that loses material.
     losing: bool,
 }
@@ -1628,17 +1637,26 @@ struct Picker<'a> {
 const GONE: i32 = i32::MIN;
 
 impl<'a> Picker<'a> {
+    #[inline(always)]
     fn new(moves: &'a [Move], score: impl Fn(Move) -> i32) -> Self {
-        let mut keys = [GONE; 256];
-        for (i, (key, &m)) in keys.iter_mut().zip(moves).enumerate() {
-            *key = score(m) << 8 | (255 - i as i32);
+        let len = moves.len().next_multiple_of(8);
+        let mut picker = Picker { moves, keys: [MaybeUninit::uninit(); 256], len, losing: false };
+        for (i, key) in picker.keys[..len].iter_mut().enumerate() {
+            key.write(moves.get(i).map_or(GONE, |&m| score(m) << 8 | (255 - i as i32)));
         }
-        Picker { moves, keys, losing: false }
+        picker
+    }
+
+    #[inline(always)]
+    fn keys(&mut self) -> &mut [i32] {
+        // SAFETY: `new` wrote the first `len`.
+        unsafe { self.keys[..self.len].assume_init_mut() }
     }
 
     /// Drops the moves left that `keep` turns down.
     fn retain(&mut self, keep: impl Fn(Move) -> bool) {
-        for (key, &m) in self.keys.iter_mut().zip(self.moves) {
+        let moves = self.moves;
+        for (key, &m) in self.keys().iter_mut().zip(moves) {
             if *key != GONE && !keep(m) {
                 *key = GONE;
             }
@@ -1646,9 +1664,8 @@ impl<'a> Picker<'a> {
     }
 
     fn next(&mut self, board: &Board) -> Option<Move> {
-        let len = self.moves.len().next_multiple_of(8);
         loop {
-            let top = self.keys[..len].iter().fold(GONE, |a, &b| a.max(b));
+            let top = self.keys().iter().fold(GONE, |a, &b| a.max(b));
             if top == GONE {
                 return None;
             }
@@ -1657,10 +1674,10 @@ impl<'a> Picker<'a> {
             // Most captures are never reached, so the exchange is worked out here.
             let unchecked = (GOOD_CAPTURE / 2..2 * GOOD_CAPTURE).contains(&score);
             if unchecked && !board.see_ge(m, 0) {
-                self.keys[i] -= (2 * GOOD_CAPTURE) << 8;
+                self.keys()[i] -= (2 * GOOD_CAPTURE) << 8;
                 continue;
             }
-            self.keys[i] = GONE;
+            self.keys()[i] = GONE;
             self.losing = score < -GOOD_CAPTURE / 2;
             return Some(m);
         }
