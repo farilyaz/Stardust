@@ -1227,28 +1227,53 @@ impl Searcher {
                 && self.worth_mode != 6
                 && !board.gives_check(m, checks.get_or_insert_with(|| board.check_info()))
             {
-                if quiet
-                    && self.pruning.reaches(depth, 2)
-                    && (index as i32 > self.pruning.move_count(depth, improving)
-                        || !pv_node
-                            && eval.score + self.pruning.futility(depth, eval.uncertainty) <= alpha)
-                {
-                    // Neither reason goes away, so every quiet move left goes at once,
+                // At any depth: the count grows with the square of the depth.
+                if quiet && index as i32 > self.pruning.move_count(depth, improving) {
+                    // The reason does not go away, so every quiet move left goes at once,
                     // except those that give check.
                     if let Some(info) = &checks {
                         picker.retain(|m| !m.is_quiet() || board.gives_check(m, info));
                     }
                     continue;
                 }
-                if quiet && self.pruning.reaches(depth, 3) {
+                // A quiet move is judged at the depth it would really be searched to,
+                // after its reduction, so late moves high in the tree can go too.
+                let mut judged = depth;
+                if quiet {
                     let h = self.quiet_history(board, m, ply);
-                    if h < self.pruning.history(depth) {
+                    history = Some(h);
+                    if depth >= 3 && index >= 2 {
+                        let ctx = Context {
+                            depth,
+                            index,
+                            pv: pv_node,
+                            cut_node,
+                            improving,
+                            quiet,
+                            gives_check: false,
+                            in_check,
+                            killer: killers.contains(&m),
+                            tt_move: !tt_move.is_none(),
+                            tt_capture: tt_move.is_capture(),
+                            good_see: true,
+                            history: h,
+                            margin: eval.score - alpha,
+                            uncertainty: eval.uncertainty,
+                        };
+                        judged = (depth - self.pruning.reduction(&ctx).max(0)).max(1);
+                    }
+                    if !pv_node
+                        && self.pruning.reaches(judged, 2)
+                        && eval.score + self.pruning.futility(judged, eval.uncertainty) <= alpha
+                    {
                         continue;
                     }
-                    history = Some(h);
+                    if self.pruning.reaches(judged, 3) && h < self.pruning.history(judged) {
+                        continue;
+                    }
                 }
-                let limit = self.pruning.exchange(depth, quiet);
-                if depth <= 6 && !board.see_ge(m, limit) {
+                let limit = self.pruning.exchange(judged, quiet);
+                if judged <= 6 && !board.see_ge(m, limit) {
                     continue;
                 }
             }
