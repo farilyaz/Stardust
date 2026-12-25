@@ -43,5 +43,5 @@ want "STOPPED: the check of mentor failed"; want "STOP CALLED"
 place shorter  # little money left: the hours shrink, equally
 echo 600 > "$WORK/minutes"
 PRICE=1 HOURS=6 MAX_DOLLARS=10.56 RUNS="basic doubletake" bash "$src/scripts/train-three.sh"
-want "0.03 h for each training"
+want "0\.0[1-3] h for each training"  # by how many minutes the checks took
 echo "ALL GUARD TESTS PASSED"
