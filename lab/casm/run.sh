@@ -11,9 +11,9 @@ for cc in gcc clang; do command -v $cc >/dev/null && $cc -O3 -march=native -flto
 for i in 1 2 3; do for cc in gcc clang; do [ -x $W/perft-$cc ] && echo "$cc $($W/perft-$cc)"; done; $BIN; done
 cd ../..
 for ref in "$@"; do
-  # REF:wide also lets the compiler use 512-bit registers in ordinary loops.
-  case $ref in *:wide) export RUSTFLAGS="-C target-cpu=native -C target-feature=-prefer-256-bit" ;; *) export RUSTFLAGS="-C target-cpu=native" ;; esac
-  git worktree add -f -q $W/$ref ${ref%:wide} && (cd $W/$ref && cargo test --release -q --lib nnue 2>&1 | grep "test result"; cargo build --release -q --bin stardust && cp target/release/stardust $W/engine-$ref && $W/engine-$ref bench | tail -1)
+  # REF_wide also lets the compiler use 512-bit registers in ordinary loops.
+  case $ref in *_wide) export RUSTFLAGS="-C target-cpu=native -C target-feature=-prefer-256-bit" ;; *) export RUSTFLAGS="-C target-cpu=native" ;; esac
+  git worktree add -f -q $W/$ref ${ref%_wide} && (cd $W/$ref && cargo test --release -q --lib nnue 2>&1 | grep "test result"; cargo build --release -q --bin stardust && cp target/release/stardust $W/engine-$ref && $W/engine-$ref bench | tail -1)
 done
 FEN="r1bq1rk1/pp2bppp/2n1pn2/3p4/2PP4/2N2N2/PP2BPPP/R1BQ1RK1 w - - 0 9"
 for hash in 16 256; do for i in $(seq ${ROUNDS:-9}); do for ref in "$@"; do
