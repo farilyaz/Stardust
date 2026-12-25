@@ -116,6 +116,8 @@ pub struct Network {
     pub feature_weights: Aligned,
     pub feature_biases: Vec<i16>,
     pub output_weights: Aligned,
+    /// The same as bytes (all are within 127) for `bytes::sums`; empty without it.
+    pub output_bytes: Vec<i8>,
     pub output_biases: Vec<i32>,
     /// Nova's deep head; `None` for the single output layer.
     pub head: Option<Box<Head>>,
@@ -279,6 +281,7 @@ impl Network {
             kings,
             feature_weights: feature_weights.into(),
             feature_biases,
+            output_bytes: as_bytes(&output_weights),
             output_weights: output_weights.into(),
             output_biases,
             head: None,
@@ -343,6 +346,7 @@ impl Network {
             feature_weights: feature_weights.into(),
             feature_biases,
             output_weights: Aligned::default(),
+            output_bytes: Vec::new(),
             output_biases: Vec::new(),
             head: Some(Box::new(Head::new(w2, b2, w3, b3, w4, b4))),
         })
@@ -549,6 +553,14 @@ impl Network {
         }
         let (h, b) = (self.hidden, bucket(board));
         let mut sum = 0i64;
+        #[cfg(target_arch = "aarch64")]
+        if self.output_bytes.len() == self.output_weights.len() {
+            for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
+                let values = &acc.0[view.idx() * h..][..h];
+                sum += bytes::sums(values, [self.output_row(b * 2, i)])[0];
+            }
+            return self.output(sum, b * 2).clamp(-MAX_EVAL, MAX_EVAL);
+        }
         for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
             let values = &acc.0[view.idx() * h..][..h];
             let weights = &self.output_weights[((b * 2) * 2 + i) * h..][..h];
@@ -569,9 +581,25 @@ impl Network {
         (x * SCALE as i64 / (QA * QB) as i64) as i32
     }
 
+    /// Output `o`'s weights for the side to move's values (0) or the other's (1).
+    #[cfg(target_arch = "aarch64")]
+    fn output_row(&self, o: usize, side: usize) -> &[i8] {
+        &self.output_bytes[(o * 2 + side) * self.hidden..][..self.hidden]
+    }
+
     fn output_sums(&self, acc: &Accumulator, board: &Board) -> [i64; 2] {
         let (h, b) = (self.hidden, bucket(board));
         let mut sums = [0i64; 2];
+        #[cfg(target_arch = "aarch64")]
+        if self.output_bytes.len() == self.output_weights.len() {
+            for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
+                let values = &acc.0[view.idx() * h..][..h];
+                let rows = [self.output_row(b * 2, i), self.output_row(b * 2 + 1, i)];
+                let s = bytes::sums(values, rows);
+                sums = [sums[0] + s[0], sums[1] + s[1]];
+            }
+            return sums;
+        }
         for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
             let values = &acc.0[view.idx() * h..][..h];
             let w0 = &self.output_weights[((b * 2) * 2 + i) * h..][..h];
@@ -665,6 +693,73 @@ fn run_sums<const N: usize, const K: usize>(v: &[i16; N], w: [&[i16; N]; K]) -> 
         }
     }
     s
+}
+
+/// The output weights as bytes if this processor can use them so, else nothing.
+pub fn as_bytes(weights: &[i16]) -> Vec<i8> {
+    #[cfg(target_arch = "aarch64")]
+    let usable = std::arch::is_aarch64_feature_detected!("i8mm");
+    #[cfg(not(target_arch = "aarch64"))]
+    let usable = false;
+    if !usable || weights.iter().any(|w| w.abs() > 127) {
+        return Vec::new();
+    }
+    weights.iter().map(|&w| w as i8).collect()
+}
+
+/// `run_sums` over whole rows with ARM's sums of byte products, sixteen values at a time
+/// (Apple M2 and later). A squared value has two bytes: the high and the low ones are
+/// summed apart and put together at the end, so the result is exact.
+#[cfg(target_arch = "aarch64")]
+mod bytes {
+    use std::arch::aarch64::*;
+
+    /// `sum + x[0..4] * w[0..4] + ...`, for unsigned x and signed w.
+    #[inline(always)]
+    unsafe fn dot(mut sum: int32x4_t, x: uint8x16_t, w: int8x16_t) -> int32x4_t {
+        // SAFETY: only reached when `as_bytes` found the instruction, which touches only registers.
+        unsafe {
+            std::arch::asm!(".arch_extension i8mm", "usdot {0:v}.4s, {1:v}.16b, {2:v}.16b",
+                inout(vreg) sum, in(vreg) x, in(vreg) w, options(pure, nomem, nostack));
+        }
+        sum
+    }
+
+    #[inline]
+    pub fn sums<const K: usize>(v: &[i16], w: [&[i8]; K]) -> [i64; K] {
+        assert!(v.len() <= 4096 && w.iter().all(|w| w.len() == v.len()));
+        let whole = v.len() / 32 * 32;
+        // SAFETY: NEON is always present, and every load is of 16 values below `whole`.
+        // A lane adds at most 4096 / 8 * 2 products of 255 * 127, far below 2^31.
+        let mut out = unsafe {
+            let zero = vdupq_n_s32(0);
+            let mut sums = [[[zero; 2]; 2]; K];
+            for i in (0..whole).step_by(32) {
+                for part in 0..2 {
+                    let at = i + 16 * part;
+                    let (a, b) = (vld1q_s16(v.as_ptr().add(at)), vld1q_s16(v.as_ptr().add(at + 8)));
+                    // Narrowing to unsigned bytes also clamps to 0..=255.
+                    let x = vqmovun_high_s16(vqmovun_s16(a), b);
+                    let low = vreinterpretq_u8_u16(vmull_u8(vget_low_u8(x), vget_low_u8(x)));
+                    let high = vreinterpretq_u8_u16(vmull_high_u8(x, x));
+                    let (low, high) = (vuzp1q_u8(low, high), vuzp2q_u8(low, high));
+                    for (s, w) in sums.iter_mut().zip(w) {
+                        let w = vld1q_s8(w.as_ptr().add(at));
+                        s[part] = [dot(s[part][0], low, w), dot(s[part][1], high, w)];
+                    }
+                }
+            }
+            sums.map(|[a, b]| {
+                let all = |k: usize| vaddvq_s32(a[k]) as i64 + vaddvq_s32(b[k]) as i64;
+                all(0) + 256 * all(1)
+            })
+        };
+        for i in whole..v.len() {
+            let x = v[i].clamp(0, 255) as i64;
+            out.iter_mut().zip(w).for_each(|(s, w)| *s += x * x * w[i] as i64);
+        }
+        out
+    }
 }
 
 /// The same with x86's multiply-and-add-pairs instruction, which the compiler does not
@@ -788,14 +883,37 @@ pub(crate) mod tests {
         let mut v = |n: usize, m: usize| -> Vec<i16> {
             (0..n).map(|_| rng.below(2 * m) as i16 - m as i16).collect()
         };
-        Network {
+        let mut net = Network {
             hidden: 16,
             kings: KING_LAYOUT,
             feature_weights: v(FEATURES * king_buckets(&KING_LAYOUT) * 16, 40).into(),
             feature_biases: v(16, 40),
             output_weights: v(64 * BUCKETS, 60).into(),
+            output_bytes: Vec::new(),
             output_biases: vec![100; 2 * BUCKETS],
             head: None,
+        };
+        net.output_bytes = as_bytes(&net.output_weights);
+        net
+    }
+
+    #[test]
+    fn output_bytes_change_nothing() {
+        let data = include_bytes!("../nets/stardust.nnue");
+        let net = Network::from_bytes(data).unwrap();
+        let mut plain = net.clone();
+        plain.output_bytes.clear();
+        let mut rng = Rng(9);
+        for round in 0..200 {
+            let board = Board::startpos();
+            // Far outside the usual range too: values are clamped to 0..=255.
+            let spread = if round % 2 == 0 { 700 } else { 60_000 };
+            let mut acc = net.refresh(&board);
+            acc.0
+                .iter_mut()
+                .for_each(|v| *v = (rng.below(spread) as i32 - spread as i32 / 3) as i16);
+            assert_eq!(net.output_sums(&acc, &board), plain.output_sums(&acc, &board));
+            assert_eq!(net.score(&acc, &board), plain.score(&acc, &board));
         }
     }
 
@@ -874,6 +992,7 @@ pub(crate) mod tests {
             feature_weights: fw.into(),
             feature_biases: fb,
             output_weights: Aligned::default(),
+            output_bytes: Vec::new(),
             output_biases: Vec::new(),
             head: Some(Box::new(head)),
         }

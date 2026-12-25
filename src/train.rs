@@ -308,6 +308,7 @@ impl FloatNet {
             kings: self.kings,
             feature_weights: short(0..bias, QA).into(),
             feature_biases: short(bias..out, QA),
+            output_bytes: Vec::new(),
             output_weights: (0..BUCKETS)
                 .flat_map(|b| short(start(b)..start(b) + 4 * h, QB))
                 .collect::<Vec<_>>()
