@@ -217,6 +217,14 @@ elif what == "speed":
     push("stardust-speed", "stardust-speed",
          {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
           "metadata": notebook("stray.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
+elif what == "mentor-check":
+    # Does the engine (branch mentor) compute what the trainer's Mentor computes? (lab/check_mentor.py, CPU)
+    run = ("!curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -q\n!git clone -q -b lab https://github.com/farilyaz/Stardust /tmp/sd\n"
+           "!git clone -q -b mentor https://github.com/farilyaz/Stardust /tmp/me && cd /tmp/me && RUSTFLAGS='-C target-cpu=native' ~/.cargo/bin/cargo build --release -q --bin stardust\n"
+           "!cd /tmp/sd && python3 lab/check_mentor.py /tmp/me/target/release/stardust lab/positions.txt 2>&1 | tee /kaggle/working/results.txt")
+    push("stardust-mentor-check", "stardust-mentor-check",
+         {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
+          "metadata": notebook("stray.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
 elif what == "stray":
     # stray SEED [HOURS] [tpu]: odd positions scored by Stardust (CPU, or the TPU machine's processor)
     seed, tpu = int(sys.argv[2]), "tpu" in sys.argv

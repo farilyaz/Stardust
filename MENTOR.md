@@ -71,5 +71,19 @@ waiting for the free 100-million-position run. `scripts/train-three.sh` makes th
 gives Basic, Doubletake (both looks trained together) and Mentor the same positions and hours, with
 a share of odd positions, and reports each on the same held-out positions. Mentor
 (`train_gpu.py --arch mentor`) is 128, 256 or 384 wide: the widest that still sees 600 million
-positions in its hours, measured on the machine. It is saved as plain weights; playing games with it
-still needs engine code.
+positions in its hours, measured on the machine. It is saved as plain weights;
+`python3 lab/export_mentor.py mentor.weights stardust.mentor` turns them into the engine's file.
+
+## In the engine (branch `mentor`, 2026-12-25)
+
+`src/mentor.rs` runs the transformer; the UCI option `MentorFile` turns it on. Without a file the engine is
+unchanged (bench 597243). One question takes on an M2: 128 wide with 4 blocks 0.45 ms, 256 with 6 blocks 1.9 ms,
+384 with 8 blocks 5.3 ms.
+
+Asking at every node with 12 or more plies left already took 45% of the speed at 128 wide and 73% at 256. So
+questions have a budget: only with at least `MentorDepth` (8) plies left, and at most one every `MentorEvery`
+nodes (by default from the network's size: 7,500, 45,000 and 135,000). Measured cost at all three sizes: 7 to 13%
+fewer nodes a second. The asked node takes `MentorWeight` (50) percent of Mentor's difference from the network's
+score, and each ply below it `MentorFade` (90) percent of its parent's, with the sign turned. These two are guesses,
+to be fitted with the trained network by the table above. `lab/check_mentor.py` compares the engine's numbers with
+the trainer's.
