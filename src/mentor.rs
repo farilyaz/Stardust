@@ -397,6 +397,12 @@ impl Mentor {
         out
     }
 
+    /// Search nodes per question at which the questions take about a tenth of the time
+    /// (measured on an M2: 0.45 ms a question at 128 wide with 4 blocks).
+    pub fn every(&self) -> u64 {
+        7_500 * (self.dim * self.dim * self.blocks.len()) as u64 / (128 * 128 * 4)
+    }
+
     pub fn describe(&self) -> String {
         format!("{} wide, {} blocks, {} heads", self.dim, self.blocks.len(), self.heads)
     }
