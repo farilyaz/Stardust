@@ -32,6 +32,7 @@ import os
 import struct
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 import numpy as np
@@ -436,6 +437,28 @@ RESULT_WEIGHT = 0.1  # share of the game result in the target; set by --result-w
 HARD = 0.0  # extra weight on the positions the network gets most wrong; set by --hard
 
 
+def blocks(chunks):
+    """The chunks (array, start) in order, STREAM_MIX to a block. The next block is copied
+    while the GPU works on this one: copied in between, it left the GPU idle half the time."""
+    def read(g):
+        group = [p[i : i + STREAM_CHUNK] for p, i in chunks[g : g + STREAM_MIX]]
+        ends = np.cumsum([len(c) for c in group])
+        out = np.empty((ends[-1], RECORD), dtype=np.uint8)
+
+        def copy(k):
+            out[ends[k] - len(group[k]) : ends[k]] = group[k]
+
+        list(copiers.map(copy, range(len(group)), chunksize=64))
+        return torch.from_numpy(out)
+
+    with ThreadPoolExecutor(1) as ahead, ThreadPoolExecutor(6) as copiers:
+        coming = ahead.submit(read, 0) if chunks else None
+        for g in range(STREAM_MIX, len(chunks) + STREAM_MIX, STREAM_MIX):
+            block = coming.result()
+            coming = ahead.submit(read, g) if g < len(chunks) else None
+            yield block
+
+
 def loss_of(net, rec, kings, train=False):
     own_b, opp_b, own, opp, bucket, score, result = decode(rec, kings, net.rows)
     if isinstance(net, Doubletake):
@@ -702,9 +725,8 @@ def main():
                 order += (len(chunks) + torch.randint(len(extra), (more,))).tolist()
                 order = [order[k] for k in torch.randperm(len(order)).tolist()]
                 chunks = chunks + extra
-            for g in range(0, len(order), STREAM_MIX):
-                group = [chunks[k] for k in order[g : g + STREAM_MIX]]
-                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group])).to(dev)
+            for block in blocks([chunks[k] for k in order]):
+                block = block.to(dev)
                 block = block[torch.randperm(len(block), device=dev)]
                 yield from block.split(args.batch)
 
@@ -716,9 +738,8 @@ def main():
 
         def batches():
             order = torch.randperm(len(chunks)).tolist()
-            for g in range(0, len(order), STREAM_MIX):
-                group = [chunks[k] for k in order[g : g + STREAM_MIX]]
-                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group])).to(dev)
+            for block in blocks([chunks[k] for k in order]):
+                block = block.to(dev)
                 block = block[torch.randperm(len(block), device=dev)]
                 yield from block.split(args.batch)
 
