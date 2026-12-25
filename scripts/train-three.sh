@@ -102,8 +102,8 @@ if [ ! -e "$WORK/data-ready" ]; then
   touch "$WORK/data-ready"
 fi
 say "$(ls "$WORK"/shards/*.bin | wc -l) shards, $(du -ch "$WORK"/shards/*.bin | tail -1 | cut -f1)"
-HOURS=$(fair_hours "$(echo $RUNS | wc -w)")
-say "about \$$(spent) spent so far; $HOURS h for each training"
+HOURS=$(fair_hours $RUNS)
+say "about \$$(spent) spent so far; $HOURS h for each training${WEIGHTS:+, times $WEIGHTS}"
 
 case " $RUNS " in *" mentor "*)
   [ -e "$WORK/mentor-width" ] && MENTOR=$(cat "$WORK/mentor-width")
@@ -127,8 +127,9 @@ for run in $RUNS; do
   over
   [ -e "$WORK/out/$run.done" ] && continue
   options "$run" "$MENTOR"
-  say "training $run for $HOURS h"
-  train "$file" --hours "$HOURS" $opts || { over; say "$run FAILED: $(tail -1 "$WORK/out/$file.log")"; continue; }
+  hours=$(python3 -c "print(round($HOURS * $(weight "$run"), 2))")
+  say "training $run for $hours h"
+  train "$file" --hours "$hours" $opts || { over; say "$run FAILED: $(tail -1 "$WORK/out/$file.log")"; continue; }
   touch "$WORK/out/$run.done"
   say "$run: $(grep '^start' "$WORK/out/$file.log" | head -1); $(grep '^epoch.*best so far' "$WORK/out/$file.log" | tail -1)"
 done

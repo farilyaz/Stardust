@@ -44,12 +44,16 @@ finish() {
 
 over() { if [ -e "$limit" ]; then finish "STOPPED at the \$$MAX_DOLLARS limit"; fi; }
 
-# Hours each of $1 trainings may take: at most $HOURS, and only what the money left pays for,
-# with half an hour to spare. Decided once, so that all get the same.
+# WEIGHTS="basic=1.75" gives that training 1.75 times the hours of the others.
+weight() { case " ${WEIGHTS:-} " in *" $1="*) w=" $WEIGHTS "; w=${w#* "$1"=}; echo "${w%% *}" ;; *) echo 1 ;; esac; }
+# The hours of a training with weight 1, for the trainings named: at most $HOURS, and only what
+# the money left pays for, with half an hour to spare. Decided once.
 fair_hours() {
+  local sum=0 run
+  for run in "$@"; do sum="$sum + $(weight "$run")"; done
   [ -e "$WORK/hours" ] || python3 -c "
 left = ($MAX_DOLLARS - $(spent)) / ($PRICE + $DISK_PRICE) - 0.5
-print(round(max(0.01, min($HOURS, left / $1)), 2))" > "$WORK/hours"
+print(round(max(0.01, min($HOURS, left / ($sum))), 2))" > "$WORK/hours"
   cat "$WORK/hours"
 }
 

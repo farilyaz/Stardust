@@ -44,4 +44,8 @@ place shorter  # little money left: the hours shrink, equally
 echo 600 > "$WORK/minutes"
 PRICE=1 HOURS=6 MAX_DOLLARS=10.56 RUNS="basic doubletake" bash "$src/scripts/train-three.sh"
 want "0\.0[1-3] h for each training"  # by how many minutes the checks took
+
+place weights  # one training may get more hours than the others
+PRICE=0.34 HOURS=0.01 MAX_DOLLARS=8 WEIGHTS="basic=2" RUNS="basic doubletake" bash "$src/scripts/train-three.sh"
+want "training basic for 0.02 h"; want "training doubletake for 0.01 h"; want "all done"
 echo "ALL GUARD TESTS PASSED"
