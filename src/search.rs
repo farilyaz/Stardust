@@ -968,7 +968,13 @@ impl Searcher {
             self.evaluate(board, ply)
         };
         self.evals[ply] = if in_check { -INF } else { eval.score };
-        let improving = !in_check && ply >= 2 && eval.score > self.evals[ply - 2];
+        // Against our last score, which is four plies back if we were in check two plies ago.
+        let improving = !in_check
+            && [2, 4]
+                .into_iter()
+                .filter_map(|back| self.evals.get(ply.checked_sub(back)?))
+                .find(|&&before| before != -INF)
+                .is_some_and(|&before| eval.score > before);
         // Hindsight: the parent reduced this node, and the static scores now say
         // whether that move turned out better or worse for it than expected.
         let reduced = self.reductions[ply];
