@@ -12,9 +12,12 @@ impl Square {
     pub const fn new(file: u8, rank: u8) -> Self {
         Square(rank * 8 + file)
     }
+    /// Always below 64, which spares every table lookup a check.
+    #[inline(always)]
     pub const fn idx(self) -> usize {
-        self.0 as usize
+        (self.0 & 63) as usize
     }
+    #[inline(always)]
     pub const fn bb(self) -> Bitboard {
         1 << self.0
     }
@@ -152,19 +155,20 @@ impl Move {
     }
 }
 
-/// Fixed-size move list; no legal chess position exceeds 218 moves.
+/// Fixed-size move list; no legal chess position exceeds 218 moves, and `push_all`
+/// wants room for 64 more.
 /// Only the first `len` are ever written or read: blanking the rest of the list
 /// at every node would cost more than filling it.
 #[derive(Clone, Copy)]
 pub struct MoveList {
-    moves: [MaybeUninit<Move>; 256],
+    moves: [MaybeUninit<Move>; 288],
     len: usize,
 }
 
 impl Default for MoveList {
     #[inline(always)]
     fn default() -> Self {
-        MoveList { moves: [MaybeUninit::uninit(); 256], len: 0 }
+        MoveList { moves: [MaybeUninit::uninit(); 288], len: 0 }
     }
 }
 
@@ -172,6 +176,39 @@ impl MoveList {
     pub fn push(&mut self, m: Move) {
         self.moves[self.len].write(m);
         self.len += 1;
+    }
+
+    /// The moves from one square to each of `targets`, which are captures on `theirs`.
+    /// Four are written at a time, whether or not there are as many: the processor
+    /// guesses the end of a short loop wrong too often.
+    #[inline(always)]
+    pub fn push_all(&mut self, from: Square, mut targets: Bitboard, theirs: Bitboard) {
+        let count = targets.count_ones() as usize;
+        let room = &mut self.moves[self.len..];
+        assert!(room.len() >= 64);
+        let mut n = 0;
+        while n < count {
+            for k in 0..4 {
+                let to = targets.trailing_zeros() & 63;
+                let capture = (theirs >> to & 1) as u16 * Move::CAPTURE;
+                // SAFETY: `count` is at most 64 and `n` goes up in fours, so this is below 64.
+                unsafe { room.get_unchecked_mut(n + k) }.write(Move::new(
+                    from,
+                    Square(to as u8),
+                    capture,
+                ));
+                targets &= targets.wrapping_sub(1);
+            }
+            n += 4;
+        }
+        self.len += count;
+    }
+
+    /// Writes this move, and keeps it only if `wanted`.
+    #[inline(always)]
+    pub fn push_if(&mut self, m: Move, wanted: bool) {
+        self.moves[self.len].write(m);
+        self.len += wanted as usize;
     }
 }
 
@@ -190,11 +227,18 @@ impl std::ops::DerefMut for MoveList {
     }
 }
 
+/// More than one square? Cheaper than counting them.
+#[inline(always)]
+pub const fn several(b: Bitboard) -> bool {
+    b & b.wrapping_sub(1) != 0
+}
+
 /// Iterates over the set squares of a bitboard.
 pub struct Squares(pub Bitboard);
 
 impl Iterator for Squares {
     type Item = Square;
+    #[inline(always)]
     fn next(&mut self) -> Option<Square> {
         if self.0 == 0 {
             return None;

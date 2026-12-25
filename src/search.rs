@@ -1535,7 +1535,11 @@ impl Searcher {
             alpha = alpha.max(best);
         }
         let mut moves = MoveList::default();
-        board.generate(&mut moves, !in_check);
+        if in_check {
+            board.generate::<false>(&mut moves);
+        } else {
+            board.generate::<true>(&mut moves);
+        }
         let tt_move = entry.map_or(Move::NONE, |e| e.mv);
         let killers = [Move::NONE; 2];
         let quiets = self.quiet_tables(board, ply);

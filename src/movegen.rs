@@ -6,13 +6,13 @@ use crate::types::*;
 impl Board {
     pub fn legal_moves(&self) -> MoveList {
         let mut list = MoveList::default();
-        self.generate(&mut list, false);
+        self.generate::<false>(&mut list);
         list
     }
     /// Captures and promotions only; used by quiescence search.
     pub fn noisy_moves(&self) -> MoveList {
         let mut list = MoveList::default();
-        self.generate(&mut list, true);
+        self.generate::<true>(&mut list);
         list
     }
     /// Parses UCI notation, accepting either castling spelling.
@@ -22,20 +22,22 @@ impl Board {
         found.or_else(|| moves.iter().find(|m| m.is_castle() && m.uci(true) == s)).copied()
     }
 
-    /// Adds the legal moves to `list`, or only captures and promotions if `noisy`.
-    pub fn generate(&self, list: &mut MoveList, noisy: bool) {
+    /// Adds the legal moves to `list`, or only captures and promotions if `NOISY`.
+    pub fn generate<const NOISY: bool>(&self, list: &mut MoveList) {
         let (us, them) = (self.stm, !self.stm);
         let (ours, theirs, occ) = (self.color(us), self.color(them), self.occ());
         let ksq = self.king(us);
         let checkers = self.checkers();
-        let wanted = if noisy { theirs } else { !ours };
+        let wanted = if NOISY { theirs } else { !ours };
 
-        for to in Squares(attacks::king(ksq) & wanted) {
-            if self.attackers_to(to, occ ^ ksq.bb()) & theirs == 0 {
-                list.push(Move::new(ksq, to, capture_flag(theirs, to)));
+        let mut safe = attacks::king(ksq) & wanted;
+        for to in Squares(safe) {
+            if self.unsafe_for_king(to, occ ^ ksq.bb()) {
+                safe ^= to.bb();
             }
         }
-        if checkers.count_ones() > 1 {
+        list.push_all(ksq, safe, theirs);
+        if several(checkers) {
             return;
         }
         let check_mask = if checkers == 0 {
@@ -54,15 +56,14 @@ impl Board {
 
         for kind in [Kind::Knight, Kind::Bishop, Kind::Rook, Kind::Queen] {
             for from in Squares(self.bb(us, kind)) {
-                for to in Squares(attacks::piece(kind, from, occ) & wanted & mask_for(from)) {
-                    list.push(Move::new(from, to, capture_flag(theirs, to)));
-                }
+                let to = attacks::piece(kind, from, occ) & wanted & mask_for(from);
+                list.push_all(from, to, theirs);
             }
         }
         for from in Squares(self.bb(us, Kind::Pawn)) {
-            self.pawn_moves(list, from, mask_for(from), noisy);
+            self.pawn_moves::<NOISY>(list, from, mask_for(from));
         }
-        if !noisy && checkers == 0 {
+        if !NOISY && checkers == 0 {
             for side in 0..2 {
                 self.castle(list, ksq, side, pinned);
             }
@@ -77,45 +78,48 @@ impl Board {
             | (attacks::bishop(ksq, theirs) & (self.bb(them, Kind::Bishop) | queens));
         Squares(snipers)
             .map(|s| attacks::between(ksq, s) & self.color(us))
-            .filter(|b| b.count_ones() == 1)
+            .filter(|&b| !several(b))
             .fold(0, |acc, b| acc | b)
     }
 
-    fn pawn_moves(&self, list: &mut MoveList, from: Square, mask: Bitboard, noisy: bool) {
+    #[inline(always)]
+    fn pawn_moves<const NOISY: bool>(&self, list: &mut MoveList, from: Square, mask: Bitboard) {
         let (us, occ) = (self.stm, self.occ());
         let theirs = self.color(!us);
         let forward = |sq: Square| match us {
-            Color::White => Square(sq.0 + 8),
-            Color::Black => Square(sq.0 - 8),
+            Color::White => Square((sq.0 + 8) & 63),
+            Color::Black => Square(sq.0.wrapping_sub(8) & 63),
         };
-        let promoting = us.rel_rank(from.rank()) == 6;
-        let mut add = |to: Square, flag: u16| {
-            if promoting {
+        let one = forward(from);
+        let captures = attacks::pawn(us, from) & theirs & mask;
+        let free = occ & one.bb() == 0;
+        if us.rel_rank(from.rank()) == 6 {
+            let mut add = |to: Square, flag: u16| {
                 for k in Kind::PROMOTIONS {
                     list.push(Move::new(from, to, flag | Move::PROMO | (k as u16 - 1)));
                 }
-            } else {
-                list.push(Move::new(from, to, flag));
-            }
-        };
-        for to in Squares(attacks::pawn(us, from) & theirs & mask) {
-            add(to, Move::CAPTURE);
-        }
-        let one = forward(from);
-        if occ & one.bb() == 0 {
-            if mask & one.bb() != 0 && (promoting || !noisy) {
+            };
+            Squares(captures).for_each(|to| add(to, Move::CAPTURE));
+            if free && mask & one.bb() != 0 {
                 add(one, Move::QUIET);
             }
-            if !noisy && us.rel_rank(from.rank()) == 1 {
-                let two = forward(one);
-                if occ & two.bb() == 0 && mask & two.bb() != 0 {
-                    add(two, Move::DOUBLE);
-                }
-            }
+            return;
+        }
+        // Without branches: which of these moves exist is too hard to guess.
+        let first = Square((captures.trailing_zeros() & 63) as u8);
+        let second = Square((captures.leading_zeros() ^ 63) as u8 & 63);
+        list.push_if(Move::new(from, first, Move::CAPTURE), captures != 0);
+        list.push_if(Move::new(from, second, Move::CAPTURE), several(captures));
+        if !NOISY {
+            let two = forward(one);
+            let start = us.rel_rank(from.rank()) == 1;
+            let far = start & free & (occ & two.bb() == 0) & (mask & two.bb() != 0);
+            list.push_if(Move::new(from, one, Move::QUIET), free & (mask & one.bb() != 0));
+            list.push_if(Move::new(from, two, Move::DOUBLE), far);
         }
         if let Some(ep) = self.ep {
             if attacks::pawn(us, from) & ep.bb() != 0 && self.ep_capture_ok(from, ep) {
-                add(ep, Move::EP);
+                list.push(Move::new(from, ep, Move::EP));
             }
         }
     }
@@ -133,19 +137,10 @@ impl Board {
         if (king_path | rook_path) & others != 0 || pinned & rook.bb() != 0 {
             return;
         }
-        let safe = Squares(king_path)
-            .all(|s| self.attackers_to(s, self.occ() ^ ksq.bb()) & self.color(!us) == 0);
+        let safe = Squares(king_path).all(|s| !self.unsafe_for_king(s, self.occ() ^ ksq.bb()));
         if safe {
             list.push(Move::new(ksq, rook, Move::CASTLE));
         }
-    }
-}
-
-fn capture_flag(theirs: Bitboard, to: Square) -> u16 {
-    if theirs & to.bb() != 0 {
-        Move::CAPTURE
-    } else {
-        Move::QUIET
     }
 }
 

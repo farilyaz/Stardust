@@ -5,7 +5,6 @@ use crate::types::*;
 pub const START_FEN: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 pub const KING_SIDE: usize = 0;
 pub const QUEEN_SIDE: usize = 1;
-const EMPTY: u8 = 6;
 
 struct Keys {
     piece: [[[u64; 64]; 6]; 2],
@@ -41,7 +40,7 @@ static KEYS: Keys = {
 pub struct Board {
     pieces: [Bitboard; 6],
     colors: [Bitboard; 2],
-    mailbox: [u8; 64],
+    mailbox: [Option<Kind>; 64],
     pub stm: Color,
     /// Castling rook squares, indexed by colour then side.
     pub castling: [[Option<Square>; 2]; 2],
@@ -74,7 +73,7 @@ impl Board {
         let mut b = Board {
             pieces: [0; 6],
             colors: [0; 2],
-            mailbox: [EMPTY; 64],
+            mailbox: [None; 64],
             stm: Color::White,
             castling: [[None; 2]; 2],
             ep: None,
@@ -99,7 +98,7 @@ impl Board {
                         return Err("rank is too long".into());
                     }
                     let color = if c.is_uppercase() { Color::White } else { Color::Black };
-                    b.toggle(color, kind, Square::new(file, 7 - i as u8));
+                    b.put(color, kind, Square::new(file, 7 - i as u8));
                     file += 1;
                 }
                 if file > 8 {
@@ -250,7 +249,7 @@ impl Board {
         Square((self.bb(c, Kind::King).trailing_zeros() & 63) as u8)
     }
     pub fn kind_at(&self, sq: Square) -> Option<Kind> {
-        Kind::ALL.get(self.mailbox[sq.idx()] as usize).copied()
+        self.mailbox[sq.idx()]
     }
     pub fn piece_at(&self, sq: Square) -> Option<(Color, Kind)> {
         let c = if self.colors[0] & sq.bb() != 0 { Color::White } else { Color::Black };
@@ -260,12 +259,21 @@ impl Board {
         self.color(c) & !self.pieces[Kind::Pawn.idx()] & !self.pieces[Kind::King.idx()] != 0
     }
 
-    fn toggle(&mut self, c: Color, k: Kind, sq: Square) {
+    #[inline(always)]
+    fn flip(&mut self, c: Color, k: Kind, sq: Square) {
         self.pieces[k.idx()] ^= sq.bb();
         self.colors[c.idx()] ^= sq.bb();
-        let added = self.pieces[k.idx()] & sq.bb() != 0;
-        self.mailbox[sq.idx()] = if added { k as u8 } else { EMPTY };
         self.hash ^= KEYS.piece[c.idx()][k.idx()][sq.idx()];
+    }
+    #[inline(always)]
+    fn put(&mut self, c: Color, k: Kind, sq: Square) {
+        self.flip(c, k, sq);
+        self.mailbox[sq.idx()] = Some(k);
+    }
+    #[inline(always)]
+    fn take(&mut self, c: Color, k: Kind, sq: Square) {
+        self.flip(c, k, sq);
+        self.mailbox[sq.idx()] = None;
     }
 
     pub fn compute_hash(&self) -> u64 {
@@ -292,6 +300,20 @@ impl Board {
     }
 
     /// Pieces of both colours attacking `sq`.
+    /// The other side's pieces that attack a square, except its king.
+    #[inline(always)]
+    fn enemies_at(&self, sq: Square, occ: Bitboard) -> Bitboard {
+        let p = &self.pieces;
+        let near = (attacks::pawn(self.stm, sq) & p[0]) | (attacks::knight(sq) & p[1]);
+        let far =
+            (attacks::bishop(sq, occ) & (p[2] | p[4])) | (attacks::rook(sq, occ) & (p[3] | p[4]));
+        (near | far) & self.color(!self.stm)
+    }
+    /// May the king not stand there?
+    #[inline(always)]
+    pub fn unsafe_for_king(&self, sq: Square, occ: Bitboard) -> bool {
+        attacks::king(sq) & self.bb(!self.stm, Kind::King) != 0 || self.enemies_at(sq, occ) != 0
+    }
     pub fn attackers_to(&self, sq: Square, occ: Bitboard) -> Bitboard {
         let p = &self.pieces;
         (attacks::pawn(Color::Black, sq) & self.bb(Color::White, Kind::Pawn))
@@ -302,7 +324,7 @@ impl Board {
             | (attacks::king(sq) & p[5])
     }
     fn find_checkers(&self) -> Bitboard {
-        self.attackers_to(self.king(self.stm), self.occ()) & self.color(!self.stm)
+        self.enemies_at(self.king(self.stm), self.occ())
     }
     pub fn checkers(&self) -> Bitboard {
         self.checkers
@@ -354,18 +376,18 @@ impl Board {
         if m.is_castle() {
             let king_side = to.file() > from.file();
             let (kf, rf) = if king_side { (6, 5) } else { (2, 3) };
-            self.toggle(us, Kind::King, from);
-            self.toggle(us, Kind::Rook, to);
-            self.toggle(us, Kind::King, Square::new(kf, from.rank()));
-            self.toggle(us, Kind::Rook, Square::new(rf, from.rank()));
+            self.take(us, Kind::King, from);
+            self.take(us, Kind::Rook, to);
+            self.put(us, Kind::King, Square::new(kf, from.rank()));
+            self.put(us, Kind::Rook, Square::new(rf, from.rank()));
         } else {
             if m.is_capture() {
                 let sq = if m.is_ep() { Square(to.0 ^ 8) } else { to };
                 let victim = self.kind_at(sq).expect("capture of an empty square");
-                self.toggle(them, victim, sq);
+                self.take(them, victim, sq);
             }
-            self.toggle(us, kind, from);
-            self.toggle(us, m.promotion().unwrap_or(kind), to);
+            self.take(us, kind, from);
+            self.put(us, m.promotion().unwrap_or(kind), to);
             if kind == Kind::Pawn || m.is_capture() {
                 self.halfmove = 0;
             }
@@ -373,7 +395,9 @@ impl Board {
                 new_ep = Some(Square(to.0 ^ 8));
             }
         }
-        for side in [KING_SIDE, QUEEN_SIDE] {
+        // Most moves touch neither a king nor a rook that may still castle.
+        let rights = self.castling != [[None; 2]; 2];
+        for side in [KING_SIDE, QUEEN_SIDE].into_iter().filter(|_| rights) {
             if kind == Kind::King || self.castling[us.idx()][side] == Some(from) {
                 self.drop_right(us, side);
             }
