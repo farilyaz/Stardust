@@ -56,12 +56,14 @@ cd Stardust || exit 1
 export RUSTFLAGS="-C target-cpu=native"
 cargo build --release -q && (cd tools/binpack-text && cargo build --release -q) || stop "Stardust did not build"
 
-odd=$(ls "$WORK"/odd/*.bin 2>/dev/null | paste -sd, -)
 extra=()
-if [ "$ODD_SHARE" != 0 ]; then
+odd_positions() { # those there now: the rest may still be on their way while the data is made
+  odd=$(ls "$WORK"/odd/*.bin 2>/dev/null | paste -sd, -)
+  [ "$ODD_SHARE" = 0 ] && return
   [ -n "$odd" ] || stop "no odd positions in $WORK/odd (or set ODD_SHARE=0)"
   extra=(--extra "$odd" --extra-share "$ODD_SHARE")
-fi
+}
+odd_positions
 
 train() { # name, trainer options
   local name=$1; shift
@@ -102,6 +104,9 @@ if [ ! -e "$WORK/data-ready" ]; then
   touch "$WORK/data-ready"
 fi
 say "$(ls "$WORK"/shards/*.bin | wc -l) shards, $(du -ch "$WORK"/shards/*.bin | tail -1 | cut -f1)"
+for ((i = 0; i < 60; i++)); do [ -e "$WORK/odd-coming" ] || break; sleep 30; done
+odd_positions
+say "$(ls "$WORK"/odd/*.bin 2>/dev/null | wc -l) files of odd positions"
 HOURS=$(fair_hours $RUNS)
 say "about \$$(spent) spent so far; $HOURS h for each training${WEIGHTS:+, times $WEIGHTS}"
 
