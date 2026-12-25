@@ -187,6 +187,8 @@ pub struct Searcher {
     killers: [[Move; 2]; MAX_PLY + 2],
     /// What was played at each ply, and any move left out of the search there.
     places: [usize; MAX_PLY + 2],
+    /// Plies where passing is being checked against real moves, so not tried again.
+    no_null: [bool; MAX_PLY + 2],
     excluded: [Move; MAX_PLY + 2],
     root_depth: i32,
     evals: [i32; MAX_PLY + 2],
@@ -295,6 +297,7 @@ impl Searcher {
             killers: [[Move::NONE; 2]; MAX_PLY + 2],
             places: [NO_PLACE; MAX_PLY + 2],
             excluded: [Move::NONE; MAX_PLY + 2],
+            no_null: [false; MAX_PLY + 2],
             root_depth: 0,
             evals: [0; MAX_PLY + 2],
             reductions: [0; MAX_PLY + 2],
@@ -577,6 +580,7 @@ impl Searcher {
         self.aborted = false;
         self.killers = [[Move::NONE; 2]; MAX_PLY + 2];
         self.excluded = [Move::NONE; MAX_PLY + 2];
+        self.no_null = [false; MAX_PLY + 2];
         self.keys = history.to_vec();
         self.keys.push(board.hash);
         let owner = self.evaluator.network().map_or(0, |n| n as *const _ as usize);
@@ -894,9 +898,6 @@ impl Searcher {
     ) -> i32 {
         self.pv[ply].clear();
         let in_check = board.in_check();
-        if in_check {
-            depth += 1;
-        }
         self.node_depth[ply] = depth;
         if depth <= 0 {
             return self.quiesce(board, alpha, beta, ply);
@@ -1134,6 +1135,7 @@ impl Searcher {
             if depth >= 3
                 && eval.score >= beta
                 && !last_was_null
+                && !self.no_null[ply]
                 && ply > 0
                 && board.has_pieces(board.stm)
             {
@@ -1152,7 +1154,27 @@ impl Searcher {
                     return 0;
                 }
                 if s >= beta {
-                    return if is_mate(s) { beta } else { s };
+                    let s = if is_mate(s) { beta } else { s };
+                    if depth < 14 {
+                        return s;
+                    }
+                    // So much rests on this near the root that a shallow search with
+                    // a real move must agree (in a zugzwang, passing looks too good).
+                    self.no_null[ply] = true;
+                    let (reduced, place) = (self.reductions[ply], self.places[ply]);
+                    self.reductions[ply] = 0;
+                    let real = self.negamax(board, beta - 1, beta, depth - r, ply, false);
+                    (self.reductions[ply], self.places[ply]) = (reduced, place);
+                    self.no_null[ply] = false;
+                    if self.aborted {
+                        return 0;
+                    }
+                    if real >= beta {
+                        return s;
+                    }
+                    self.pv[ply].clear();
+                    self.evals[ply] = static_score;
+                    self.node_depth[ply] = depth;
                 }
             }
         }
@@ -1309,10 +1331,11 @@ impl Searcher {
                     }
                     if rest < target {
                         extension = 1 + (!pv_node && rest < target - double) as i32;
-                    } else if target >= beta {
-                        return target;
-                    } else if s >= beta {
-                        extension = -1;
+                    } else if rest >= beta && !is_mate(rest) {
+                        // Another move refutes the position as well: enough proof.
+                        return rest;
+                    } else if s >= beta || cut_node {
+                        extension = -2;
                     }
                 }
             }
