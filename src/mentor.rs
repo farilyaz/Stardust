@@ -14,10 +14,16 @@ use crate::types::*;
 pub const MAGIC: &[u8; 8] = b"SDMENT01";
 const PIECES: usize = 32;
 
-/// `y[t] = x[t] * weights + bias` for each token, the weights stored a row for each input.
+/// Outputs worked out together: few enough that their sums stay in registers.
+const WIDE: usize = 16;
+
+/// `y[t] = x[t] * weights + bias` for each token. The weights are kept in panels of
+/// `WIDE` outputs, a row for each input, so a panel stays in the fastest cache while
+/// every token goes through it.
 struct Linear {
+    inputs: usize,
     outputs: usize,
-    weights: Vec<f32>,
+    panels: Vec<[f32; WIDE]>,
     bias: Vec<f32>,
 }
 
@@ -55,34 +61,117 @@ fn fma(a: f32, b: f32, c: f32) -> f32 {
     }
 }
 
-/// `y += the sum of x[j] * rows[j]`, four rows a pass so `y` is loaded and stored less.
-#[inline]
-fn add_rows(y: &mut [f32], x: &[f32], rows: &[f32]) {
-    let n = y.len();
-    let (fours, rest) = x.as_chunks::<4>();
-    let (many, few) = rows.split_at(fours.len() * 4 * n);
-    for (x, w) in fours.iter().zip(many.chunks_exact(4 * n)) {
-        let (a, w) = w.split_at(n);
-        let (b, w) = w.split_at(n);
-        let (c, d) = w.split_at(n);
-        for ((((y, a), b), c), d) in y.iter_mut().zip(a).zip(b).zip(c).zip(d) {
-            *y = fma(x[3], *d, fma(x[2], *c, fma(x[1], *b, fma(x[0], *a, *y))));
+/// `WIDE` running sums in the processor's vector registers. The compiler does not keep
+/// them there by itself, which makes the whole network several times slower.
+#[cfg(target_arch = "aarch64")]
+mod lanes {
+    use super::WIDE;
+    use std::arch::aarch64::*;
+    pub type Sums = [float32x4_t; WIDE / 4];
+
+    #[inline(always)]
+    pub fn load(from: &[f32; WIDE]) -> Sums {
+        // SAFETY: NEON is always present on aarch64, and the four loads stay in the array.
+        unsafe { std::array::from_fn(|i| vld1q_f32(from.as_ptr().add(4 * i))) }
+    }
+    #[inline(always)]
+    pub fn add(sums: &mut Sums, x: f32, row: &[f32; WIDE]) {
+        let row = load(row);
+        for (s, w) in sums.iter_mut().zip(row) {
+            // SAFETY: as above.
+            *s = unsafe { vfmaq_n_f32(*s, w, x) };
         }
     }
-    for (x, w) in rest.iter().zip(few.chunks_exact(n)) {
-        y.iter_mut().zip(w).for_each(|(y, w)| *y = fma(*x, *w, *y));
+}
+#[cfg(all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma"))]
+mod lanes {
+    use super::WIDE;
+    use std::arch::x86_64::*;
+    pub type Sums = [__m256; WIDE / 8];
+
+    #[inline(always)]
+    pub fn load(from: &[f32; WIDE]) -> Sums {
+        // SAFETY: this build may use AVX2, and the two loads stay in the array.
+        unsafe { std::array::from_fn(|i| _mm256_loadu_ps(from.as_ptr().add(8 * i))) }
+    }
+    #[inline(always)]
+    pub fn add(sums: &mut Sums, x: f32, row: &[f32; WIDE]) {
+        let row = load(row);
+        for (s, w) in sums.iter_mut().zip(row) {
+            // SAFETY: this build may use FMA.
+            *s = unsafe { _mm256_fmadd_ps(_mm256_set1_ps(x), w, *s) };
+        }
+    }
+}
+#[cfg(not(any(
+    target_arch = "aarch64",
+    all(target_arch = "x86_64", target_feature = "avx2", target_feature = "fma")
+)))]
+mod lanes {
+    use super::WIDE;
+    pub type Sums = [f32; WIDE];
+
+    #[inline(always)]
+    pub fn load(from: &[f32; WIDE]) -> Sums {
+        *from
+    }
+    #[inline(always)]
+    pub fn add(sums: &mut Sums, x: f32, row: &[f32; WIDE]) {
+        sums.iter_mut().zip(row).for_each(|(s, w)| *s += x * w);
     }
 }
 
-impl Linear {
-    fn run(&self, x: &[f32], tokens: usize) -> Vec<f32> {
-        let mut out = Vec::with_capacity(tokens * self.outputs);
-        for _ in 0..tokens {
-            out.extend_from_slice(&self.bias);
+/// One panel's outputs for `T` tokens.
+#[inline(always)]
+fn panel<const T: usize>(
+    x: [&[f32]; T],
+    rows: &[[f32; WIDE]],
+    bias: &[f32; WIDE],
+) -> [[f32; WIDE]; T] {
+    let mut sums = [lanes::load(bias); T];
+    let x = x.map(|x| &x[..rows.len()]);
+    for (j, row) in rows.iter().enumerate() {
+        for (s, x) in sums.iter_mut().zip(x) {
+            lanes::add(s, x[j], row);
         }
-        let inputs = x.len() / tokens;
-        for (y, x) in out.chunks_exact_mut(self.outputs).zip(x.chunks_exact(inputs)) {
-            add_rows(y, x, &self.weights);
+    }
+    // SAFETY: vector registers of floats are as good as an array of floats of that size.
+    sums.map(|s| unsafe { std::mem::transmute::<lanes::Sums, [f32; WIDE]>(s) })
+}
+
+impl Linear {
+    /// From weights with a row for each output, as PyTorch keeps them.
+    fn new(rows: &[f32], bias: Vec<f32>) -> Self {
+        let (outputs, inputs) = (bias.len(), rows.len() / bias.len());
+        let mut panels = vec![[0.0; WIDE]; outputs.div_ceil(WIDE) * inputs];
+        for (o, row) in rows.chunks_exact(inputs).enumerate() {
+            for (j, w) in row.iter().enumerate() {
+                panels[o / WIDE * inputs + j][o % WIDE] = *w;
+            }
+        }
+        Linear { inputs, outputs, panels, bias }
+    }
+
+    fn run(&self, x: &[f32], tokens: usize) -> Vec<f32> {
+        let mut out = vec![0f32; tokens * self.outputs];
+        let token = |t: usize| &x[t * self.inputs..][..self.inputs];
+        for (p, rows) in self.panels.chunks_exact(self.inputs).enumerate() {
+            let from = p * WIDE;
+            let n = WIDE.min(self.outputs - from);
+            let mut bias = [0f32; WIDE];
+            bias[..n].copy_from_slice(&self.bias[from..][..n]);
+            let mut keep = |t: usize, y: &[f32; WIDE]| {
+                out[t * self.outputs + from..][..n].copy_from_slice(&y[..n]);
+            };
+            let mut t = 0;
+            while t + 4 <= tokens {
+                let y = panel([token(t), token(t + 1), token(t + 2), token(t + 3)], rows, &bias);
+                y.iter().enumerate().for_each(|(i, y)| keep(t + i, y));
+                t += 4;
+            }
+            for t in t..tokens {
+                keep(t, &panel([token(t)], rows, &bias)[0]);
+            }
         }
         out
     }
@@ -247,13 +336,9 @@ impl Mentor {
         let (words, _) = data[20..].as_chunks::<4>();
         let mut words = words.iter().map(|b| f32::from_le_bytes(*b));
         let mut take = |n: usize| -> Vec<f32> { words.by_ref().take(n).collect() };
-        // Files hold a row for each output, as PyTorch does.
         let linear = |take: &mut dyn FnMut(usize) -> Vec<f32>, inputs, outputs, biased| {
             let rows = take(inputs * outputs);
-            let weights =
-                (0..inputs * outputs).map(|i| rows[i % outputs * inputs + i / outputs]).collect();
-            let bias = if biased { take(outputs) } else { vec![0.0; outputs] };
-            Linear { outputs, weights, bias }
+            Linear::new(&rows, if biased { take(outputs) } else { vec![0.0; outputs] })
         };
         let norm = |take: &mut dyn FnMut(usize) -> Vec<f32>| {
             let scale = take(dim);
