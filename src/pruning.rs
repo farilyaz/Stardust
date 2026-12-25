@@ -137,7 +137,7 @@ impl Pruning {
 
     /// Reduction after passing the move.
     pub fn null(&self, depth: i32) -> i32 {
-        (3.0 + 0.3 * self.0[24] + depth as f32 * (0.25 + 0.04 * self.0[25])) as i32
+        (4.0 + 0.3 * self.0[24] + depth as f32 * (0.33 + 0.04 * self.0[25])) as i32
     }
 
     /// First aspiration window, and how much it widens after a miss.
@@ -208,7 +208,7 @@ mod tests {
             assert_eq!(p.exchange(depth, false), -90 * depth);
             assert_eq!(p.winning(depth, 30), 45 * depth + 15);
             assert_eq!(p.losing(depth, 30), 132 * depth + 30);
-            assert_eq!(p.null(depth), 3 + depth / 4);
+            assert_eq!(p.null(depth), (4.0 + depth as f32 * 0.33) as i32);
             assert_eq!(p.singular(depth), ((1.2 * depth as f32) as i32, 12));
             assert_eq!(p.bonus(depth), (depth * depth * 16).min(1600));
             for (rule, last) in [7, 3, 6, 4].into_iter().enumerate() {
