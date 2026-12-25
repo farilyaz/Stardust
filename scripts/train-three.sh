@@ -39,6 +39,11 @@ curl -sSfL --retry 5 "https://raw.githubusercontent.com/farilyaz/Stardust/$BRANC
 stop() { finish "STOPPED: $*"; }
 SUDO=$([ "$(id -u)" = 0 ] || echo sudo)
 
+# A rented machine may show 144 processors and allow 15. More threads than allowed only get
+# paused: the first paid run trained four times slower that way.
+cores=$(awk '$1 != "max" {n = int($1 / $2); print (n > 1 ? n - 1 : 1)}' /sys/fs/cgroup/cpu.max 2>/dev/null)
+[ -n "$cores" ] && export OMP_NUM_THREADS=$cores MKL_NUM_THREADS=$cores OPENBLAS_NUM_THREADS=$cores
+
 say "$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null || echo 'no NVIDIA card'), $(nproc) processors, $(df -Ph "$WORK" | awk 'NR==2 {print $4}') free; $HOURS h each at \$$PRICE an hour, at most \$$MAX_DOLLARS"
 guard 9>&- & guard=$!
 trap 'kill $guard 2>/dev/null' EXIT
