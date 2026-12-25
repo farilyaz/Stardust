@@ -214,6 +214,40 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             println!("loss {loss:.5}");
             Ok(())
         }
+        // Mentor's opinion of each FEN on standard input, after the position as a training
+        // record in hexadecimal, for lab/check_mentor.py; without a file, random weights.
+        "mentor-eval" => {
+            let net = match o.text("mentor", "").as_str() {
+                "" => {
+                    let data = stardust::mentor::Mentor::random(
+                        o.get("width", 128)?,
+                        o.get("blocks", 4)?,
+                        o.get("heads", 8)?,
+                    );
+                    let save = o.text("save", "");
+                    if !save.is_empty() {
+                        std::fs::write(&save, &data).map_err(|e| format!("{save}: {e}"))?;
+                    }
+                    stardust::mentor::Mentor::from_bytes(&data)?
+                }
+                path => stardust::mentor::Mentor::load(path)?,
+            };
+            let (mut n, start) = (0, std::time::Instant::now());
+            for line in std::io::stdin().lines() {
+                let line = line.map_err(|e| e.to_string())?;
+                let fen = line.split('|').next().unwrap_or("").trim();
+                let board = stardust::board::Board::from_fen(fen)?;
+                let (score, error) = net.evaluate(&board);
+                n += 1;
+                if let Some(r) = train::record(&board, 0, 0.5) {
+                    let hex: String = r.iter().map(|b| format!("{b:02x}")).collect();
+                    println!("{hex} {score:.4} {error:.4}");
+                }
+            }
+            let us = start.elapsed().as_secs_f64() * 1e6 / f64::from(n.max(1));
+            eprintln!("{}: {us:.0} microseconds a position", net.describe());
+            Ok(())
+        }
         "nnue-eval" => {
             // Static evaluation of each FEN on standard input (`fen` or `fen|...`):
             // score and uncertainty in centipawns, from the side to move.

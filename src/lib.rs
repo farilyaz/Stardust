@@ -6,6 +6,7 @@ pub mod board;
 pub mod clock;
 pub mod eval;
 pub mod game;
+pub mod mentor;
 pub mod movegen;
 pub mod nnue;
 pub mod play;
