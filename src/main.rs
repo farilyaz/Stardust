@@ -191,6 +191,12 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             selfplay::learn_pruning(&data("stardust.prune")?, Pruning::builtin(), rate)
                 .map_err(|e| e.to_string())
         }
+        "pruning-slopes" => {
+            let book = selfplay::load_book(&o.text("book", "books/varied.txt"))?;
+            let (nudge, hours) = (o.get("nudge", 2.0)?, o.get("hours", 1.0)?);
+            selfplay::pruning_slopes(&data("slopes.txt")?, &book, nudge, hours)
+                .map_err(|e| e.to_string())
+        }
         "train-nnue" => train::train_nnue(
             &o.text("data", "positions.txt"),
             &o.text("out", "stardust.nnue"),

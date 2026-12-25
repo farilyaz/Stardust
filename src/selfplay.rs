@@ -414,6 +414,63 @@ pub fn learn_pruning(o: &DataOptions, start: Pruning, rate: f32) -> std::io::Res
     Ok(())
 }
 
+/// Measures which way each pruning weight should go, without moving any: every pair
+/// of games plays the settings nudged one way against the same nudged the other, each
+/// weight's direction drawn at random. The file gets the number of pairs, the sum of
+/// the squared results, and for each weight the sum of result times direction.
+/// Unlike `learn_pruning`, runs with different seeds can simply be added up
+/// (tools/pruning_step.py), and chance does not carry the weights away.
+pub fn pruning_slopes(
+    o: &DataOptions,
+    book: &[Board],
+    nudge: f32,
+    hours: f64,
+) -> std::io::Result<()> {
+    let start = std::time::Instant::now();
+    let next = AtomicUsize::new(o.seed as usize * 7919);
+    let sums = Mutex::new((0u64, 0.0f64, [0.0f64; WEIGHTS]));
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..o.threads as u64)
+            .map(|t| {
+                let (next, sums) = (&next, &sums);
+                scope.spawn(move || -> std::io::Result<()> {
+                    let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(t));
+                    let mut a = Searcher::new(16, o.evaluator.clone());
+                    let mut b = Searcher::new(16, o.evaluator.clone());
+                    let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
+                    let middle = Pruning::builtin().0;
+                    while start.elapsed().as_secs_f64() < hours * 3600.0 {
+                        let way: [f32; WEIGHTS] =
+                            std::array::from_fn(|_| if rng.below(2) == 0 { 1.0 } else { -1.0 });
+                        a.pruning = Pruning(std::array::from_fn(|i| middle[i] + nudge * way[i]));
+                        b.pruning = Pruning(std::array::from_fn(|i| middle[i] - nudge * way[i]));
+                        let opening = book[next.fetch_add(1, Ordering::Relaxed) % book.len()];
+                        let mut result = 0.0;
+                        for a_white in [true, false] {
+                            a.clear();
+                            b.clear();
+                            let players = if a_white { [&mut a, &mut b] } else { [&mut b, &mut a] };
+                            let white = 2.0 * play(opening, players, &limits).0 as f64 - 1.0;
+                            result += if a_white { white } else { -white };
+                        }
+                        let mut sums = sums.lock().unwrap();
+                        sums.0 += 1;
+                        sums.1 += result * result;
+                        sums.2.iter_mut().zip(way).for_each(|(s, w)| *s += result * w as f64);
+                        if sums.0 % 20 == 0 {
+                            let slopes: Vec<_> = sums.2.iter().map(|s| s.to_string()).collect();
+                            let text = format!("{} {}\n{}\n", sums.0, sums.1, slopes.join(" "));
+                            std::fs::write(&o.output, text)?;
+                        }
+                    }
+                    Ok(())
+                })
+            })
+            .collect();
+        workers.into_iter().try_for_each(|w| w.join().expect("worker panicked"))
+    })
+}
+
 /// Scores positions from other games, such as human games from Lichess, with
 /// Stardust's own search. Reads `fen|result` lines (result for White: 0, 0.5
 /// or 1) from standard input and writes binary records like `gen-positions`:

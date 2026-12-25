@@ -171,6 +171,18 @@ elif what == "v3":
     check_quota(hours)
     push(slug(r, threats, hard), slug(r, threats, hard), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{src_slug}"] if r > 1 else [])
+elif what == "slopes":
+    # slopes SEED [HOURS] [NODES] [REF]: which way each search setting should go (`pruning-slopes`, CPU).
+    # Runs with different seeds add up: tools/pruning_step.py.
+    seed, hours, nodes, ref = (sys.argv[2:] + ["11.3", "50000", "main"][len(sys.argv) - 3:])[:4]
+    run = ("!curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal -q\n!git clone -q https://github.com/farilyaz/Stardust /tmp/sd\n"
+           f"!cd /tmp/sd && git checkout -q {ref} && RUSTFLAGS='-C target-cpu=native' ~/.cargo/bin/cargo build --release -q --bin stardust"
+           f" && ./target/release/stardust pruning-slopes --out /kaggle/working/slopes{seed}.txt --seed {seed} --hours {hours} --nodes {nodes} --threads 4"
+           f" && cut -c1-200 /kaggle/working/slopes{seed}.txt")
+    book = notebook("tune.ipynb", {})
+    push(f"stardust-slopes-{seed}", f"stardust-slopes-{seed}",
+         {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
+          "metadata": book["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
 elif what == "tune":
     # tune [KERNEL]: tune for the network in that notebook's output (nova-1024.nnue or v3-1024.nnue,
     # e.g. stardust-v3-train-2)
