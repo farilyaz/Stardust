@@ -772,11 +772,17 @@ mod x86 {
         _mm_max_epi16 as max, _mm_min_epi16 as min, _mm_mullo_epi16 as mullo,
         _mm_set1_epi16 as all, _mm_setzero_si128 as zero,
     };
-    #[cfg(target_feature = "avx2")]
+    #[cfg(all(target_feature = "avx2", not(target_feature = "avx512bw")))]
     use std::arch::x86_64::{
         __m256i as Lanes, _mm256_add_epi32 as add, _mm256_loadu_si256 as load,
         _mm256_madd_epi16 as madd, _mm256_max_epi16 as max, _mm256_min_epi16 as min,
         _mm256_mullo_epi16 as mullo, _mm256_set1_epi16 as all, _mm256_setzero_si256 as zero,
+    };
+    #[cfg(target_feature = "avx512bw")]
+    use std::arch::x86_64::{
+        __m512i as Lanes, _mm512_add_epi32 as add, _mm512_loadu_si512 as load,
+        _mm512_madd_epi16 as madd, _mm512_max_epi16 as max, _mm512_min_epi16 as min,
+        _mm512_mullo_epi16 as mullo, _mm512_set1_epi16 as all, _mm512_setzero_si512 as zero,
     };
     pub const LANES: usize = size_of::<Lanes>() / 2;
 
