@@ -1563,6 +1563,10 @@ impl Searcher {
                 } else if !board.see_ge(m, limit) {
                     continue;
                 }
+            } else if m.is_quiet() && best > -MATE_BOUND {
+                // One way out of check that does not lose at once is enough: only
+                // captures might do much better.
+                continue;
             }
             self.prefetch(board.hash_after(m));
             let mut next = *board;
