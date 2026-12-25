@@ -8,6 +8,11 @@
 #
 # PRICE is dollars per hour, DOLLARS what each training may cost. Odd positions (stray*.bin
 # from kaggle/stray.ipynb) go into $WORK/odd first; ODD_SHARE=0 trains without them.
+# It never runs up more than MAX_DOLLARS (scripts/spend-guard.sh): all trainings are shortened
+# equally if preparation ran long, and the work ends at the limit. Each training is tried for
+# half a minute before anything slow starts. When the work ends, for any reason, a RunPod
+# machine waits GRACE minutes for the results to be copied and stops itself (`touch $WORK/keep`
+# prevents it). A stopped machine still costs its disk: DELETE it once everything is copied.
 # Safe to start again after a stop: finished parts are skipped, a training resumes.
 # Networks end up in $WORK/out, and $WORK/result.txt has the summary. No keys are used.
 main() {
@@ -27,10 +32,17 @@ BRANCH=${BRANCH:-lab}
 HOURS=${HOURS:-$(python3 -c "print(round($DOLLARS / $PRICE, 2))")}
 mkdir -p "$WORK/out" "$WORK/odd" && cd "$WORK" || exit 1
 say() { echo "$(date -u +%H:%M) $*" | tee -a "$WORK/result.txt"; }
-stop() { say "STOPPED: $*"; exit 1; }
+exec 9> "$WORK/lock"
+flock -n 9 || { echo "already running"; exit 1; }
+curl -sSfL --retry 5 "https://raw.githubusercontent.com/farilyaz/Stardust/$BRANCH/scripts/spend-guard.sh" -o spend-guard.sh || exit 1
+. ./spend-guard.sh
+stop() { finish "STOPPED: $*"; }
 SUDO=$([ "$(id -u)" = 0 ] || echo sudo)
 
-say "$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null || echo 'no NVIDIA card'), $(nproc) processors, $(df -Ph "$WORK" | awk 'NR==2 {print $4}') free; $HOURS h each at \$$PRICE an hour"
+say "$(nvidia-smi --query-gpu=name,memory.total --format=csv,noheader 2>/dev/null || echo 'no NVIDIA card'), $(nproc) processors, $(df -Ph "$WORK" | awk 'NR==2 {print $4}') free; $HOURS h each at \$$PRICE an hour, at most \$$MAX_DOLLARS"
+guard 9>&- & guard=$!
+trap 'kill $guard 2>/dev/null' EXIT
+machine_ok
 if [ ! -d Stardust ]; then
   $SUDO apt-get update -qq >/dev/null 2>&1
   $SUDO apt-get install -y -qq git curl build-essential python3-pip >/dev/null 2>&1
@@ -39,6 +51,7 @@ if [ ! -d Stardust ]; then
 fi
 export PATH="$HOME/.cargo/bin:$PATH"
 python3 -c "import torch, numpy" 2>/dev/null || pip install -q torch numpy || stop "PyTorch did not install"
+[ -n "${ALLOW_CPU:-}" ] || python3 -c "import torch; torch.zeros(1).cuda()" || stop "PyTorch cannot use the card"
 cd Stardust || exit 1
 export RUSTFLAGS="-C target-cpu=native"
 cargo build --release -q && (cd tools/binpack-text && cargo build --release -q) || stop "Stardust did not build"
@@ -50,23 +63,47 @@ if [ "$ODD_SHARE" != 0 ]; then
   extra=(--extra "$odd" --extra-share "$ODD_SHARE")
 fi
 
-# Every training must see the same positions, so all the data is made first.
-if [ ! -e "$WORK/data-ready" ]; then
-  say "preparing data"
-  WORK="$WORK" MONTHS="$MONTHS" KEEP="$KEEP" CONVERTERS="$CONVERTERS" SCALE="${SCALE:-1000}" PREPARE=1 scripts/nova-overnight.sh
-  [ "$(ls "$WORK"/shards/*.bin 2>/dev/null | wc -l)" -ge "${MIN_SHARDS:-60}" ] || stop "too little data; see $WORK/logs"
-  touch "$WORK/data-ready"
-fi
-say "$(ls "$WORK"/shards/*.bin | wc -l) shards, $(du -ch "$WORK"/shards/*.bin | tail -1 | cut -f1)"
-
 train() { # name, trainer options
   local name=$1; shift
-  python3 kaggle/train_gpu.py --watch "$WORK/shards/*.bin" --epoch-positions "$EPOCH" --patience 1000 \
-    ${extra[@]+"${extra[@]}"} --out "$WORK/out/$name" "$@" >> "$WORK/out/$name.log" 2>&1
+  python3 kaggle/train_gpu.py --watch "${SHARDS:-$WORK/shards/*.bin}" --epoch-positions "$EPOCH" --patience 1000 \
+    ${extra[@]+"${extra[@]}"} --out "${DIR:-$WORK/out}/$name" "$@" >> "${DIR:-$WORK/out}/$name.log" 2>&1
 }
 # The transformer's batch and rate are its own, about 8 GB of GPU memory at any width;
 # the other two share theirs.
 mentor() { echo --arch mentor --hidden "$1" --batch "${MENTOR_BATCH:-$((1048576 / $1))}" --lr "${MENTOR_LR:-0.001}"; }
+options() { # run, mentor's width -> $file, $opts
+  case $1 in
+    basic) file=basic.nnue; opts="--hidden 1024 --init nets/stardust.nnue --lr ${LR:-0.0005} --batch ${BATCH:-16384}" ;;
+    doubletake) file=doubletake.nnue; opts="--arch doubletake --hidden 1024 --init nets/doubletake.nnue --lr ${LR:-0.0005} --batch ${BATCH:-16384}" ;;
+    mentor) file=mentor.weights; opts=$(mentor "$2") ;;
+    *) stop "no such run: $1" ;;
+  esac
+}
+
+# Half a minute of every training on the odd positions, before the slow and costly steps.
+if [ -n "$odd" ] && [ "$ODD_SHARE" != 0 ] && [ ! -e "$WORK/checks/passed" ]; then
+  checks=$(mktemp -d "$WORK/checks/XXXXXX")
+  for run in $RUNS; do
+    options "$run" 128
+    SHARDS=${odd%%,*} DIR=$checks EPOCH=${CHECK_EPOCH:-5000000} train "$file" --hours 0.008 $opts \
+      && grep -q "^epoch.*held-out loss 0\.0" "$checks/$file.log" \
+      || stop "the check of $run failed: $(tail -1 "$checks/$file.log")"
+    say "check of $run passed: $(grep -oE "[0-9,]+ positions a second" "$checks/$file.log" | tail -1)"
+  done
+  touch "$WORK/checks/passed"
+fi
+
+# Every training must see the same positions, so all the data is made first.
+if [ ! -e "$WORK/data-ready" ]; then
+  say "preparing data"
+  WORK="$WORK" MONTHS="$MONTHS" KEEP="$KEEP" CONVERTERS="$CONVERTERS" SCALE="${SCALE:-1000}" PREPARE=1 scripts/nova-overnight.sh
+  over
+  [ "$(ls "$WORK"/shards/*.bin 2>/dev/null | wc -l)" -ge "${MIN_SHARDS:-180}" ] || stop "too little data; see $WORK/logs"
+  touch "$WORK/data-ready"
+fi
+say "$(ls "$WORK"/shards/*.bin | wc -l) shards, $(du -ch "$WORK"/shards/*.bin | tail -1 | cut -f1)"
+HOURS=$(fair_hours "$(echo $RUNS | wc -w)")
+say "about \$$(spent) spent so far; $HOURS h for each training"
 
 case " $RUNS " in *" mentor "*)
   [ -e "$WORK/mentor-width" ] && MENTOR=$(cat "$WORK/mentor-width")
@@ -87,18 +124,14 @@ case " $RUNS " in *" mentor "*)
 esac
 
 for run in $RUNS; do
+  over
   [ -e "$WORK/out/$run.done" ] && continue
-  case $run in
-    basic) file=basic.nnue; opts="--hidden 1024 --init nets/stardust.nnue --lr ${LR:-0.0005} --batch ${BATCH:-16384}" ;;
-    doubletake) file=doubletake.nnue; opts="--arch doubletake --hidden 1024 --init nets/doubletake.nnue --lr ${LR:-0.0005} --batch ${BATCH:-16384}" ;;
-    mentor) file=mentor.weights; opts=$(mentor "$MENTOR") ;;
-    *) stop "no such run: $run" ;;
-  esac
+  options "$run" "$MENTOR"
   say "training $run for $HOURS h"
-  train "$file" --hours "$HOURS" $opts || { say "$run FAILED: $(tail -1 "$WORK/out/$file.log")"; continue; }
+  train "$file" --hours "$HOURS" $opts || { over; say "$run FAILED: $(tail -1 "$WORK/out/$file.log")"; continue; }
   touch "$WORK/out/$run.done"
   say "$run: $(grep '^start' "$WORK/out/$file.log" | head -1); $(grep '^epoch.*best so far' "$WORK/out/$file.log" | tail -1)"
 done
-say "all done: copy $WORK/out, then DELETE this machine"
+finish "all done"
 }
 main < /dev/null
