@@ -4,6 +4,8 @@ What changed in the engine since version 1.0.0, newest first. Elo is from matche
 
 ## Not released yet
 
+**Everything together against version 1.0.0: +151.6 ± 36.2** at 60 s + 0.6 s (`eaa4e8d6` against `ba5e482f`, SPRT passed, 25 December). The match stopped as soon as it passed, so the true gain may be somewhat smaller.
+
 ### 2026-12-25
 
 - **All speedups of 24 and 25 December together: +54.0 ± 18.7.** They are:
