@@ -2,13 +2,13 @@
 
 Money for Stardust comes from its community, so every payment is written down here: before it is made as a plan, afterwards with what it really cost and what it bought. Payments are made by the author.
 
-**Recorded so far: $0.00 spent.**
+**So far: $10.00 paid in, $0.00 of it used.**
 
 ## Payments
 
 | Date | Paid to | For | Planned | Actual | Result |
 |---|---|---|---:|---:|---|
-| not yet | RunPod | One RTX 4090 for about 19 hours: Basic, Doubletake and Mentor trained on the same data for the same hours | $10.00 deposit; about $6.90 of it used | | |
+| 2026-12-25 | RunPod | Deposit for one RTX 4090 for about 20 hours: Basic, Doubletake and Mentor trained on the same data for the same hours | $10.00; about $7 of it used | $10.00 paid in, nothing used yet | |
 
 Transfer and exchange fees get their own rows. Money left on an account is not spent, but cannot come back from RunPod (its deposits are not refundable), so it is noted under the payment.
 
