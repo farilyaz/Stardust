@@ -1119,7 +1119,7 @@ impl Searcher {
         if !pv_node && !in_check && !is_mate(beta) && excluded.is_none() {
             // Margins widen with uncertainty: prune only when the score is trustworthy.
             let margin = self.pruning.winning(depth - improving as i32, eval.uncertainty);
-            if self.pruning.reaches(depth, 0) && eval.score - margin >= beta {
+            if depth <= 14 && eval.score - margin >= beta {
                 return eval.score;
             }
             if self.pruning.reaches(depth, 1)
