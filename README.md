@@ -31,11 +31,20 @@ The evaluator learns from Stardust's own games, from human games on Lichess scor
 |---|---|---:|---|---:|
 | Stockfish, `UCI_Elo` 3190 (played by version 1.0.0) | 60 s + 0.6 s | 60 | 32 / 18 / 10 | **+134 ± 59** |
 
-**Version 2.0.0 is +151.6 ± 36.2 Elo stronger than 1.0.0** at 60 s + 0.6 s, one thread each. The match stopped as soon as it passed, so the true gain may be somewhat smaller, and gains against an engine's own older version are usually smaller against other engines.
-
 One thread each, December 2026. Stockfish's `UCI_Elo` setting is a rough yardstick, not a rating list, so this puts Stardust somewhere above 3190 on that scale. Version 1.0.0 has been submitted to CCRL for an official rating.
 
 The search-worthiness network is still being trained: it is not built into the release yet, and is used by StarWanderer (`WorthMode=6`, the model instead of the hand-written move pruning). New versions are trained and tested against each other every few hours ([TRAINING.md](TRAINING.md)).
+
+## Releases
+
+| Version | Date | Estimated Elo | Gain over the version before | Main changes |
+|---|---|---:|---:|---|
+| [**2.0.0**](https://github.com/farilyaz/Stardust/releases/tag/v2.0.0) | 26 December 2026 | about 3400 | **+152 ± 36** | Network trained on Leela Chess Zero's public data, a much faster engine, better use of its clock |
+| [1.0.0](https://github.com/farilyaz/Stardust/releases/tag/v1.0.0) | 12 December 2026 | about 3320 | first release | 1,024-neuron network, hand-written pruning tuned by self-play |
+
+**Gain** is measured: a match between the two versions at 60 s + 0.6 s, one thread each, with a 95% margin. It stopped as soon as it passed, so the true gain may be somewhat smaller.
+
+**Estimated Elo** is a rough guess on the scale of Stockfish's `UCI_Elo` setting, not a rating-list number. For 1.0.0 it is 3190 plus the +134 ± 59 above. For 2.0.0 it counts only half of the measured gain, because gains against an engine's own older version usually shrink against other engines; it has not been measured directly yet. Every change is in the [changelog](CHANGELOG.md).
 
 ## Install
 
