@@ -245,6 +245,9 @@ elif what == "stockfish":
     settings = {"REFS": " ".join(refs), "OPPONENTS": " ".join(opponents)}
     if "SETS" in os.environ:  # e.g. SETS=2212:10 for 20 games, 10 openings with both colours
         settings["SETS"] = os.environ["SETS"]
+    if "SPLIT" in os.environ:  # a log in game order for every set, and a name of its own
+        settings["SPLIT"] = int(os.environ["SPLIT"])
+        slug += "-logs"
     push(slug, slug, notebook("stockfish.ipynb", settings), gpu=False)
 elif what == "worth-train":
     # One model from the labels of every finished worth notebook.
