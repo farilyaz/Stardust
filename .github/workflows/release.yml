@@ -124,6 +124,7 @@ jobs:
       - name: Checksums
         run: cd out && sha256sum * > SHA256SUMS && cat SHA256SUMS
       - run: cp src/install.sh out/install.sh
-      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Stardust $GITHUB_REF_NAME" --generate-notes
+      # The notes are written beforehand in dist/notes/<tag>.md: they carry the credit for the training data.
+      - run: gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --title "Stardust $GITHUB_REF_NAME" --notes-file "src/dist/notes/$GITHUB_REF_NAME.md"
         env:
           GH_TOKEN: ${{ github.token }}

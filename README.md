@@ -29,7 +29,9 @@ The evaluator learns from Stardust's own games, from human games on Lichess scor
 
 | Opponent | Time control | Games | Wins / draws / losses | Elo difference |
 |---|---|---:|---|---:|
-| Stockfish, `UCI_Elo` 3190 | 60 s + 0.6 s | 60 | 32 / 18 / 10 | **+134 ± 59** |
+| Stockfish, `UCI_Elo` 3190 (played by version 1.0.0) | 60 s + 0.6 s | 60 | 32 / 18 / 10 | **+134 ± 59** |
+
+**Version 2.0.0 is +151.6 ± 36.2 Elo stronger than 1.0.0** at 60 s + 0.6 s, one thread each. The match stopped as soon as it passed, so the true gain may be somewhat smaller, and gains against an engine's own older version are usually smaller against other engines.
 
 One thread each, December 2026. Stockfish's `UCI_Elo` setting is a rough yardstick, not a rating list, so this puts Stardust somewhere above 3190 on that scale. Version 1.0.0 has been submitted to CCRL for an official rating.
 
