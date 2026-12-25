@@ -8,7 +8,7 @@ Money for Stardust comes from its community, so every payment is written down he
 
 | Date | Paid to | For | Planned | Actual | Result |
 |---|---|---|---:|---:|---|
-| 2026-12-25 | RunPod | Deposit for one RTX 4090 for about 20 hours: Basic, Doubletake and Mentor trained on the same data for the same hours | $10.00; about $7 of it used | $10.00 paid in, nothing used yet | |
+| 2026-12-25 | RunPod | Deposit for one RTX 4090 for about 20 hours: Basic, Doubletake and Mentor trained on the same data, Basic for longer | $10.00; about $9.20 of it used | $10.00 paid in, nothing used yet | |
 
 Transfer and exchange fees get their own rows. Money left on an account is not spent, but cannot come back from RunPod (its deposits are not refundable), so it is noted under the payment.
 
@@ -20,15 +20,18 @@ Kaggle: all matches, tuning and the network trainings of rounds 1 to 4, within i
 
 ## Plan for the first paid run
 
-| Part | Hours | At $0.34 an hour |
-|---|---:|---:|
-| Checks and preparing the data | about 1 | $0.34 |
-| Three trainings of 6 hours | 18 | $6.12 |
-| Copying the results | under 1 | $0.10 to $0.34 |
-| 120 GB of disk | 20 | about $0.35 |
-| **Total** | **about 20** | **about $6.90 to $7.15** |
+One RTX 4090 at $0.34 an hour, with 120 GB of disk about $0.36. The author chose a larger share for the main network.
 
-The price and the speed of the card are only known on the day. The script's own limit is $8.
+| Part | Hours | Cost |
+|---|---:|---:|
+| Checks and preparing the data | about 1 | $0.36 |
+| Basic, the main network | about 11 | $4.00 |
+| Doubletake | about 6.3 | $2.30 |
+| Mentor | about 6.3 | $2.30 |
+| Copying the results | up to 0.75 | $0.27 |
+| **Total** | **about 25.5** | **about $9.20** |
+
+The training script stops at $9.10, and RunPod is told to stop the machine before $9.50.
 
 ## Rules for paid machines
 
