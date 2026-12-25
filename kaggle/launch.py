@@ -19,6 +19,7 @@
                                                  # net=KERNEL:FILE plays TEST with a trained network,
                                                  # test=Name=Value,... and base=... set UCI options
     python3 kaggle/launch.py stockfish REF [REF...] [vs sf_18@20+0.2 sf_19:3190@60+0.6]  # 50 games against each Stockfish (CPU); SETS=2212:10 before it for 20
+    python3 kaggle/launch.py losses REF KERNEL [KERNEL...]  # why games against Stockfish were lost, move by move (CPU)
     python3 kaggle/launch.py status              # what is running
 
 Needs the Kaggle CLI signed in (kaggle auth login, or a token in ~/.kaggle) and a phone-verified account
@@ -245,10 +246,19 @@ elif what == "stockfish":
     settings = {"REFS": " ".join(refs), "OPPONENTS": " ".join(opponents)}
     if "SETS" in os.environ:  # e.g. SETS=2212:10 for 20 games, 10 openings with both colours
         settings["SETS"] = os.environ["SETS"]
+    if "OPTIONS" in os.environ:  # one big game at a time: OPTIONS=Threads=4,Hash=8192 SPLIT=1 SETS=2217:1
+        settings.update(OPTIONS=os.environ["OPTIONS"], TABLES=1)
+        slug += "-big"
     if "SPLIT" in os.environ:  # a log in game order for every set, and a name of its own
         settings["SPLIT"] = int(os.environ["SPLIT"])
         slug += "-logs"
     push(slug, slug, notebook("stockfish.ipynb", settings), gpu=False)
+elif what == "losses":
+    # Why games were lost: the finished Stockfish matches named, move by move. GAMES=2 for a trial.
+    ref = subprocess.run(["git", "rev-parse", "--short=8", sys.argv[2]], cwd=HERE, check=True, capture_output=True, text=True).stdout.strip()
+    trial = int(os.environ.get("GAMES", 0))
+    slug = f"stardust-losses-{ref}" + ("-trial" if trial else "")
+    push(slug, slug, notebook("losses.ipynb", {"REF": ref, "GAMES": trial}), gpu=False, kernels=[f"{USER}/{k}" for k in sys.argv[3:]])
 elif what == "worth-train":
     # One model from the labels of every finished worth notebook.
     done = [k for k in mine("stardust-worth-") if not k.endswith("-train") and "COMPLETE" in kaggle("kernels", "status", k)]
