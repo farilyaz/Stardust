@@ -1,0 +1,17 @@
+name: Spending guard
+on:
+  push:
+    branches: [lab]
+    paths: [scripts/train-three.sh, scripts/spend-guard.sh, scripts/rehearse-guard.sh, .github/workflows/guard.yml]
+permissions:
+  contents: read
+jobs:
+  guard:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - run: pip install -q torch numpy --index-url https://download.pytorch.org/whl/cpu --extra-index-url https://pypi.org/simple
+      - run: cargo build --release -q && (cd tools/binpack-text && cargo build --release -q)
+        env: { RUSTFLAGS: "-C target-cpu=native" }
+      - run: bash scripts/rehearse-guard.sh
