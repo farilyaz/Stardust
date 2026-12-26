@@ -225,14 +225,31 @@ def save_nova(net, path):
     f32 = lambda t: t.detach().float().cpu().numpy().astype("<f4").tobytes()
     w2 = net.w2.detach().permute(0, 2, 1)  # [bucket][input][L2], for the engine's sparse product
     parts = [b"SDNNUE05", struct.pack("<I", net.h), bytes(net.kings),
-             bytes([NOVA_BUCKETS, NOVA_L2, NOVA_L3, net.l4]),
+             bytes([NOVA_BUCKETS, NOVA_L2, NOVA_L3, getattr(net, "l4", 0)]),
              rounded(net.merged().clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
              rounded(net.fb.clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
              rounded(w2.clamp(-LIMIT, LIMIT), QB).astype("<i1").tobytes(),
              f32(net.b2), f32(net.w3), f32(net.b3),
-             *([f32(net.w5), f32(net.b5)] if net.l4 else []), f32(net.w4), f32(net.b4)]
+             *([f32(net.w5), f32(net.b5)] if getattr(net, "l4", 0) else []), f32(net.w4), f32(net.b4)]
     with open(path, "wb") as f:
         f.write(b"".join(parts))
+
+
+def save_tide(net, path):
+    """An SDNNUE08 file: a Nova file (the fast network) after a short header, then the slow network."""
+    f32 = lambda t: t.detach().float().cpu().numpy().astype("<f4").tobytes()
+    save_nova(net, path + ".fast")
+    fast = open(path + ".fast", "rb").read()
+    os.remove(path + ".fast")
+    rows = net.ss[:256].view(4, 64, net.slow)[[0, 2]]  # own pawns, other pawns
+    parts = [b"SDNNUE08", struct.pack("<5I", net.slow, net.neck, int(net.gate), int(net.scales), len(fast)), fast,
+             f32(rows + net.sp[:256].view(4, 64, net.slow)[[0, 2]]), f32(net.sb), f32(net.s2.weight.t()), f32(net.s2.bias)]
+    for on, layer in ((net.gate, "sg"), (net.scales, "sl")):
+        if on:
+            parts += [f32(getattr(net, layer).weight.t()), f32(getattr(net, layer).bias)]
+    with open(path + ".tmp", "wb") as f:
+        f.write(b"".join(parts))
+    os.replace(path + ".tmp", path)
 
 
 def load_nova(net, path):
@@ -326,11 +343,12 @@ class Tide(torch.nn.Module):
     change seldom, so the engine keeps its answers in a table. It writes settings for the fast one:
     a factor for every product of the first layer (`gate`), and weights of the head (`head`)."""
 
-    def __init__(self, hidden, kings, slow=256, gate=True, head=True, moves="", neck=0):
+    def __init__(self, hidden, kings, slow=256, gate=True, head=True, moves="", neck=0, scales=False, sees="kings"):
         super().__init__()
         self.h, self.kings, self.slow, self.gate, self.head = hidden, list(kings), slow, gate, head
         self.moves, self.tables = moves, None
-        self.layers = ("tide", slow, int(gate), int(head), moves, neck)
+        self.scales, self.sees = scales, sees
+        self.layers = ("tide", slow, int(gate), int(head), moves, neck, int(scales), sees)
         self.rows = (max(kings) + 1) * FEATURES
         self.ft = torch.nn.Parameter(torch.zeros(self.rows + 1, hidden))
         self.factor = torch.nn.Parameter((torch.rand(FEATURES + 1, hidden) - 0.5) * 0.2)
@@ -356,6 +374,9 @@ class Tide(torch.nn.Module):
         if head:
             self.sh = torch.nn.Linear(2 * slow, l3 * (2 * l2 + 1))
             torch.nn.init.zeros_(self.sh.weight), torch.nn.init.zeros_(self.sh.bias)
+        if scales:  # a factor for each of L2's 32 outputs and L3's 32 sums, and 32 shifts of those
+            self.sl = torch.nn.Linear(2 * slow, 2 * l2 + 2 * l3)
+            torch.nn.init.zeros_(self.sl.weight), torch.nn.init.zeros_(self.sl.bias)
         if moves:  # a score for every (piece kind, from) and (piece kind, to), to order quiet moves by
             self.table = z(768)
             if moves in ("slow", "all"):
@@ -407,11 +428,13 @@ class Tide(torch.nn.Module):
         kind = idx // 64
         which = torch.full_like(kind, 4)
         for k, piece in enumerate((0, 5, 6, 11)):
+            if piece % 6 == 5 and self.sees == "pawns":
+                continue
             which = torch.where(kind == piece, k, which)
         keep = which < 4
         sq = idx % 64
         king = (torch.where(which == 1, sq, 0)).sum(1, keepdim=True)
-        king = king // 8 * 4 + king % 8
+        king = king // 8 * 4 + king % 8  # 0 when it sees only pawns
         at = which * 64 + sq
         shared = torch.where(keep, at, 4 * 64)
         paired = torch.where(keep, king * 256 + at, SLOW_PAIRS)
@@ -428,7 +451,11 @@ class Tide(torch.nn.Module):
             x = (F.embedding_bag(idx_b, self.ft, mode="sum", padding_idx=self.rows)
                  + F.embedding_bag(idx, self.factor, mode="sum", padding_idx=FEATURES) + self.fb).clamp(0, 1)
             x = x[:, :half] * x[:, half:]
-            return (x * (1 + self.sg(slow)).clamp(0, 4)).clamp(0, 1) if self.gate else x
+            if not self.gate:
+                return x
+            g = (1 + self.sg(slow)).clamp(0, 255 / 64)
+            g = g + (torch.round(g * 64) / 64 - g).detach()  # as the engine keeps it
+            return (x * g).clamp(0, 1)
 
         act = torch.cat([side(own_b, own, mine), side(opp_b, opp, theirs)], 1)
         self.seen = torch.cat([mine, theirs], 1), act
@@ -442,7 +469,13 @@ class Tide(torch.nn.Module):
         if self.head:
             more = self.sh(torch.cat([mine, theirs], 1)).view(n, l3, 2 * l2 + 1)
             w3, b3 = w3 + more[:, :, :-1], b3 + more[:, :, -1]
-        z = (torch.bmm(w3, d.unsqueeze(2)).squeeze(2) + b3).clamp(0, 1)
+        if self.scales:
+            t = self.sl(torch.cat([mine, theirs], 1))
+            d = d * (1 + t[:, : 2 * l2]).clamp(0, 4)
+        z = torch.bmm(w3, d.unsqueeze(2)).squeeze(2) + b3
+        if self.scales:
+            z = z * (1 + t[:, 2 * l2 : 2 * l2 + l3]).clamp(0, 4) + t[:, 2 * l2 + l3 :]
+        z = z.clamp(0, 1)
         out = torch.bmm(self.w4[bucket], torch.cat([z, d], 1).unsqueeze(2)).squeeze(2) + self.b4[bucket]
         self.busy = (act > 0).float().mean().detach()
         return out[:, 0], out[:, 1]
@@ -673,7 +706,9 @@ def rounded(x, scale):
 
 
 def save(net, path):
-    if MENTOR or isinstance(net, Tide):  # no engine format yet: the plain weights
+    if isinstance(net, Tide) and net.neck and net.sees == "pawns" and not net.head:
+        return save_tide(net, path)
+    if MENTOR or isinstance(net, Tide):  # no engine format: the plain weights
         with open(path + ".tmp", "wb") as f:
             torch.save({"dim": getattr(net, "dim", None), "kings": getattr(net, "kings", None), "layers": net.layers if isinstance(net, Tide) else None, "net": {k: v.cpu() for k, v in net.state_dict().items()}}, f)
         return os.replace(path + ".tmp", path)
@@ -827,6 +862,7 @@ def main():
     ap.add_argument("--l4", type=int, default=0, help="nova: neurons in a third hidden layer (0: none)")
     ap.add_argument("--slow", type=int, default=256, help="tide: width of the slow network")
     ap.add_argument("--neck", type=int, default=0, help="tide: width of the slow network's answer (0: as wide as --slow)")
+    ap.add_argument("--sees", choices=["kings", "pawns"], default="kings", help="tide: pawns and kings, or only pawns")
     ap.add_argument("--writes", default="gate,head", help="tide: what the slow network writes: gate, head or both")
     ap.add_argument("--moves", choices=["", "table", "slow", "all"], default="",
                     help="tide: also learn a table that orders quiet moves: one for all positions, "
@@ -973,7 +1009,8 @@ def main():
         layers = ("doubletake",)
         net = Doubletake(args.hidden, layout, args.freeze).to(dev)
     elif args.arch == "tide":
-        net = Tide(args.hidden, layout, args.slow, "gate" in args.writes, "head" in args.writes, args.moves, args.neck).to(dev)
+        net = Tide(args.hidden, layout, args.slow, "gate" in args.writes, "head" in args.writes, args.moves, args.neck,
+                   "scales" in args.writes, args.sees).to(dev)
         layers = net.layers
     else:
         net = (Nova(args.hidden, layout, args.l4) if NOVA else Net(args.hidden, layout, layers)).to(dev)

@@ -123,6 +123,148 @@ pub struct Network {
     pub output_biases: Vec<i32>,
     /// Nova's deep head; `None` for the single output layer.
     pub head: Option<Box<Head>>,
+    /// The slow network, in two-clock networks.
+    pub tide: Option<Box<Tide>>,
+}
+
+/// The slow network of a two-clock network (`SDNNUE08`, RESEARCH-V4.md). It reads only the pawns
+/// and writes settings for the fast one. Its answers are kept in a `TideCache`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tide {
+    slow: usize,
+    /// How wide its answer for one side's view is.
+    neck: usize,
+    /// [own or other pawn][square][slow]
+    rows: Vec<f32>,
+    bias: Vec<f32>,
+    /// [slow][neck], one row an input
+    s2: Vec<f32>,
+    b2: Vec<f32>,
+    /// [neck][hidden / 2]: a factor for every product of one side's view; empty without them.
+    gate: Vec<f32>,
+    gate_bias: Vec<f32>,
+    /// [2 neck][SCALES], the side to move's answer first: factors for L2's outputs and L3's
+    /// sums, then shifts of L3's sums; empty without them.
+    scale: Vec<f32>,
+    scale_bias: Vec<f32>,
+}
+
+/// The slow network's answers, by pawns. One per search thread.
+#[derive(Clone, Default)]
+pub struct TideCache {
+    owner: usize,
+    /// White's and Black's pawns, and in their never used first two bits who sees the board mirrored.
+    keys: Vec<[u64; 2]>,
+    /// [entry][colour][hidden / 2]: the factor times 64.
+    gates: Vec<u8>,
+    /// [entry][side to move]
+    scales: Vec<[f32; SCALES]>,
+}
+
+const TIDE_MAGIC: &[u8; 8] = b"SDNNUE08";
+const TIDE_ENTRIES: usize = 1 << 12;
+/// Numbers the slow network writes for the head.
+const SCALES: usize = 2 * L2 + 2 * L3;
+/// One, as a factor for a product.
+const GATE_ONE: f32 = 64.0;
+
+/// What the slow network says of one position.
+struct Settings<'a> {
+    /// White's and Black's factors, one after the other; empty without them.
+    gates: &'a [u8],
+    scales: Option<&'a [f32; SCALES]>,
+}
+
+/// `out += w^T x` for rows `w[i]` of `out`'s length, four rows a pass.
+fn add_rows(out: &mut [f32], w: &[f32], x: &[f32]) {
+    let n = out.len();
+    let mut pairs = x.chunks_exact(4).zip(w.chunks_exact(4 * n));
+    for (x, w) in &mut pairs {
+        let ((a, b), (c, d)) = (w[..2 * n].split_at(n), w[2 * n..].split_at(n));
+        for i in 0..n {
+            let two = fused(fused(out[i], a[i], x[0]), b[i], x[1]);
+            out[i] = fused(fused(two, c[i], x[2]), d[i], x[3]);
+        }
+    }
+    let done = x.len() / 4 * 4;
+    for (x, w) in x[done..].iter().zip(w[done * n..].chunks_exact(n)) {
+        out.iter_mut().zip(w).for_each(|(o, w)| *o = fused(*o, *w, *x));
+    }
+}
+
+impl Tide {
+    /// The slow network's view of the board for one side.
+    fn think(&self, board: &Board, view: Color) -> Vec<f32> {
+        let mut x = self.bias.clone();
+        let mirror = mirrored(board, view);
+        for (which, c) in [view, !view].into_iter().enumerate() {
+            for sq in Squares(board.bb(c, Kind::Pawn)) {
+                let at = which * 64 + feature(view, mirror, c, Kind::Pawn, sq) % 64;
+                let row = &self.rows[at * self.slow..][..self.slow];
+                x.iter_mut().zip(row).for_each(|(x, w)| *x += w);
+            }
+        }
+        x.iter_mut().for_each(|x| *x = x.clamp(0.0, 1.0));
+        let mut y = self.b2.clone();
+        add_rows(&mut y, &self.s2, &x);
+        y.iter_mut().for_each(|y| *y = if *y < 0.0 { *y * 0.05 } else { *y });
+        y
+    }
+
+    /// The settings for this position, from the table if they are there.
+    fn settings<'a>(&self, board: &Board, cache: &'a mut TideCache) -> Settings<'a> {
+        let (owner, half) = (self.rows.as_ptr() as usize, self.gate_bias.len());
+        if cache.owner != owner || cache.gates.len() != TIDE_ENTRIES * 2 * half {
+            *cache = TideCache {
+                owner,
+                keys: vec![[u64::MAX; 2]; TIDE_ENTRIES],
+                gates: vec![0; TIDE_ENTRIES * 2 * half],
+                scales: vec![[0.0; SCALES]; 2 * TIDE_ENTRIES],
+            };
+        }
+        let key = [Color::White, Color::Black]
+            .map(|c| board.bb(c, Kind::Pawn) | mirrored(board, c) as u64);
+        let hash = (key[0].wrapping_mul(0x9E37_79B9_7F4A_7C15).rotate_left(32) ^ key[1])
+            .wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        let at = (hash >> (64 - TIDE_ENTRIES.ilog2())) as usize;
+        let gates = &mut cache.gates[at * 2 * half..][..2 * half];
+        let scales = &mut cache.scales[2 * at..][..2];
+        if cache.keys[at] != key {
+            cache.keys[at] = key;
+            let necks = Color::ALL.map(|view| self.think(board, view));
+            if half > 0 {
+                for (gate, neck) in gates.chunks_exact_mut(half).zip(&necks) {
+                    let mut g = self.gate_bias.clone();
+                    add_rows(&mut g, &self.gate, neck);
+                    for (gate, g) in gate.iter_mut().zip(g) {
+                        *gate = ((1.0 + g) * GATE_ONE + 0.5) as u8; // stops at 0 and 255
+                    }
+                }
+            }
+            if !self.scale.is_empty() {
+                let (mine, theirs) = self.scale.split_at(self.neck * SCALES);
+                for (stm, out) in scales.iter_mut().enumerate() {
+                    out.copy_from_slice(&self.scale_bias);
+                    add_rows(out, mine, &necks[stm]);
+                    add_rows(out, theirs, &necks[1 - stm]);
+                    out[..2 * L2 + L3].iter_mut().for_each(|s| *s = (1.0 + *s).clamp(0.0, 4.0));
+                }
+            }
+        }
+        Settings { gates, scales: (!self.scale.is_empty()).then(|| &scales[board.stm.idx()]) }
+    }
+}
+
+/// Pairwise products times a factor (`GATE_ONE` is one), at most 127.
+#[inline]
+fn gated_products(lo: &[i16], hi: &[i16], gate: &[u8], out: &mut [u8]) {
+    let n = out.len();
+    let (lo, hi, gate) = (&lo[..n], &hi[..n], &gate[..n]);
+    for i in 0..n {
+        let (a, c) = (lo[i].clamp(0, QA as i16) as u16, hi[i].clamp(0, QA as i16) as u16);
+        let g = 2 * gate[i] as u16;
+        out[i] = ((a.wrapping_mul(c) as u32 * g as u32) >> 16).min(127) as u8;
+    }
 }
 
 /// Nova's layers after the first, for each of the 16 output buckets.
@@ -265,6 +407,9 @@ impl Network {
         if data.len() >= 8 && &data[..8] == NOVA_MAGIC {
             return Self::from_nova_bytes(data);
         }
+        if data.len() >= 8 && &data[..8] == TIDE_MAGIC {
+            return Self::from_tide_bytes(data);
+        }
         if data.len() < 12 || (&data[..8] != MAGIC && &data[..8] != MAGIC_V2) {
             return Err("not a Stardust network".into());
         }
@@ -311,7 +456,59 @@ impl Network {
             output_weights: output_weights.into(),
             output_biases,
             head: None,
+            tide: None,
         })
+    }
+
+    /// A Nova file with another magic, then the slow network: u32 slow, u32 neck, u32 gate (0 or
+    /// 1), u32 scale (0 or 1), u32 length of the Nova part, and its numbers in `Tide`'s order.
+    fn from_tide_bytes(data: &[u8]) -> Result<Self, String> {
+        let wrong = || "network file has the wrong length".to_string();
+        let u32s: Vec<usize> = data
+            .get(8..28)
+            .ok_or_else(wrong)?
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|b| u32::from_le_bytes(*b) as usize)
+            .collect();
+        let [slow, neck, gate, scale, len] = u32s[..] else { return Err(wrong()) };
+        if slow == 0 || slow > 1024 || neck == 0 || neck > 1024 || gate > 1 || scale > 1 {
+            return Err("unsupported slow network".into());
+        }
+        let rest = data.get(28..).ok_or_else(wrong)?;
+        let mut net = Self::from_nova_bytes(rest.get(..len).ok_or_else(wrong)?)?;
+        let half = net.hidden / 2;
+        let sizes = [
+            2 * 64 * slow,
+            slow,
+            slow * neck,
+            neck,
+            gate * neck * half,
+            gate * half,
+            scale * 2 * neck * SCALES,
+            scale * SCALES,
+        ];
+        let rest = &rest[len..];
+        if rest.len() != 4 * sizes.iter().sum::<usize>() {
+            return Err(wrong());
+        }
+        let mut numbers = rest.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b));
+        let mut parts = sizes.map(|n| numbers.by_ref().take(n).collect::<Vec<f32>>()).into_iter();
+        let mut next = || parts.next().unwrap();
+        net.tide = Some(Box::new(Tide {
+            slow,
+            neck,
+            rows: next(),
+            bias: next(),
+            s2: next(),
+            b2: next(),
+            gate: next(),
+            gate_bias: next(),
+            scale: next(),
+            scale_bias: next(),
+        }));
+        Ok(net)
     }
 
     fn from_nova_bytes(data: &[u8]) -> Result<Self, String> {
@@ -377,6 +574,7 @@ impl Network {
             output_bytes: Vec::new(),
             output_biases: Vec::new(),
             head: Some(Box::new(Head::new(w2, [b2, w3, b3], third, [w4, b4]))),
+            tide: None,
         })
     }
 
@@ -564,8 +762,14 @@ impl Network {
     }
 
     pub fn evaluate(&self, acc: &Accumulator, board: &Board) -> Eval {
+        self.evaluate_with(acc, board, &mut TideCache::default())
+    }
+
+    /// `evaluate`, with the slow network's earlier answers at hand.
+    pub fn evaluate_with(&self, acc: &Accumulator, board: &Board, cache: &mut TideCache) -> Eval {
         if let Some(head) = &self.head {
-            return self.evaluate_nova(head, acc, board);
+            let tide = self.tide.as_ref().map(|t| t.settings(board, cache));
+            return self.evaluate_nova(head, acc, board, tide);
         }
         // Both outputs share the activations, so each is computed once.
         let sums = self.output_sums(acc, board);
@@ -649,14 +853,26 @@ impl Network {
     }
 
     /// Nova: pairwise product of each side's two halves, then the bucket's head.
-    fn evaluate_nova(&self, head: &Head, acc: &Accumulator, board: &Board) -> Eval {
+    fn evaluate_nova(
+        &self,
+        head: &Head,
+        acc: &Accumulator,
+        board: &Board,
+        tide: Option<Settings>,
+    ) -> Eval {
         let (h, b) = (self.hidden, nova_bucket(board));
         let half = h / 2;
         // Pairwise products, 0 to 127, stm side first: a straight loop that vectorises.
         let mut prods = [0u8; NOVA_MAX];
         for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
             let (lo, hi) = acc.0[view.idx() * h..][..h].split_at(half);
-            pair_products(lo, hi, &mut prods[i * half..][..half]);
+            let out = &mut prods[i * half..][..half];
+            match &tide {
+                Some(t) if !t.gates.is_empty() => {
+                    gated_products(lo, hi, &t.gates[view.idx() * half..][..half], out)
+                }
+                _ => pair_products(lo, hi, out),
+            }
         }
         // L2 as integers, visiting only non-zero products; blocks of 8 zeros are skipped at once.
         let w2 = &head.w2[b * h * L2..][..h * L2];
@@ -675,7 +891,22 @@ impl Network {
             d[k] = c;
             d[L2 + k] = c * c;
         }
-        let mut z = dense(&head.w3t[b * 2 * L2 * L3..][..2 * L2 * L3], &head.b3[b * L3..], &d);
+        let scales = tide.and_then(|t| t.scales);
+        if let Some(s) = scales {
+            d.iter_mut().zip(s).for_each(|(d, s)| *d *= s);
+        }
+        let (w3, b3) = (&head.w3t[b * 2 * L2 * L3..][..2 * L2 * L3], &head.b3[b * L3..]);
+        let mut z = match scales {
+            None => dense(w3, b3, &d),
+            Some(s) => {
+                let mut z = sums(w3, b3, &d);
+                let (factors, shifts) = s[2 * L2..].split_at(L3);
+                for k in 0..L3 {
+                    z[k] = (z[k] * factors[k] + shifts[k]).clamp(0.0, 1.0);
+                }
+                z
+            }
+        };
         if !head.b5.is_empty() {
             z = dense(&head.w5t[b * L3 * L4..][..L3 * L4], &head.b5[b * L4..], &z);
         }
@@ -712,6 +943,12 @@ fn fused(sum: f32, a: f32, b: f32) -> f32 {
 /// vectorises. Clipped to 0..1.
 #[inline]
 fn dense(w: &[f32], bias: &[f32], xs: &[f32]) -> [f32; L3] {
+    sums(w, bias, xs).map(|v| v.clamp(0.0, 1.0))
+}
+
+/// `dense` before the clipping.
+#[inline(always)]
+fn sums(w: &[f32], bias: &[f32], xs: &[f32]) -> [f32; L3] {
     // Two running sums, so that the second pair of inputs need not wait for the first.
     let mut z: [f32; L3] = bias[..L3].try_into().unwrap();
     let mut more = [0f32; L3];
@@ -722,7 +959,7 @@ fn dense(w: &[f32], bias: &[f32], xs: &[f32]) -> [f32; L3] {
         }
     }
     z.iter_mut().zip(more).for_each(|(z, m)| *z += m);
-    z.map(|v| v.clamp(0.0, 1.0))
+    z
 }
 
 /// Values summed in 32 bits at a time. The largest possible sum still fits:
@@ -1041,6 +1278,7 @@ pub(crate) mod tests {
             output_bytes: Vec::new(),
             output_biases: vec![100; 2 * BUCKETS],
             head: None,
+            tide: None,
         };
         net.output_bytes = as_bytes(&net.output_weights);
         net
@@ -1139,6 +1377,7 @@ pub(crate) mod tests {
             output_bytes: Vec::new(),
             output_biases: Vec::new(),
             head: Some(Box::new(head)),
+            tide: None,
         }
     }
 
@@ -1201,6 +1440,46 @@ pub(crate) mod tests {
             let sum: f32 = (0..L3).map(|j| w[k * L3 + j] * xs[j]).sum::<f32>() + bias[k];
             assert!((z[k] - sum.clamp(0.0, 1.0)).abs() < 1e-5);
         }
+    }
+
+    /// A two-clock network's answers are the same from the table as computed afresh.
+    #[test]
+    fn remembered_settings_change_nothing() {
+        let mut net = random_nova(0);
+        let mut rng = Rng(23);
+        let mut f = |n: usize, m: f32| -> Vec<f32> {
+            (0..n).map(|_| (rng.below(2000) as f32 / 1000.0 - 1.0) * m).collect()
+        };
+        let (slow, neck) = (16, 8);
+        net.tide = Some(Box::new(Tide {
+            slow,
+            neck,
+            rows: f(2 * 64 * slow, 0.3),
+            bias: f(slow, 0.3),
+            s2: f(slow * neck, 1.0),
+            b2: f(neck, 1.0),
+            gate: f(neck * net.hidden / 2, 0.5),
+            gate_bias: f(net.hidden / 2, 0.5),
+            scale: f(2 * neck * SCALES, 0.5),
+            scale_bias: f(SCALES, 0.5),
+        }));
+        let (mut cache, mut rng, mut differ) = (TideCache::default(), Rng(29), 0);
+        for _ in 0..20 {
+            let mut board = Board::startpos();
+            for _ in 0..80 {
+                let moves = board.legal_moves();
+                if moves.is_empty() {
+                    break;
+                }
+                board.make_move(moves[rng.below(moves.len())]);
+                let acc = net.refresh(&board);
+                let fresh = net.evaluate(&acc, &board);
+                assert_eq!(net.evaluate_with(&acc, &board, &mut cache), fresh);
+                let plain = net.evaluate_nova(net.head.as_ref().unwrap(), &acc, &board, None);
+                differ += (plain != fresh) as usize;
+            }
+        }
+        assert!(differ > 100);
     }
 
     #[test]

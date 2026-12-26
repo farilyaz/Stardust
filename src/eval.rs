@@ -2,7 +2,7 @@
 //! that search can prune less where the score cannot be trusted.
 use crate::attacks;
 use crate::board::Board;
-use crate::nnue::{Accumulator, Network};
+use crate::nnue::{Accumulator, Network, TideCache};
 use crate::types::*;
 use std::sync::Arc;
 
@@ -34,16 +34,17 @@ impl Evaluator {
             Evaluator::Nnue(n) => Some(n),
         }
     }
-    pub fn evaluate(&self, board: &Board, acc: &Accumulator) -> Eval {
+    pub fn evaluate(&self, board: &Board, acc: &Accumulator, tide: &mut TideCache) -> Eval {
         match self {
             Evaluator::Classic => classic(board),
-            Evaluator::Nnue(net) => net.evaluate(acc, board),
+            Evaluator::Nnue(net) => net.evaluate_with(acc, board, tide),
         }
     }
     /// The score without the uncertainty, which is cheaper.
-    pub fn score(&self, board: &Board, acc: &Accumulator) -> i32 {
+    pub fn score(&self, board: &Board, acc: &Accumulator, tide: &mut TideCache) -> i32 {
         match self {
             Evaluator::Classic => classic(board).score,
+            Evaluator::Nnue(net) if net.tide.is_some() => net.evaluate_with(acc, board, tide).score,
             Evaluator::Nnue(net) => net.score(acc, board),
         }
     }

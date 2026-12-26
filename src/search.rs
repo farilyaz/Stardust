@@ -2,7 +2,7 @@
 use crate::board::Board;
 use crate::clock::Instant;
 use crate::eval::{Eval, Evaluator, MAX_EVAL};
-use crate::nnue::{Accumulator, RefreshCache};
+use crate::nnue::{Accumulator, RefreshCache, TideCache};
 use crate::pruning::{Context, Pruning, SCALE};
 use crate::tt::{Bound, Table};
 use crate::types::*;
@@ -194,6 +194,8 @@ pub struct Searcher {
     reductions: [i32; MAX_PLY + 2],
     acc: Vec<Accumulator>,
     refresh: RefreshCache,
+    /// The slow network's answers for the pawns and kings seen so far.
+    tide: TideCache,
     /// Boards on the current line, and which of them have an accumulator.
     line: Vec<Board>,
     ready: Vec<bool>,
@@ -304,6 +306,7 @@ impl Searcher {
             reductions: [0; MAX_PLY + 2],
             acc: vec![Accumulator::default(); MAX_PLY + 2],
             refresh: RefreshCache::default(),
+            tide: TideCache::default(),
             line: vec![Board::startpos(); MAX_PLY + 2],
             ready: vec![false; MAX_PLY + 2],
             worth_acc: vec![Accumulator::default(); MAX_PLY + 2],
@@ -705,7 +708,7 @@ impl Searcher {
             (key, e) if key == board.hash => e.score,
             _ => {
                 self.sync_accumulators(ply);
-                let score = self.evaluator.score(board, &self.acc[ply]);
+                let score = self.evaluator.score(board, &self.acc[ply], &mut self.tide);
                 self.eval_cache[slot] = (board.hash, Eval { score, uncertainty: UNKNOWN });
                 score
             }
@@ -722,7 +725,7 @@ impl Searcher {
 
     fn network_eval(&mut self, board: &Board, ply: usize) -> Eval {
         self.sync_accumulators(ply);
-        self.evaluator.evaluate(board, &self.acc[ply])
+        self.evaluator.evaluate(board, &self.acc[ply], &mut self.tide)
     }
 
     /// Accumulators are brought up to date only when something reads them.
