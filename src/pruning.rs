@@ -36,7 +36,7 @@ pub struct Context {
 impl Context {
     /// Hand-written reduction, in plies.
     pub fn baseline(&self) -> f32 {
-        let base = 1.1 + (self.depth as f32).ln() * (self.index as f32 + 1.0).ln() / 2.3;
+        let base = 1.6 + (self.depth as f32).ln() * (self.index as f32 + 1.0).ln() / 2.3;
         let mut r = base - self.history as f32 / 10_000.0;
         r += if self.cut_node { 0.8 } else { 0.0 };
         r -= if self.pv { 1.0 } else { 0.0 };
