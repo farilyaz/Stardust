@@ -2,7 +2,7 @@
 
 Money for Stardust comes from its community, so every payment is written down here: before it is made as a plan, afterwards with what it really cost and what it bought. Payments are made by the author.
 
-**So far: $10.00 paid in, $9.07 of it used, $0.93 left** (RunPod's own balance, 26 December, 23:15 IST). All three trainings are finished, copied and checked. The machine is stopped, not yet deleted: its disk holds the 2.0 billion prepared positions for the next training and costs a little for as long as it is kept.
+**So far: $10.00 paid in, $9.07 of it used, $0.93 left** (RunPod's own balance, 26 December, 23:15 IST). All three trainings are finished, copied and checked. The machine was deleted the same evening, with the 2.0 billion prepared positions on its disk; preparing them again took 1.9 hours and $0.67 the first time.
 
 ## Payments
 
