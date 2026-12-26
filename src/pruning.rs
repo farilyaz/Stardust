@@ -3,7 +3,7 @@
 //!
 //! The weights change the hand-written rules, which all zeros leave alone.
 //! They are learned from game results, in `selfplay::learn_pruning`.
-pub const WEIGHTS: usize = 44;
+pub const WEIGHTS: usize = 45;
 
 /// The search was tuned on a network whose scores were about twice as large as
 /// the Leela-trained ones. The fixed part of the pruning margins, and limits
@@ -141,6 +141,11 @@ impl Pruning {
         }
         let w = &self.0;
         let margin = (75.0 + 9.0 * w[21]) * depth as f32;
+        if w[44] > 0.0 {
+            // The expected error scales the whole margin, not a part added to it: a wrong cut
+            // costs more the deeper it is, so growth with depth stays. 45 is a usual error.
+            return (SCALE * margin * (uncertainty.max(4) as f32 / 45.0).powf(w[44])) as i32;
+        }
         (SCALE * margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
     }
 

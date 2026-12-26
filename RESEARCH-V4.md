@@ -89,7 +89,11 @@ From the surest to the least sure fifth the safe margin grows 12 times at 10 pli
 
 The opposite direction, a search ending far *above* the static score, does not fit such a line: the random moves leave pieces hanging, and winning them dominates. So this measurement supports a new margin for one rule only.
 
-The new margin is `k × (10 + error × (1.2 + 0.17 × depth))`, behind weights that are off by default. Games decide.
+The new margin is `k × (10 + error × (1.2 + 0.17 × depth))`, behind weights that are off by default.
+
+**In games it lost.** 300 games each at 40,000 positions a move, same network: with the rule reaching deeper −49.0 ± 26.1 and −52.5 ± 23.7 (`k` = 1 and 0.7), at its old reach −17.4 ± 22.5. For quiet moves, where the measurement did not support it, +6.9 ± 22.3.
+
+The measurement is right, and the conclusion drawn from it was not. It took the same share of mistakes, 2%, at every depth, but a wrong cut with ten plies left throws away much more than one with two plies left, and our present rule is wrong in only 0.1 to 0.7% of its cuts. The growth with depth in everyone's margins is the price of a mistake, not the size of the error. The next form keeps it and lets the expected error **scale** the whole margin.
 
 ## Language
 
