@@ -88,6 +88,9 @@ struct Uci {
 pub fn run() {
     let mut searcher = Searcher::new(256, Evaluator::builtin());
     crate::variant::apply(&mut searcher);
+    // Match build: Mentor advises from the start; `setoption name MentorFile value` turns it off.
+    let mentor = crate::mentor::Mentor::from_bytes(include_bytes!("../nets/stardust.mentor"));
+    searcher.set_mentor(Some(Arc::new(mentor.expect("the built-in Mentor loads"))));
     let mut uci = Uci {
         board: Board::startpos(),
         keys: Vec::new(),
