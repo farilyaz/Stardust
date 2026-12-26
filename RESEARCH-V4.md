@@ -95,6 +95,8 @@ The new margin is `k × (10 + error × (1.2 + 0.17 × depth))`, behind weights t
 
 The measurement is right, and the conclusion drawn from it was not. It took the same share of mistakes, 2%, at every depth, but a wrong cut with ten plies left throws away much more than one with two plies left, and our present rule is wrong in only 0.1 to 0.7% of its cuts. The growth with depth in everyone's margins is the price of a mistake, not the size of the error. The next form keeps it and lets the expected error **scale** the whole margin.
 
+**That form lost too, but the test was not clean.** 400 games each at 40,000 positions a move: margin × (error / 45)^0.5 scored −24.4 ± 16.1, and with power 1 −38.4 ± 20.3. The usual (median) expected error is 36, not 45, so on a typical position the margins were also 12 to 22% smaller (at 2 to 7 plies). The games cannot say which of the two lost. They are being replayed with the typical size matched. A third setting, meant to reach deeper, rounded to the same reach of 7 plies and repeated the first one's games, so it is not counted. For quiet moves, a second match gave +6.9 ± 19.3: still undecided.
+
 ## Language
 
 Rust stays, with assembly-level instructions in the hot loops. A Rust port that is compared daily with Stockfish measured 0.93 to 0.98 of the C++ speed, and found the evaluation equally fast in both; the gap was in ordering and making moves ([issue 19](https://github.com/mnayeemdev/Nayeem-Chess-Engine/issues/19)). Reckless, third on the CCRL list, is Rust. A rewrite would cost weeks for a few percent. The larger gains on the CCRL machines are elsewhere: memory pages of 2 MB (Stockfish's documentation: usually 5 to 10%), and a network small enough to stay in the processor's own cache.
@@ -117,3 +119,21 @@ All shapes see the same 400 million positions in the same order, and are measure
 | moves-slow, moves-one | The move table, written by the slow network or the same for every position |
 
 These runs are a comparison, not a verdict: no shape is dropped for losing at this length unless it loses clearly and we understand why.
+
+### First results (27 December, runs still going)
+
+Held-out error, 1024 neurons, 50 million positions an epoch, lower is better:
+
+| Shape | Epoch 1 | Epoch 3 | Epoch 6 | Epoch 8 |
+|---|---|---|---|---|
+| plain | 0.00335 | 0.00302 | 0.00291 | 0.00290 |
+| two | 0.00287 | 0.00255 | 0.00249 | 0.00248 |
+| three | 0.00289 | 0.00256 | 0.00248 | |
+| three-warm | 0.00264 | 0.00248 | 0.00245 | |
+| both | 0.00289 | 0.00255 | 0.00246 | |
+| both-flat | 0.00282 | 0.00253 | 0.00243 | |
+
+- **Hidden layers are worth a lot**: 14% less error than today's network.
+- **The first, slow version of the slow network adds little so far**: 0.00246 against 0.00249 at the same epoch, one run each. It is also the version that was too slow in the engine.
+- **Without king buckets the error is no worse, here slightly better.** `two-flat` will show whether the slow network is the reason. Buckets split the data, so they may gain more from a long training than this comparison shows.
+- `three-warm` started from trained weights, so it is not a fair rival to the others.
