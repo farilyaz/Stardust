@@ -67,6 +67,8 @@ Each switch alone, 60 positions, 700,000 positions a move. "Tree" is the work to
 
 **More rules on top of `trim-2`'s settings.** Six at once halved the tree again (×0.49, +3.2 plies) and lost 1–40 with 19 draws (−269 ± 83) at 200,000 positions a move. Each alone, 50 games at 25,000 positions a move (margins about ±60, so only the big losses mean anything): razoring −210, captures in quiescence by exchange margin −85, null move only at expected cut nodes −56, captures reduced by their history −42, futility raising the best score −7, quiet moves judged by the depth after reduction +42. The razoring result is a wrong setting, not a verdict on the idea: its margin was 1 × depth², about a hundred times too small. The +42 did not hold: over 300 games at 100,000 positions a move, judging quiet moves by the depth after reduction scored −27.9 ± 24.7 (+48 =180 −72), so it is dropped. The six together are also the clearest example here that a smaller tree is no evidence of strength.
 
+**Reducing late moves still more helps.** On top of `trim-2`'s settings, another half ply (base 1.6 instead of 1.1; 0.6 in 2.0.0) scored +36.8 ± 20.5 at 100,000 positions a move and passed its SPRT after 218 games (+37 =167 −14). It is `trim-3` (bench 309446). It was the first of four variants tried in this batch, and a match that stops at a pass overstates its gain; 60 s + 0.6 s against 2.0.0 decides.
+
 ## What this says about method
 
 - One idea at a time at 60 s + 0.6 s gives a margin of about ±10 Elo per 12-hour run. Most single search ideas are worth less than that, which is why so many here ended as "neutral". Test bundles of related changes, then take a bundle apart only if it wins.
