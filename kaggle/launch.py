@@ -5,6 +5,7 @@
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py leela N REPO FILE   # convert one Leela-scored binpack from Hugging Face (CPU)
     python3 kaggle/launch.py nova [HOURS] [ROUND] # train Nova on Leela months; round 2+ continues the last round (GPU)
+    python3 kaggle/launch.py shapes N [SHAPE...]  # which network shape learns most from the same positions? (GPU)
     python3 kaggle/launch.py v3 [HOURS] [ROUND]   # the fast 1024 net on Leela data, 5-10 hour checked rounds (GPU)
     python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
     python3 kaggle/launch.py worth  [SEED...]    # move-pruner labels: every legal move judged by a depth-16 search (CPU)
@@ -145,6 +146,12 @@ elif what == "nova":
     check_quota(hours)
     push(slug(r), slug(r), notebook("nova.ipynb", settings), gpu=True,
          kernels=[f"{USER}/{slug(src)}"] if r > 1 else [])
+elif what == "shapes":
+    # shapes N [SHAPE...]: train network shapes on the same positions and compare their loss (GPU).
+    r = int(sys.argv[2]) if len(sys.argv) > 2 else 1
+    check_quota(8)
+    push(f"stardust-shapes-{r}", f"stardust-shapes-{r}",
+         notebook("shapes.ipynb", {"SHAPES": sys.argv[3:]} if len(sys.argv) > 3 else {}), gpu=True)
 elif what == "v3":
     # v3 HOURS ROUND [FROM]: the fast 1024 network (SDNNUE03) on Leela data, in checked chunks.
     # Round 1 continues the installed network; round r continues round FROM's (default r-1).

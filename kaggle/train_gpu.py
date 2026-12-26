@@ -30,7 +30,9 @@ import argparse, glob
 import math
 import os
 import struct
+import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 import time
 
 import numpy as np
@@ -164,15 +166,16 @@ class Net(torch.nn.Module):
 
 
 NOVA = False  # set by --arch nova
+MENTOR = False  # set by --arch mentor
 
 
 class Nova(torch.nn.Module):
     """L1 (factorised king buckets) -> pairwise product -> per-bucket deep head
     with a skip connection, two outputs: score and its expected error."""
 
-    def __init__(self, hidden, kings):
+    def __init__(self, hidden, kings, l4=0):
         super().__init__()
-        self.h, self.kings, self.layers = hidden, list(kings), ("nova",)
+        self.h, self.kings, self.layers, self.l4 = hidden, list(kings), ("nova", l4) if l4 else ("nova",), l4
         self.rows = (max(kings) + 1) * FEATURES
         self.ft = torch.nn.Parameter(torch.zeros(self.rows + 1, hidden))
         self.factor = torch.nn.Parameter((torch.rand(FEATURES + 1, hidden) - 0.5) * 0.2)
@@ -181,7 +184,9 @@ class Nova(torch.nn.Module):
         r = lambda *n: torch.nn.Parameter((torch.rand(*n) - 0.5) * 2 / math.sqrt(n[-1]))
         self.w2, self.b2 = r(nb, l2, hidden), torch.nn.Parameter(torch.zeros(nb, l2))
         self.w3, self.b3 = r(nb, l3, 2 * l2), torch.nn.Parameter(torch.zeros(nb, l3))
-        self.w4, self.b4 = r(nb, 2, l3 + 2 * l2), torch.nn.Parameter(torch.zeros(nb, 2))
+        if l4:  # a third hidden layer, between L3 and the output
+            self.w5, self.b5 = r(nb, l4, l3), torch.nn.Parameter(torch.zeros(nb, l4))
+        self.w4, self.b4 = r(nb, 2, (l4 or l3) + 2 * l2), torch.nn.Parameter(torch.zeros(nb, 2))
         self.zero_padding()
 
     zero_padding = Net.zero_padding
@@ -209,7 +214,10 @@ class Nova(torch.nn.Module):
         c = y.clamp(0, 1)
         d = torch.cat([c, c * c], 1)
         z = (torch.bmm(self.w3[bucket], d.unsqueeze(2)).squeeze(2) + self.b3[bucket]).clamp(0, 1)
+        if self.l4:
+            z = (torch.bmm(self.w5[bucket], z.unsqueeze(2)).squeeze(2) + self.b5[bucket]).clamp(0, 1)
         out = torch.bmm(self.w4[bucket], torch.cat([z, d], 1).unsqueeze(2)).squeeze(2) + self.b4[bucket]
+        self.busy = (act > 0).float().mean().detach()  # share of L2's inputs the engine must visit
         return out[:, 0], out[:, 1]
 
 
@@ -217,11 +225,12 @@ def save_nova(net, path):
     f32 = lambda t: t.detach().float().cpu().numpy().astype("<f4").tobytes()
     w2 = net.w2.detach().permute(0, 2, 1)  # [bucket][input][L2], for the engine's sparse product
     parts = [b"SDNNUE05", struct.pack("<I", net.h), bytes(net.kings),
-             bytes([NOVA_BUCKETS, NOVA_L2, NOVA_L3, 0]),
+             bytes([NOVA_BUCKETS, NOVA_L2, NOVA_L3, net.l4]),
              rounded(net.merged().clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
              rounded(net.fb.clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
              rounded(w2.clamp(-LIMIT, LIMIT), QB).astype("<i1").tobytes(),
-             f32(net.b2), f32(net.w3), f32(net.b3), f32(net.w4), f32(net.b4)]
+             f32(net.b2), f32(net.w3), f32(net.b3),
+             *([f32(net.w5), f32(net.b5)] if net.l4 else []), f32(net.w4), f32(net.b4)]
     with open(path, "wb") as f:
         f.write(b"".join(parts))
 
@@ -236,7 +245,7 @@ def load_nova(net, path):
     dev = net.fb.device
     t = lambda a, q: torch.tensor(a.astype(np.float32) / q, device=dev)
     if magic == b"SDNNUE05":
-        if list(data[12:44]) != net.kings or tuple(data[44:47]) != (NOVA_BUCKETS, NOVA_L2, NOVA_L3):
+        if list(data[12:44]) != net.kings or tuple(data[44:48]) != (NOVA_BUCKETS, NOVA_L2, NOVA_L3, net.l4):
             raise SystemExit(f"{path} has a different king layout or head")
         at = 48
         shorts = np.frombuffer(data, dtype="<i2", count=net.rows * h + h, offset=at)
@@ -250,7 +259,7 @@ def load_nova(net, path):
             net.fb[:] = t(shorts[net.rows * h :], QA)
             net.w2[:] = t(w2, QB).reshape(NOVA_BUCKETS, h, NOVA_L2).permute(0, 2, 1)
             k = 0
-            for p in (net.b2, net.w3, net.b3, net.w4, net.b4):
+            for p in (net.b2, net.w3, net.b3, *((net.w5, net.b5) if net.l4 else ()), net.w4, net.b4):
                 p.copy_(torch.tensor(floats[k : k + p.numel()].copy(), device=dev).reshape(p.shape))
                 k += p.numel()
         net.zero_padding()
@@ -273,13 +282,297 @@ def load_nova(net, path):
     print(f"first layer from {path} ({magic.decode()}); the head starts fresh", flush=True)
 
 
+SLOW_PAIRS = 32 * 4 * 64  # own king square (32, mirrored) x (own pawn, own king, other pawn, other king) x square
+
+
+class Tide(torch.nn.Module):
+    """Two networks on two clocks (RESEARCH-V4.md). The slow one reads only pawns and kings, which
+    change seldom, so the engine keeps its answers in a table. It writes settings for the fast one:
+    a factor for every product of the first layer (`gate`), and weights of the head (`head`)."""
+
+    def __init__(self, hidden, kings, slow=256, gate=True, head=True):
+        super().__init__()
+        self.h, self.kings, self.slow, self.gate, self.head = hidden, list(kings), slow, gate, head
+        self.layers = ("tide", slow, int(gate), int(head))
+        self.rows = (max(kings) + 1) * FEATURES
+        self.ft = torch.nn.Parameter(torch.zeros(self.rows + 1, hidden))
+        self.factor = torch.nn.Parameter((torch.rand(FEATURES + 1, hidden) - 0.5) * 0.2)
+        self.fb = torch.nn.Parameter((torch.rand(hidden) - 0.5) * 0.1 + 0.25)
+        nb, l2, l3 = NOVA_BUCKETS, NOVA_L2, NOVA_L3
+        r = lambda *n: torch.nn.Parameter((torch.rand(*n) - 0.5) * 2 / math.sqrt(n[-1]))
+        z = lambda *n: torch.nn.Parameter(torch.zeros(*n))
+        self.w2, self.b2 = r(nb, l2, hidden), z(nb, l2)
+        self.w3, self.b3 = r(nb, l3, 2 * l2), z(nb, l3)
+        self.w4, self.b4 = r(nb, 2, l3 + 2 * l2), z(nb, 2)
+        # The slow network: one row a (king square, pawn or king) pair and one shared by all
+        # king squares, then a hidden layer. Its outputs start at zero: no change at first.
+        self.sp = z(SLOW_PAIRS + 1, slow)
+        self.ss = torch.nn.Parameter((torch.rand(4 * 64 + 1, slow) - 0.5) * 0.2)
+        self.sb = torch.nn.Parameter(torch.full((slow,), 0.25))
+        self.s2 = torch.nn.Linear(slow, slow)
+        if gate:
+            self.sg = torch.nn.Linear(slow, hidden // 2)
+            torch.nn.init.zeros_(self.sg.weight), torch.nn.init.zeros_(self.sg.bias)
+        if head:
+            self.sh = torch.nn.Linear(2 * slow, l3 * (2 * l2 + 1))
+            torch.nn.init.zeros_(self.sh.weight), torch.nn.init.zeros_(self.sh.bias)
+        self.zero_padding()
+
+    merged = Net.merged
+
+    def zero_padding(self):
+        Net.zero_padding(self)
+        with torch.no_grad():
+            self.sp[SLOW_PAIRS].zero_()
+            self.ss[4 * 64].zero_()
+
+    def clamp_weights(self):
+        with torch.no_grad():
+            for t in (self.ft, self.factor, self.fb, self.w2):
+                t.clamp_(-LIMIT, LIMIT)
+
+    def think(self, idx):
+        """The slow network for one side's view, from its plain feature indices [B, 64]."""
+        kind = idx // 64
+        which = torch.full_like(kind, 4)
+        for k, piece in enumerate((0, 5, 6, 11)):
+            which = torch.where(kind == piece, k, which)
+        keep = which < 4
+        sq = idx % 64
+        king = (torch.where(which == 1, sq, 0)).sum(1, keepdim=True)
+        king = king // 8 * 4 + king % 8
+        at = which * 64 + sq
+        shared = torch.where(keep, at, 4 * 64)
+        paired = torch.where(keep, king * 256 + at, SLOW_PAIRS)
+        x = (F.embedding_bag(paired, self.sp, mode="sum", padding_idx=SLOW_PAIRS)
+             + F.embedding_bag(shared, self.ss, mode="sum", padding_idx=4 * 64) + self.sb).clamp(0, 1)
+        return x + self.s2(x).clamp(0, 1)
+
+    def forward(self, own_b, opp_b, own, opp, bucket):
+        half, l2, l3 = self.h // 2, NOVA_L2, NOVA_L3
+        mine, theirs = self.think(own), self.think(opp)
+
+        def side(idx_b, idx, slow):
+            x = (F.embedding_bag(idx_b, self.ft, mode="sum", padding_idx=self.rows)
+                 + F.embedding_bag(idx, self.factor, mode="sum", padding_idx=FEATURES) + self.fb).clamp(0, 1)
+            x = x[:, :half] * x[:, half:]
+            return (x * (1 + self.sg(slow)).clamp(0, 4)).clamp(0, 1) if self.gate else x
+
+        act = torch.cat([side(own_b, own, mine), side(opp_b, opp, theirs)], 1)
+        act = act + (torch.floor(act * NOVA_QP) / NOVA_QP - act).detach()
+        n = len(bucket)
+        y = (act @ self.w2.reshape(-1, self.h).t()).view(n, NOVA_BUCKETS, l2)
+        y = y[torch.arange(n, device=y.device), bucket] + self.b2[bucket]
+        c = y.clamp(0, 1)
+        d = torch.cat([c, c * c], 1)
+        w3, b3 = self.w3[bucket], self.b3[bucket]
+        if self.head:
+            more = self.sh(torch.cat([mine, theirs], 1)).view(n, l3, 2 * l2 + 1)
+            w3, b3 = w3 + more[:, :, :-1], b3 + more[:, :, -1]
+        z = (torch.bmm(w3, d.unsqueeze(2)).squeeze(2) + b3).clamp(0, 1)
+        out = torch.bmm(self.w4[bucket], torch.cat([z, d], 1).unsqueeze(2)).squeeze(2) + self.b4[bucket]
+        self.busy = (act > 0).float().mean().detach()
+        return out[:, 0], out[:, 1]
+
+
+RELATIONS, RELATION_WIDTH = 12 * 12 * 64, 128  # must match src/nnue.rs
+RELATION_LIMIT = 127 / QA  # the relation weights are int8 in the engine
+KNIGHT = (1, 7)
+
+
+def move_tables(device):
+    """Squares by direction, for `relations`: rays[64][8][7] and knights[64][8], with 64
+    for off the board, and which of the 8 directions each of the 12 pieces uses."""
+    steps = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]  # rank, file
+    jumps = [(2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1), (-1, -2), (1, -2), (2, -1)]
+    at = lambda r, f: r * 8 + f if 0 <= r < 8 and 0 <= f < 8 else 64
+    rays = [[[at(s // 8 + r * n, s % 8 + f * n) for n in range(1, 8)] for r, f in steps] for s in range(64)]
+    knights = [[at(s // 8 + r, s % 8 + f) for r, f in jumps] for s in range(64)]
+    every, straight, slanted = [1] * 8, [1, 0] * 4, [0, 1] * 4
+    up, down = [0, 1, 0, 0, 0, 0, 0, 1], [0, 0, 0, 1, 0, 1, 0, 0]  # own pawns attack up the board
+    uses = [up, every, slanted, straight, every, every, down, every, slanted, straight, every, every]
+    t = lambda x: torch.tensor(x, device=device)
+    return t(rays), t(knights), t(uses).bool()
+
+
+def relations(rec, tables):
+    """Every attacked or defended piece, as rows of the relation table for both sides:
+    (rows for the side to move, rows for the other, where each position's rows start)."""
+    rays, knights, uses = tables
+    b = rec.long()
+    n, dev = len(b), b.device
+    squares = torch.zeros(n, dtype=torch.long, device=dev)
+    for i in range(8):
+        squares |= b[:, i] << (8 * i)
+    bits = ((squares.unsqueeze(1) >> torch.arange(64, device=dev)) & 1).bool()
+    who, sq = bits.nonzero(as_tuple=True)  # in order of position, then square, as the record is
+    first = bits.sum(1).cumsum(0) - bits.sum(1)
+    slot = torch.arange(len(who), device=dev) - first[who]
+    byte = b[who, 8 + slot // 2]
+    kind = torch.where(slot % 2 == 0, byte & 15, byte >> 4)
+    board = torch.full((n, 65), 12, dtype=torch.long, device=dev)  # 12: empty, or off the board
+    board[who, sq] = kind
+    seen = rays[sq]  # [pieces, 8, 7]
+    hit = board[who.view(-1, 1, 1), seen] != 12
+    dist = hit.int().argmax(2)  # the first piece on each ray, if any
+    to = seen.gather(2, dist.unsqueeze(2)).squeeze(2)
+    ok = hit.any(2) & uses[kind]
+    short = (kind % 6 == 0) | (kind % 6 == 5)  # pawns and kings reach one square
+    ok &= ~short.unsqueeze(1) | (dist == 0)
+    jumper = ((kind == KNIGHT[0]) | (kind == KNIGHT[1])).unsqueeze(1)
+    to = torch.where(jumper, knights[sq], to)
+    ok = torch.where(jumper, board[who.unsqueeze(1), to] != 12, ok)
+    piece, way = ok.nonzero(as_tuple=True)
+    who, by, to = who[piece], kind[piece], to[piece, way]
+    victim = board[who, to]
+    other = lambda k: (k + 6) % 12
+    own = (by * 12 + victim) * 64 + to
+    opp = (other(by) * 12 + other(victim)) * 64 + (to ^ b[who, 24])
+    count = torch.bincount(who, minlength=n)
+    return own, opp, count.cumsum(0) - count
+
+
+class Doubletake(Net):
+    """The SDNNUE03 network as a glance, and a second look: which piece attacks or defends
+    which, and a deep head over that and the first layer, added to the glance (DOUBLETAKE.md)."""
+
+    def __init__(self, hidden, kings, freeze=False):
+        super().__init__(hidden, kings)
+        self.frozen = freeze
+        if freeze:
+            for p in self.parameters():
+                p.requires_grad_(False)
+        nb, l2, l3, w = BUCKETS, NOVA_L2, NOVA_L3, RELATION_WIDTH
+        r = lambda scale, *n: torch.nn.Parameter((torch.rand(*n) * 2 - 1) * scale)
+        z = lambda *n: torch.nn.Parameter(torch.zeros(*n))
+        self.rw, self.rb = r(0.1, RELATIONS, w), torch.nn.Parameter(torch.full((w,), 0.25))
+        self.w2 = r(0.1, nb, l2, 2 * hidden + w)
+        self.b2 = torch.nn.Parameter(torch.full((nb, l2), 0.25))
+        self.w3, self.b3 = r(0.25, nb, l3, 2 * l2), z(nb, l3)
+        self.w4, self.b4 = z(nb, 2, l3 + 2 * l2), z(nb, 2)  # at first it changes nothing
+        self.tables = None
+
+    def second(self):
+        return [self.rw, self.rb, self.w2, self.b2, self.w3, self.b3, self.w4, self.b4]
+
+    def clamp_weights(self):
+        with torch.no_grad():
+            if not self.frozen:
+                for p in (self.ft, self.factor, self.fb, self.ow, self.ob):
+                    p.clamp_(-LIMIT, LIMIT)
+            self.rw.clamp_(-RELATION_LIMIT, RELATION_LIMIT)
+            for p in (self.rb, self.w2):
+                p.clamp_(-LIMIT, LIMIT)
+
+    def both(self, rec, own_b, opp_b, own, opp, bucket):
+        """The glance's score and expected error, then the second look's."""
+        def side(idx_b, idx):
+            return (F.embedding_bag(idx_b, self.ft, mode="sum", padding_idx=self.rows)
+                    + F.embedding_bag(idx, self.factor, mode="sum", padding_idx=FEATURES) + self.fb)
+
+        with torch.set_grad_enabled(torch.is_grad_enabled() and not self.frozen):
+            acc = torch.cat([side(own_b, own), side(opp_b, opp)], 1).clamp(0, 1)
+            act = acc * acc
+            x = (act.unsqueeze(1) * self.ow[bucket]).sum(2) + self.ob[bucket]
+        if self.tables is None:
+            self.tables = move_tables(rec.device)
+        rows_own, rows_opp, starts = relations(rec, self.tables)
+
+        def related(rows):
+            v = (F.embedding_bag(rows, self.rw, starts, mode="sum") + self.rb).clamp(0, 1)
+            return v[:, : RELATION_WIDTH // 2] * v[:, RELATION_WIDTH // 2 :]
+
+        inp = torch.cat([act, related(rows_own), related(rows_opp)], 1)
+        inp = inp + (torch.floor(inp * NOVA_QP) / NOVA_QP - inp).detach()  # the engine's int8 grid
+        n = len(bucket)
+        y = (inp @ self.w2.reshape(-1, inp.shape[1]).t()).view(n, BUCKETS, NOVA_L2)
+        y = y[torch.arange(n, device=y.device), bucket] + self.b2[bucket]
+        c = y.clamp(0, 1)
+        d = torch.cat([c, c * c], 1)
+        z = (torch.bmm(self.w3[bucket], d.unsqueeze(2)).squeeze(2) + self.b3[bucket]).clamp(0, 1)
+        more = torch.bmm(self.w4[bucket], torch.cat([z, d], 1).unsqueeze(2)).squeeze(2) + self.b4[bucket]
+        return x[:, 0], x[:, 1], x[:, 0] + more[:, 0], x[:, 1] + more[:, 1]
+
+
+def save_doubletake(net, path):
+    f32 = lambda t: t.detach().float().cpu().numpy().astype("<f4").tobytes()
+    glance = plain_bytes(net)
+    parts = [b"SDNNUE07", glance[8:],
+             rounded(net.rw.clamp(-RELATION_LIMIT, RELATION_LIMIT), QA).astype("<i1").tobytes(),
+             rounded(net.rb.clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
+             rounded(net.w2.permute(0, 2, 1).clamp(-LIMIT, LIMIT), QB).astype("<i1").tobytes()]
+    parts += [f32(t) for t in (net.b2, net.w3, net.b3, net.w4, net.b4)]
+    with open(path, "wb") as f:
+        f.write(b"".join(parts))
+
+
+def load_doubletake(net, path):
+    """Starts from a Doubletake file, or takes an SDNNUE03 network as the glance."""
+    data = open(path, "rb").read()
+    if data[:8] != b"SDNNUE07":
+        return load_network(net, path)
+    h, l2, w = net.h, NOVA_L2, RELATION_WIDTH
+    glance = 44 + (net.rows * h + h + BUCKETS * 4 * h) * 2 + BUCKETS * 8
+    load_network(net, path, b"SDNNUE03" + data[8:glance])
+    at = glance
+
+    def take(dtype, n):
+        nonlocal at
+        a = np.frombuffer(data, dtype=dtype, count=n, offset=at)
+        at += a.nbytes
+        return torch.tensor(a.astype(np.float32), device=net.fb.device)
+
+    with torch.no_grad():
+        net.rw[:] = take("<i1", RELATIONS * w).reshape(RELATIONS, w) / QA
+        net.rb[:] = take("<i2", w) / QA
+        net.w2[:] = take("<i1", BUCKETS * (2 * h + w) * l2).reshape(BUCKETS, 2 * h + w, l2).permute(0, 2, 1) / QB
+        for p in (net.b2, net.w3, net.b3, net.w4, net.b4):
+            p.copy_(take("<f4", p.numel()).reshape(p.shape))
+    if at != len(data):
+        raise SystemExit(f"{path} has the wrong length")
+
+
 RESULT_WEIGHT = 0.1  # share of the game result in the target; set by --result-weight
 HARD = 0.0  # extra weight on the positions the network gets most wrong; set by --hard
 
 
+def blocks(chunks):
+    """The chunks (array, start) in order, STREAM_MIX to a block. The next block is copied
+    while the GPU works on this one: copied in between, it left the GPU idle half the time."""
+    def read(g):
+        group = [p[i : i + STREAM_CHUNK] for p, i in chunks[g : g + STREAM_MIX]]
+        ends = np.cumsum([len(c) for c in group])
+        out = np.empty((ends[-1], RECORD), dtype=np.uint8)
+
+        def copy(k):
+            out[ends[k] - len(group[k]) : ends[k]] = group[k]
+
+        list(copiers.map(copy, range(len(group)), chunksize=64))
+        return torch.from_numpy(out)
+
+    with ThreadPoolExecutor(1) as ahead, ThreadPoolExecutor(6) as copiers:
+        coming = ahead.submit(read, 0) if chunks else None
+        for g in range(STREAM_MIX, len(chunks) + STREAM_MIX, STREAM_MIX):
+            block = coming.result()
+            coming = ahead.submit(read, g) if g < len(chunks) else None
+            yield block
+
+
 def loss_of(net, rec, kings, train=False):
     own_b, opp_b, own, opp, bucket, score, result = decode(rec, kings, net.rows)
-    x, u = net(own_b, opp_b, own, opp, bucket)
+    if isinstance(net, Doubletake):
+        target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
+        gx, gu, x, u = net.both(rec, own_b, opp_b, own, opp, bucket)
+        per = lambda x, u: ((torch.sigmoid(x) - target) ** 2
+                            + U * (u - (x - score).abs().clamp(max=1).detach()) ** 2)
+        thought = per(x, u)
+        if train:
+            # Search looks again when its window is within the glance's expected error,
+            # which happens in proportion to that error: weigh the positions the same way.
+            w = gu.detach().clamp(0.01, 1)
+            thought = thought * (w / w.mean())
+        return thought.mean() if net.frozen else (per(gx, gu).mean() + thought.mean()) / 2
+    x, u = net(rec, own) if MENTOR else net(own_b, opp_b, own, opp, bucket)
     target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
     guess = torch.sigmoid(x)
     error = (x - score).abs().clamp(max=1).detach()
@@ -301,6 +594,12 @@ def rounded(x, scale):
 
 
 def save(net, path):
+    if MENTOR or isinstance(net, Tide):  # no engine format yet: the plain weights
+        with open(path + ".tmp", "wb") as f:
+            torch.save({"dim": getattr(net, "dim", None), "kings": getattr(net, "kings", None), "layers": net.layers if isinstance(net, Tide) else None, "net": {k: v.cpu() for k, v in net.state_dict().items()}}, f)
+        return os.replace(path + ".tmp", path)
+    if isinstance(net, Doubletake):
+        return save_doubletake(net, path)
     if isinstance(net, Nova):
         return save_nova(net, path)
     h = net.h
@@ -313,23 +612,27 @@ def save(net, path):
         with open(path, "wb") as f:
             f.write(b"".join(parts))
         return
-    parts = [
+    with open(path, "wb") as f:
+        f.write(plain_bytes(net))
+
+
+def plain_bytes(net):
+    """An SDNNUE03 file."""
+    return b"".join([
         b"SDNNUE03",
-        struct.pack("<I", h),
+        struct.pack("<I", net.h),
         bytes(net.kings),
         rounded(net.merged().clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
         rounded(net.fb, QA).astype("<i2").tobytes(),
         rounded(net.ow, QB).astype("<i2").tobytes(),  # bucket, output, stm half then other half
         rounded(net.ob, QA * QB).astype("<i4").tobytes(),
-    ]
-    with open(path, "wb") as f:
-        f.write(b"".join(parts))
+    ])
 
 
-def load_network(net, path):
+def load_network(net, path, data=None):
     """Starts from a saved network. One-bucket files fill the shared factor table;
     files with the same king layout fill the bucket table."""
-    data = open(path, "rb").read()
+    data = data or open(path, "rb").read()
     magic, h = data[:8], struct.unpack("<I", data[8:12])[0]
     if h != net.h:
         raise SystemExit(f"{path} has {h} neurons, not {net.h}")
@@ -439,12 +742,22 @@ def main():
                     help="stop after this many epochs without a better held-out loss")
     ap.add_argument("--stream", action="store_true",
                     help="read data from disk in shuffled chunks instead of loading it all")
-    ap.add_argument("--arch", choices=["v3", "nova"], default="v3",
-                    help="nova: the SDNNUE05 network of ARCHITECTURE.md")
+    ap.add_argument("--arch", choices=["v3", "nova", "tide", "doubletake", "mentor"], default="v3",
+                    help="nova: the SDNNUE05 network of ARCHITECTURE.md; doubletake: SDNNUE07, DOUBLETAKE.md; "
+                         "mentor: the transformer of MENTOR.md, --hidden 128, 256 or 384 wide")
+    ap.add_argument("--l4", type=int, default=0, help="nova: neurons in a third hidden layer (0: none)")
+    ap.add_argument("--slow", type=int, default=256, help="tide: width of the slow network")
+    ap.add_argument("--writes", default="gate,head", help="tide: what the slow network writes: gate, head or both")
+    ap.add_argument("--freeze", action="store_true",
+                    help="doubletake: leave the glance exactly as it is and train only the second look")
     ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
     ap.add_argument("--watch", default="",
                     help="a glob of .bin shards that grows while training (converters adding to it); "
                          "each epoch samples --epoch-positions from every shard finished so far")
+    ap.add_argument("--extra", default="",
+                    help="more .bin files (commas), repeated so that they are --extra-share of what --watch trains on")
+    ap.add_argument("--test", default="", help="a .bin file to measure the held-out loss on, instead of the first shard's start")
+    ap.add_argument("--extra-share", type=float, default=0.25)
     ap.add_argument("--epoch-positions", type=int, default=100_000_000)
     ap.add_argument("--ema", type=float, default=0.9995,
                     help="decay of the weight average kept beside the weights (0: none)")
@@ -460,10 +773,11 @@ def main():
         args.stream = True
     # A warm start only needs to adjust a trained network; a full rate undoes it.
     args.lr = args.lr or (0.0003 if args.init else 0.001)
-    global RESULT_WEIGHT, NOVA, HARD
+    global RESULT_WEIGHT, NOVA, HARD, MENTOR
     RESULT_WEIGHT = args.result_weight
     HARD = args.hard
-    NOVA = args.arch == "nova"
+    NOVA = args.arch in ("nova", "tide")
+    MENTOR = args.arch == "mentor"
     timed = args.hours > 0
     if timed:
         args.epochs = 0  # recorded in the checkpoint; a timed run has no fixed count
@@ -481,7 +795,21 @@ def main():
     total = sum(len(p) for p in parts)
     held = min(HELD_OUT, total // 40 + 1)
     test = torch.from_numpy(np.array(parts[0][:held])).to(dev)
+    if args.test:
+        held = 0  # nothing of the shards is held out
+        test = torch.from_numpy(np.fromfile(args.test, dtype=np.uint8).reshape(-1, RECORD)[:HELD_OUT]).to(dev)
     parts[0] = parts[0][held:]
+    extra, extra_test = [], None
+    if args.extra:
+        if not args.watch or not 0 < args.extra_share < 1:
+            raise SystemExit("--extra needs --watch, and a share between 0 and 1")
+        # The last 5% of each file is held out: `score-games` keeps the order of the games.
+        cut = lambda p: len(p) - max(1, len(p) // 20)
+        files = load(args.extra.split(","), True)
+        extra = [(p[: cut(p)], i) for p in files for i in range(0, cut(p), STREAM_CHUNK)]
+        extra_test = torch.from_numpy(np.concatenate([np.array(p[cut(p) :]) for p in files])).to(dev)
+        print(f"extra: {sum(cut(p) for p in files):,} positions, {len(extra_test):,} held out, "
+              f"{args.extra_share:.0%} of the training", flush=True)
     if args.watch:
         # Shards keep arriving: each epoch maps any new ones and samples chunks from all of them.
         first_path = args.data
@@ -498,12 +826,15 @@ def main():
             count = sum(len(p) for p in maps.values())
             print(f"{len(maps)} shards, {count:,} positions so far", flush=True)
             order = torch.randperm(len(chunks))[: max(1, args.epoch_positions // STREAM_CHUNK)].tolist()
-            for g in range(0, len(order), STREAM_MIX):
-                group = [chunks[k] for k in order[g : g + STREAM_MIX]]
-                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group]))
-                block = block[torch.randperm(len(block))]
-                for i in range(0, len(block), args.batch):
-                    yield block[i : i + args.batch].to(dev)
+            if extra:
+                more = max(1, round(len(order) * args.extra_share / (1 - args.extra_share)))
+                order += (len(chunks) + torch.randint(len(extra), (more,))).tolist()
+                order = [order[k] for k in torch.randperm(len(order)).tolist()]
+                chunks = chunks + extra
+            for block in blocks([chunks[k] for k in order]):
+                block = block.to(dev)
+                block = block[torch.randperm(len(block), device=dev)]
+                yield from block.split(args.batch)
 
         where = "disk, growing shards"
     elif args.stream:
@@ -513,12 +844,10 @@ def main():
 
         def batches():
             order = torch.randperm(len(chunks)).tolist()
-            for g in range(0, len(order), STREAM_MIX):
-                group = [chunks[k] for k in order[g : g + STREAM_MIX]]
-                block = torch.from_numpy(np.concatenate([np.array(p[i : i + STREAM_CHUNK]) for p, i in group]))
-                block = block[torch.randperm(len(block))]
-                for i in range(0, len(block), args.batch):
-                    yield block[i : i + args.batch].to(dev)
+            for block in blocks([chunks[k] for k in order]):
+                block = block.to(dev)
+                block = block[torch.randperm(len(block), device=dev)]
+                yield from block.split(args.batch)
 
         where = "disk, streamed"
     else:
@@ -538,21 +867,39 @@ def main():
             for i in range(0, len(train), args.batch):
                 yield train[order[i : i + args.batch]].to(dev, non_blocking=True)
     del parts
-    print(f"{count:,} positions ({count * RECORD / 2**30:.1f} GiB, on {where}), {held:,} held out",
+    print(f"{count:,} positions ({count * RECORD / 2**30:.1f} GiB, on {where}), {len(test):,} held out",
           flush=True)
 
-    layout = NOVA_KINGS if NOVA else KING_LAYOUT if args.kings == "buckets" else FLAT
+    layout = FLAT if args.kings == "flat" else NOVA_KINGS if NOVA else KING_LAYOUT
     kings = torch.tensor(layout, device=dev)
-    layers = ("nova",) if NOVA else tuple(int(x) for x in args.layers.split(",") if x)
-    net = (Nova(args.hidden, layout) if NOVA else Net(args.hidden, layout, layers)).to(dev)
+    layers = (("nova", args.l4) if args.l4 else ("nova",)) if NOVA else tuple(int(x) for x in args.layers.split(",") if x)
+    double = args.arch == "doubletake"
+    if MENTOR:
+        if args.init:
+            raise SystemExit("mentor starts fresh; a checkpoint beside --out is resumed")
+        sys.modules.setdefault("train_gpu", sys.modules[__name__])
+        sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lab"))
+        from lab import Mentor
+
+        torch.set_float32_matmul_precision("high")
+        layers = ("mentor",)
+        net = Mentor(args.hidden).to(dev)
+    elif double:
+        layers = ("doubletake",)
+        net = Doubletake(args.hidden, layout, args.freeze).to(dev)
+    elif args.arch == "tide":
+        net = Tide(args.hidden, layout, args.slow, "gate" in args.writes, "head" in args.writes).to(dev)
+        layers = net.layers
+    else:
+        net = (Nova(args.hidden, layout, args.l4) if NOVA else Net(args.hidden, layout, layers)).to(dev)
     if args.init:
-        (load_nova if NOVA else load_network)(net, args.init)
-    opt = torch.optim.Adam(net.parameters(), lr=args.lr, betas=(0.9, 0.999), eps=1e-8)
+        (load_doubletake if double else load_nova if NOVA else load_network)(net, args.init)
+    opt = torch.optim.Adam([p for p in net.parameters() if p.requires_grad], lr=args.lr, betas=(0.9, 0.999), eps=1e-8)
 
     # Weight averaging: an exponential moving average of the weights, which sits
     # nearer the middle of the valley than the last step does. Each epoch both are
     # scored on the held-out positions and the better one is kept.
-    params = [p for p in net.parameters()]
+    params = [p for p in net.parameters() if p.requires_grad]
     ema = [p.detach().clone() for p in params] if args.ema > 0 else None
 
     def swap_in_ema():
@@ -564,9 +911,15 @@ def main():
 
     def held_out_loss():
         with torch.no_grad():
-            total = sum(loss_of(net, test[i : i + 65536], kings).item() * len(test[i : i + 65536])
-                        for i in range(0, len(test), 65536))
-        return total / len(test)
+            step = 4096 if MENTOR else 65536  # attention needs far more memory a position
+            mean = lambda t: sum(loss_of(net, t[i : i + step], kings).item() * len(t[i : i + step])
+                                 for i in range(0, len(t), step)) / len(t)
+            if extra_test is None:
+                return mean(test)
+            # The best network is best on the mixture it is trained on.
+            plain, odd = mean(test), mean(extra_test)
+        print(f"  games {plain:.5f}, extra {odd:.5f}", flush=True)
+        return (1 - args.extra_share) * plain + args.extra_share * odd
 
     checkpoint = args.out + ".pt"
     name = os.path.basename(args.out)
@@ -611,16 +964,18 @@ def main():
         os.replace(checkpoint + ".tmp", checkpoint)  # never leaves half a checkpoint
 
     start_loss = held_out_loss()
+    if NOVA:
+        print(f"share of L2 inputs in use: {net.busy:.3f}", flush=True)
     print(f"start: held-out loss {start_loss:.5f}", flush=True)
     if first == 1 and args.init:
         best = start_loss  # a warm start must beat the network it started from
-    epoch = first
+    epoch, steps = first, 0
     while (used < budget) if timed else (epoch <= args.epochs):
         lr = rate(used / budget if timed else (epoch - 1) / args.epochs)
         for g in opt.param_groups:
             g["lr"] = lr
         start = time.time()
-        tick, last_save = start, start
+        tick, last_save, seen = start, start, 0
         for n, batch in enumerate(batches()):
             if timed and n % 100 == 0:
                 now = time.time()
@@ -639,10 +994,17 @@ def main():
                                 f"During epoch {epoch}: {used / 3600:.2f} h used")
             opt.zero_grad(set_to_none=True)
             loss_of(net, batch, kings, train=True).backward()
+            if MENTOR:  # transformers need a gentle start and bounded steps
+                torch.nn.utils.clip_grad_norm_(params, 1.0)
+                if steps < 1000:
+                    for g in opt.param_groups:
+                        g["lr"] = rate(used / budget if timed else (epoch - 1) / args.epochs) * (steps + 1) / 1000
             opt.step()
-            if isinstance(net, Nova):
+            steps += 1
+            seen += len(batch)
+            if isinstance(net, (Nova, Tide, Doubletake)):
                 net.clamp_weights()  # only the integer layers; the head is float
-            else:
+            elif not MENTOR:
                 with torch.no_grad():
                     for p in net.parameters():
                         p.clamp_(-LIMIT, LIMIT)
@@ -652,6 +1014,7 @@ def main():
                     torch._foreach_lerp_(ema, [p.detach() for p in params], 1 - args.ema)
         if timed:
             used += time.time() - tick
+        speed = seen / max(time.time() - start, 1e-9)
         loss = held_out_loss()
         if ema is not None:
             swap_in_ema()
@@ -672,7 +1035,10 @@ def main():
         lr = opt.param_groups[0]["lr"]
         print(f"epoch {epoch}: held-out loss {loss:.5f}, lr {lr:.6f}, "
               f"{time.time() - start:.0f} s" + (f", {used / 3600:.2f} h of {args.hours} used" if timed else "")
+              + f", {speed:,.0f} positions a second"
               + (", best so far" if improved else f", no better for {stale}"), flush=True)
+        if NOVA:
+            print(f"  share of L2 inputs in use: {net.busy:.3f}", flush=True)
         if hf:
             stem = name.removesuffix(".nnue")
             hf.send([(args.out, name), (args.out, f"epochs/{stem}-epoch{epoch}.nnue"),
