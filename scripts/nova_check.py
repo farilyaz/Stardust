@@ -9,7 +9,7 @@ import sys, numpy as np, torch
 sys.path.insert(0, sys.argv[1])
 import train_gpu as T
 T.NOVA = True
-net = T.Nova(1024, T.NOVA_KINGS)
+net = T.Nova(1024, T.NOVA_KINGS, open(sys.argv[2], "rb").read(48)[47])
 T.load_nova(net, sys.argv[2])
 rec = torch.from_numpy(np.fromfile(sys.argv[3], dtype=np.uint8).reshape(-1, 32))
 with torch.no_grad():

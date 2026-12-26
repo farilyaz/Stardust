@@ -53,6 +53,8 @@ pub const NOVA_MAGIC: &[u8; 8] = b"SDNNUE05";
 pub const NOVA_BUCKETS: usize = 16;
 const L2: usize = 16;
 const L3: usize = 32;
+/// The third hidden layer's size, where a network has one (byte 47 of the file: 0 or this).
+const L4: usize = 32;
 /// The pairwise product's scale: `(a * b) >> 9` of two values up to 255.
 const QP: f32 = 127.0;
 /// Largest first layer a Nova network may have (per side).
@@ -135,29 +137,37 @@ pub struct Head {
     pub b3: Vec<f32>,
     /// `w3` transposed, [bucket][2 L2][L3], built on loading (not in the file).
     pub w3t: Vec<f32>,
-    /// [bucket][2][L3 + 2 L2]: from L3 and, skipping it, from L2's activations.
+    /// The third hidden layer, transposed: [bucket][L3][L4]. Empty in networks without one.
+    pub w5t: Vec<f32>,
+    pub b5: Vec<f32>,
+    /// [bucket][2][L3 + 2 L2]: from the last hidden layer (L4 is as wide as L3) and,
+    /// skipping it, from L2's activations.
     pub w4: Vec<f32>,
     pub b4: Vec<f32>,
 }
 
+/// Turns [bucket][rows][cols] into [bucket][cols][rows], or back.
+fn transposed(w: &[f32], rows: usize, cols: usize) -> Vec<f32> {
+    let mut t = vec![0.0; w.len()];
+    for (from, to) in w.chunks_exact(rows * cols).zip(t.chunks_exact_mut(rows * cols)) {
+        for (i, v) in from.iter().enumerate() {
+            to[i % cols * rows + i / cols] = *v;
+        }
+    }
+    t
+}
+
 impl Head {
+    /// `third` is the third hidden layer's weights [bucket][L4][L3] and biases, or empty.
     pub fn new(
         w2: Vec<i8>,
-        b2: Vec<f32>,
-        w3: Vec<f32>,
-        b3: Vec<f32>,
-        w4: Vec<f32>,
-        b4: Vec<f32>,
+        [b2, w3, b3]: [Vec<f32>; 3],
+        third: [Vec<f32>; 2],
+        [w4, b4]: [Vec<f32>; 2],
     ) -> Self {
-        let mut w3t = vec![0.0; w3.len()];
-        for b in 0..w3.len() / (L3 * 2 * L2) {
-            for k in 0..L3 {
-                for j in 0..2 * L2 {
-                    w3t[(b * 2 * L2 + j) * L3 + k] = w3[(b * L3 + k) * 2 * L2 + j];
-                }
-            }
-        }
-        Head { w2, b2, w3, b3, w3t, w4, b4 }
+        let w3t = transposed(&w3, L3, 2 * L2);
+        let [w5, b5] = third;
+        Head { w2, b2, w3, b3, w3t, w5t: transposed(&w5, L4, L3), b5, w4, b4 }
     }
 }
 
@@ -215,12 +225,14 @@ impl Network {
             let mut out = NOVA_MAGIC.to_vec();
             out.extend((self.hidden as u32).to_le_bytes());
             out.extend(self.kings);
-            out.extend([NOVA_BUCKETS as u8, L2 as u8, L3 as u8, 0]);
+            let l4 = if head.b5.is_empty() { 0 } else { L4 as u8 };
+            out.extend([NOVA_BUCKETS as u8, L2 as u8, L3 as u8, l4]);
             for part in [&self.feature_weights[..], &self.feature_biases] {
                 out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
             }
             out.extend(head.w2.iter().map(|&w| w as u8));
-            for part in [&head.b2, &head.w3, &head.b3, &head.w4, &head.b4] {
+            let w5 = transposed(&head.w5t, L3, L4);
+            for part in [&head.b2, &head.w3, &head.b3, &w5, &head.b5, &head.w4, &head.b4] {
                 out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
             }
             return out;
@@ -300,12 +312,13 @@ impl Network {
         if king_buckets(&kings) > 32 {
             return Err("too many king buckets".into());
         }
-        if data[44..47] != [NOVA_BUCKETS as u8, L2 as u8, L3 as u8] {
+        let l4 = data[47] as usize;
+        if data[44..47] != [NOVA_BUCKETS as u8, L2 as u8, L3 as u8] || (l4 != 0 && l4 != L4) {
             return Err("unsupported Nova head".into());
         }
         let rows = FEATURES * king_buckets(&kings);
         let nb = NOVA_BUCKETS;
-        let floats = nb * (L2 + L3 * 2 * L2 + L3 + 2 * (L3 + 2 * L2) + 2);
+        let floats = nb * (L2 + L3 * 2 * L2 + L3 + l4 * (L3 + 1) + 2 * (L3 + 2 * L2) + 2);
         let shorts = rows * hidden + hidden;
         if data.len() != 48 + shorts * 2 + nb * hidden * L2 + floats * 4 {
             return Err("network file has the wrong length".into());
@@ -338,6 +351,7 @@ impl Network {
         let b2 = f32s(nb * L2);
         let w3 = f32s(nb * L3 * 2 * L2);
         let b3 = f32s(nb * L3);
+        let third = [f32s(nb * l4 * L3), f32s(nb * l4)];
         let w4 = f32s(nb * 2 * (L3 + 2 * L2));
         let b4 = f32s(nb * 2);
         Ok(Network {
@@ -348,7 +362,7 @@ impl Network {
             output_weights: Aligned::default(),
             output_bytes: Vec::new(),
             output_biases: Vec::new(),
-            head: Some(Box::new(Head::new(w2, b2, w3, b3, w4, b4))),
+            head: Some(Box::new(Head::new(w2, [b2, w3, b3], third, [w4, b4]))),
         })
     }
 
@@ -644,17 +658,10 @@ impl Network {
             d[k] = c;
             d[L2 + k] = c * c;
         }
-        // L3 from the transposed weights: one axpy per input, which vectorises.
-        let mut z: [f32; L3] = head.b3[b * L3..][..L3].try_into().unwrap();
-        let w3t = &head.w3t[b * 2 * L2 * L3..][..2 * L2 * L3];
-        for (rows, xs) in w3t.chunks_exact(4 * L3).zip(d.chunks_exact(4)) {
-            let (r0, r1) = (&rows[..L3], &rows[L3..2 * L3]);
-            let (r2, r3) = (&rows[2 * L3..3 * L3], &rows[3 * L3..]);
-            for k in 0..L3 {
-                z[k] += r0[k] * xs[0] + r1[k] * xs[1] + r2[k] * xs[2] + r3[k] * xs[3];
-            }
+        let mut z = dense(&head.w3t[b * 2 * L2 * L3..][..2 * L2 * L3], &head.b3[b * L3..], &d);
+        if !head.b5.is_empty() {
+            z = dense(&head.w5t[b * L3 * L4..][..L3 * L4], &head.b5[b * L4..], &z);
         }
-        z.iter_mut().for_each(|v| *v = v.clamp(0.0, 1.0));
         let n = L3 + 2 * L2;
         let out = |o: usize| {
             let row = &head.w4[(b * 2 + o) * n..][..n];
@@ -672,6 +679,21 @@ impl Network {
         };
         Eval { score: out(0).clamp(-MAX_EVAL, MAX_EVAL), uncertainty: out(1).clamp(0, 400) }
     }
+}
+
+/// One hidden layer of 32 neurons from transposed weights: one axpy per input, which
+/// vectorises. Clipped to 0..1.
+#[inline]
+fn dense(w: &[f32], bias: &[f32], xs: &[f32]) -> [f32; L3] {
+    let mut z: [f32; L3] = bias[..L3].try_into().unwrap();
+    for (rows, xs) in w.chunks_exact(4 * L3).zip(xs.chunks_exact(4)) {
+        let (r0, r1) = (&rows[..L3], &rows[L3..2 * L3]);
+        let (r2, r3) = (&rows[2 * L3..3 * L3], &rows[3 * L3..]);
+        for k in 0..L3 {
+            z[k] += r0[k] * xs[0] + r1[k] * xs[1] + r2[k] * xs[2] + r3[k] * xs[3];
+        }
+    }
+    z.map(|v| v.clamp(0.0, 1.0))
 }
 
 /// Values summed in 32 bits at a time. The largest possible sum still fits:
@@ -964,7 +986,7 @@ pub(crate) mod tests {
         assert_eq!(king_slot(&board, Color::Black), 6 * 4 + 1); // b2 is b7 from Black's side
     }
 
-    pub(crate) fn random_nova() -> Network {
+    pub(crate) fn random_nova(l4: usize) -> Network {
         let mut rng = Rng(5);
         let mut i16s = |n: usize, m: usize| -> Vec<i16> {
             (0..n).map(|_| rng.below(2 * m) as i16 - m as i16 + m as i16 / 2).collect()
@@ -978,14 +1000,9 @@ pub(crate) mod tests {
         };
         let nb = NOVA_BUCKETS;
         let w2 = f(nb * h * L2).iter().map(|x| (x * 100.0) as i8).collect();
-        let head = Head::new(
-            w2,
-            f(nb * L2),
-            f(nb * L3 * 2 * L2),
-            f(nb * L3),
-            f(nb * 2 * (L3 + 2 * L2)),
-            f(nb * 2),
-        );
+        let first = [f(nb * L2), f(nb * L3 * 2 * L2), f(nb * L3)];
+        let third = [f(nb * l4 * L3), f(nb * l4)];
+        let head = Head::new(w2, first, third, [f(nb * 2 * (L3 + 2 * L2)), f(nb * 2)]);
         Network {
             hidden: h,
             kings: NOVA_KINGS,
@@ -1000,7 +1017,12 @@ pub(crate) mod tests {
 
     #[test]
     fn nova_files_round_trip_and_evaluate() {
-        let net = random_nova();
+        for l4 in [0, L4] {
+            check_nova_file(random_nova(l4));
+        }
+    }
+
+    fn check_nova_file(net: Network) {
         let back = Network::from_bytes(&net.to_bytes()).unwrap();
         assert_eq!(net, back);
         let mut bytes = net.to_bytes();
@@ -1020,9 +1042,24 @@ pub(crate) mod tests {
         assert!(scores.len() > 1, "different positions should score differently");
     }
 
+    /// The two hidden layers against the plain formula, from weights in the file's order.
+    #[test]
+    fn dense_layers_match_the_formula() {
+        let mut rng = Rng(11);
+        let mut f = |n: usize| -> Vec<f32> {
+            (0..n).map(|_| rng.below(2000) as f32 / 5000.0 - 0.2).collect()
+        };
+        let (w, bias, xs) = (f(L4 * L3), f(L4), f(L3));
+        let z = dense(&transposed(&w, L4, L3), &bias, &xs);
+        for k in 0..L4 {
+            let sum: f32 = (0..L3).map(|j| w[k * L3 + j] * xs[j]).sum::<f32>() + bias[k];
+            assert!((z[k] - sum.clamp(0.0, 1.0)).abs() < 1e-5);
+        }
+    }
+
     #[test]
     fn nova_incremental_updates_match_refresh() {
-        let net = random_nova();
+        let net = random_nova(L4);
         let mut rng = Rng(13);
         let mut board =
             Board::from_fen("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1")

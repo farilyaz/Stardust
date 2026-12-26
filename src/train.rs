@@ -616,7 +616,7 @@ mod tests {
 
     #[test]
     fn records_rebuild_boards_that_score_the_same() {
-        let net = crate::nnue::tests::random_nova();
+        let net = crate::nnue::tests::random_nova(0);
         for fen in NOVA_FENS {
             let board = Board::from_fen(fen).unwrap();
             let rebuilt = board_of(&read_record(&record(&board, 0, 0.5).unwrap())).unwrap();
@@ -630,7 +630,7 @@ mod tests {
 
     #[test]
     fn nnue_loss_scores_nova_networks() {
-        let net = crate::nnue::tests::random_nova();
+        let net = crate::nnue::tests::random_nova(32);
         let dir = std::env::temp_dir().join(format!("stardust-nova-loss-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (net_path, data_path) = (dir.join("nova.nnue"), dir.join("data.bin"));
