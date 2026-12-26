@@ -65,6 +65,8 @@ Each switch alone, 60 positions, 700,000 positions a move. "Tree" is the work to
 
 **Deeper is not yet stronger.** At 60,000 positions a move, earlier builds of the two combinations scored −11.6 ± 32.1 and −5.8 ± 36.0 Elo against 2.0.0 over 120 games each: no gain seen, and too few games to see a small one. At 400,000 positions a move, 150 games each: `trim-1` −4.6 ± 26.5, `trim-2` +13.9 ± 24.7. Still inconclusive, both ranges include zero. Matches at 60 s + 0.6 s decide.
 
+**More rules on top of `trim-2`'s settings.** Six at once halved the tree again (×0.49, +3.2 plies) and lost 1–40 with 19 draws (−269 ± 83) at 200,000 positions a move. Each alone, 50 games at 25,000 positions a move (margins about ±60, so only the big losses mean anything): razoring −210, captures in quiescence by exchange margin −85, null move only at expected cut nodes −56, captures reduced by their history −42, futility raising the best score −7, quiet moves judged by the depth after reduction +42. The razoring result is a wrong setting, not a verdict on the idea: its margin was 1 × depth², about a hundred times too small. It is also the clearest example here that a smaller tree is no evidence of strength.
+
 ## What this says about method
 
 - One idea at a time at 60 s + 0.6 s gives a margin of about ±10 Elo per 12-hour run. Most single search ideas are worth less than that, which is why so many here ended as "neutral". Test bundles of related changes, then take a bundle apart only if it wins.
