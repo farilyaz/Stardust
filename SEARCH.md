@@ -54,6 +54,29 @@ Each switch alone, 60 positions, 700,000 positions a move. "Tree" is the work to
 
 **A trap worth remembering:** pruning quiet moves by their reduced depth, with the wider reverse futility and null move, needed 74% fewer positions to reach depth 19 *in total* over 24 positions, and nothing in a typical one. One or two positions held most of the total. Compare trees with a mean of ratios, never a sum.
 
+## How often each rule is wrong
+
+Measured 2026-12-26. Both engines were given counters that take a random sample of what each rule cuts and search it again at full depth, with the same window. A cut is *wrong* when that search disagrees with it. 60 positions, 600,000 positions a move, zero-window nodes only. Each engine is judged by its own search, so this shows how much risk a rule takes, not who is right about the position. The Stockfish build stays private; nothing from it is in this repository.
+
+Share of cuts that were wrong, by plies left:
+
+| Rule | Plies | 2.0.0 | `trim-3` | Stockfish 19 |
+|---|---|---:|---:|---:|
+| Late moves reduced | 4–6 | 0.4% | 0.5% | 2.1% |
+| | 7–9 | 0.3% | 0.3% | 1.8% |
+| | 10–16 | 0.2% | 0.2% | 0.8% |
+| Reverse futility (far above beta) | 1–3 | 0.7% | 0.9% | 4.4% |
+| | 4–6 | 0.1% | 0.3% | 1.1% |
+| Futility of quiet moves | 1–3 | 0.0% | 0.0% | 1.0% |
+| | 4–6 | 0.1% | 0.0% | 0.5% |
+| Quiet moves skipped by count | 1–3 | 0.8% | 0.9% | 0.6% |
+| | 7–9 | never fires | never fires | 0.0% |
+| Null move | 7–9 | 0.4% | 1.4% | 0.4% |
+
+- **Most of our rules are too careful, not wrong.** Stockfish accepts several times more mistakes on these cuts and buys depth with them. The exception is the null move in the trim branches, which went too far.
+- **The skip-by-count rule is off above about four plies.** The tuned settings let 85 (not improving) or 170 (improving) searched moves pass at 8 plies left before it starts. They were learned from games of 6,000 positions a move, which hardly ever reach such nodes, so nothing held them in place.
+- Making each rule bolder barely raised its error rate. With all of them (`nullr=1, lmr=200, fut=30, rfp=40, cntq=100` on top of the trim changes) the mean depth at 150,000 positions was 17.5 plies, against 12.9 for 2.0.0. Whether that is stronger is for games to say.
+
 ## The leaner tree
 
 `trim-1` (bench 423351): no check extension, multi-cut on the real bound, not-singular remembered moves two plies shorter at expected cut nodes, null move reduced three plies more with a check by real moves from depth 14. `trim-2` (bench 306680) also reduces late moves by half a ply more.
