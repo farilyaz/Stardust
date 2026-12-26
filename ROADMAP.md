@@ -7,7 +7,7 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 - About 3200: **+134 ± 59** against Stockfish `UCI_Elo=3190` at 60+0.6, one thread each.
 - Against full Stockfish at 60+0.6: 0 wins, 3 draws, 7 losses.
 - Same median depth as Stockfish (17), but its deep lines go much further (90th percentile 26 against our 20). Stockfish searches about half our nodes per second, but its pruning and evaluation buy more depth per node.
-- Data rule: every training score comes from Stardust's own search. Stockfish's networks learn from Leela data, so we must make up for that with our own compute.
+- Data: Leela Chess Zero's public positions and scores until about 3400 Elo, then our own self-play scored by our own deeper search.
 
 ## Milestones
 
@@ -18,6 +18,17 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 | M3 | 25% or more against full Stockfish, 100+ games at 60+0.6 | About 200 Elo behind |
 | M4 | 40% or more against full Stockfish | Top-10 level engine |
 | M5 | 50% against full Stockfish | The goal |
+
+## The next training: hidden layers (26 December 2026, evening)
+
+This replaces the plan written earlier the same day, which put the next money into Doubletake. A look at every branch ([BRANCHES.md](BRANCHES.md)) showed that the main network's shape is the limit: it goes straight from 1,024 neurons to the score, and its last 10.8 hours of training gave +7.1 ± 11.8 Elo.
+
+**The network:** 1,024 neurons a side, multiplied in pairs, then hidden layers of 16, 32 and 32 neurons, for each of 16 groups of positions, with two outputs: the score and its expected error (ARCHITECTURE.md).
+
+- [x] **1. Build it** in the trainer and the engine; both give the same evaluations.
+- [ ] **2. Free (Kaggle):** the plain network, two hidden layers, three hidden layers, and three started from the plain network's neurons, on the same positions. The best shape and the best start are what we pay for. If no layered network beats the plain one clearly, nothing is paid.
+- [ ] **3. Paid, up to $10:** that one network, on **5 billion prepared positions** (the author's decision, 26 December; the first paid run used 2.0 billion). That needs about 160 GB of disk. Preparing 2.0 billion took 1.9 hours, so 5 billion should take about 4.8; training starts on the first finished files instead of waiting, so the card is not idle meanwhile. The new shape's training speed on the card has to be measured first.
+- [ ] **4. Games:** at 60+0.6 against the plain network, after refitting the search's limits to the new scores. The layered network is slower for each position, so only games on the clock count.
 
 ## 1. Search-worthiness model: the move pruner (first priority)
 

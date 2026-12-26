@@ -368,6 +368,18 @@ Stockfish's `UCI_Elo` option limits its strength to a target rating. It is a rou
 
 *Table 15. Against strength-limited and full Stockfish, one thread each. The 512-neuron evaluator beat the 256-neuron one directly (+42 ± 21 and +24 ± 22) yet scored worse against Stockfish, which shows how noisy 100-game samples are. v1.0.0 changed the evaluator and the clock at once, so its gain cannot be split between them. The 10 games against full Stockfish are a reference point, not a measurement.*
 
+**Version 2.0.0** (26 December 2026) scored **+151.6 ± 36.2** against v1.0.0 at 60 s + 0.6 s, SPRT passed. The match stopped at the pass, so the true gain may be somewhat smaller. The hand-written search stayed; the gains came from the evaluator's training data and from speed:
+
+| Change | Elo at 60 s + 0.6 s |
+|:---|---:|
+| The same 1,024-neuron evaluator, first round on Leela data | +106.9 ± 28.0 |
+| Second round | +19.3 ± 10.5 |
+| Third round | +17.3 ± 9.8 |
+| Planning to use more of the clock | +16.3 ± 9.4 |
+| Speed work, together | +54.0 ± 18.7 |
+
+*Table 15b. The largest measured gains between v1.0.0 and v2.0.0. Each was measured against the version of its day, so they do not add up to the total.*
+
 At 60 s + 0.6 s both engines reach a median depth of 17, but Stockfish's deepest lines go much further (90th percentile 26 against 20), on about half Stardust's nodes per second. Its pruning and evaluation buy more depth per node. That gap is what the move pruner is meant to close.
 
 ### 6.6 The evaluator

@@ -118,6 +118,7 @@ Open <http://localhost:8080> to play it in your browser. `cargo build --release`
 
 - [AGENTS.md](AGENTS.md): a map of the code
 - [TRAINING.md](TRAINING.md): train networks on Kaggle for free
+- [BRANCHES.md](BRANCHES.md): every branch, its result, and what they taught us together
 - [ROADMAP.md](ROADMAP.md): the checklist toward 3600+ and full-strength Stockfish
 - [PAPER.md](PAPER.md): the research and results
 - [CHANGELOG.md](CHANGELOG.md): what changed, and how much stronger it got

@@ -188,7 +188,7 @@ Nova's first layer starts from Stardust 1.0's trained first layer. Each of Nova'
 |:---|:---|---:|:---|---:|:---|
 | Nova round 1 | Kaggle, one T4 GPU | 8.5 h | test80 2024, Jan, Feb, Mar, May; keep 1 in 8; 145 shards; learning rate 0.0005; score scale 550 | 919,453,576 | 0.01136 → 0.00353 (epoch 28 of 29), still improving |
 | CPU run | rented 4-vCPU cloud machine | 8 h | test80 2024, June only (disk-limited); 1,394,575,781 read, 72,014,672 written (keep 1 in 12) | 57.9M used | 0.01110 → 0.00432 (epoch 6, 2.3 h); 0.00442 at the end, no better for 10 epochs |
-| Nova round 2 | Kaggle, one T4 GPU | 8.5 h | Jan–Jun 2024, keep 1 in 4; continues round 1, learning rate 0.0003 | ≈ 3B | *pending* |
+| Nova round 2 | Kaggle, one T4 GPU | 8.5 h | Jan–Jun 2024, keep 1 in 4; continues round 1, learning rate 0.0003 | ≈ 3B available | 0.00351 → 0.00352; the log ends after 2.7 h, no improvement |
 
 *Table 5. Training runs. The two completed runs use different held-out sets, so their losses can be compared only within a run. On the CPU run's held-out June positions, Stardust 1.0's network scores 0.00879.*
 
@@ -227,7 +227,7 @@ The plateau is the same shape [P1] found for Stardust 1.0's 1,024 network on 211
 | Nova round 1 (GPU, 919M) | Apple M2, locally | 58 | 20 / 24 / 14 | +36.1 ± 39.1 |
 | **Nova round 1, both sets** | | **74** | **24 / 34 / 16** | **+38 (computed)** |
 | Nova, CPU run (57.9M) | cloud machine | 16 | 1 / 9 / 6 | about −112 ± 96 |
-| Nova round 2 (≈ 3B) | — | — | — | *pending* |
+| Nova round 2 (≈ 3B) | — | — | — | not played: no better than round 1 on held-out data |
 
 *Table 7. Nova against the network it replaces, one thread each. The two sets of round-1 games were played on different machines and are combined only as totals. None of these results is yet significant at the usual 95% level on its own; the combined margin needs the per-pair results (Appendix B).*
 
@@ -450,6 +450,14 @@ The protocol below is fixed before any experiment in Tables 11 to 13 is run. Res
 - **Search-shape data from ten games.** Table 8 is a profile, not a measurement of strength. An earlier profile in [P1] (median depth 17 for both engines) came from a different build and sample.
 - **Move-pruner summaries are incomplete.** Table 9 lacks label counts and depth checks for rounds 6 and 7, and every round used `WorthMode 5`, not StarWanderer.
 - **Absence of prior work is not proven.** The "tried in chess?" column of Table 12 reflects searches of forums, the Chess Programming Wiki and arXiv, not of every engine's source or chat channels.
+
+### 10.1 What happened after this draft: the plain network with the same data
+
+Nova was compared with a network trained on Stardust's own positions, so the design and the data changed together. When the old, plain 1,024-neuron design was itself trained on Leela data, three hours gave **+106.9 ± 28.0 Elo** (242 games at 60 s + 0.6 s, SPRT passed), and two more rounds gave +19.3 ± 10.5 and +17.3 ± 9.8. Most of what Section 5.3 credits to Nova's design can therefore be the data. **The two designs have not yet been compared on equal data and equal training.**
+
+The plain design then reached a limit of its own: 10.8 more hours on 2.0 billion positions gave +7.1 ± 11.8 (832 games).
+
+The warm start of Section 4.4 is also in doubt. Nova multiplies first-layer neurons in pairs, and in neurons copied from the plain network almost every product is zero: 1.2% of the head's inputs were non-zero after a copied start, against 70% after a random one (20,000 positions). A controlled comparison of the plain design, two hidden layers and three hidden layers, from both starts and on the same positions, is running. The conclusions below stand only as far as it confirms them.
 
 ## 11. Conclusion
 
