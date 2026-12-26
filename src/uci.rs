@@ -118,6 +118,11 @@ pub fn run() {
                     crate::variant::default_worth_mode()
                 ));
                 say("option name WorthPruneDepth type spin default 4 min 0 max 64");
+                say("option name MentorFile type string default <empty>");
+                say("option name MentorDepth type spin default 8 min 1 max 100");
+                say("option name MentorEvery type spin default 0 min 0 max 10000000");
+                say("option name MentorWeight type spin default 50 min 0 max 200");
+                say("option name MentorFade type spin default 90 min 0 max 100");
                 say("option name PruningFile type string default <empty>");
                 say("option name SyzygyPath type string default <empty>");
                 say("option name Clear Hash type button");
@@ -226,6 +231,23 @@ impl Uci {
                 .map(|d| s.worth_prune_depth = d.clamp(0, 64))
                 .map_err(|_| format!("WorthPruneDepth takes a number, not {value}")),
             "worthfile" => crate::worth::Worth::load(value).map(|w| s.worth = Some(Arc::new(w))),
+            "mentorfile" if unset => {
+                s.set_mentor(None);
+                Ok(())
+            }
+            "mentorfile" => crate::mentor::Mentor::load(value).map(|m| {
+                say(&format!("info string Mentor loaded: {}", m.describe()));
+                s.set_mentor(Some(Arc::new(m)));
+            }),
+            "mentordepth" | "mentorevery" | "mentorweight" | "mentorfade" => value
+                .parse::<i32>()
+                .map(|v| match name.to_lowercase().as_str() {
+                    "mentordepth" => s.mentor_depth = v.clamp(1, 100),
+                    "mentorevery" => s.mentor_every = v.max(0) as u64,
+                    "mentorweight" => s.mentor_weight = v.clamp(0, 200),
+                    _ => s.mentor_fade = v.clamp(0, 100),
+                })
+                .map_err(|_| format!("{name} takes a number, not {value}")),
             "syzygypath" => crate::syzygy::init(if unset { "" } else { value }).map(|n| {
                 if n > 0 {
                     say(&format!("info string tablebases loaded, up to {n} pieces"));

@@ -2,6 +2,7 @@
 use crate::board::Board;
 use crate::clock::Instant;
 use crate::eval::{Eval, Evaluator, MAX_EVAL};
+use crate::mentor::Mentor;
 use crate::nnue::{Accumulator, RefreshCache};
 use crate::pruning::{Context, Pruning, SCALE};
 use crate::tt::{Bound, Table};
@@ -147,6 +148,22 @@ pub struct Searcher {
     pub pruning: Pruning,
     /// The search-worthiness model: positions it calls worthy are never pruned.
     pub worth: Option<Arc<crate::worth::Worth>>,
+    /// Mentor, if one is loaded, and what it has told us; see `consult`.
+    pub mentor: Option<Arc<Mentor>>,
+    /// Mentor is asked about nodes with at least this many plies left, and at most
+    /// once every this many nodes (0: by its size, for a tenth of the time).
+    pub mentor_depth: i32,
+    pub mentor_every: u64,
+    /// How much of its correction the asked node takes, in percent, and how much of
+    /// that is left after each ply further down.
+    pub mentor_weight: i32,
+    pub mentor_fade: i32,
+    /// By position hash: Mentor's score less the network's.
+    mentor_cache: Vec<(u64, i32)>,
+    /// The correction carried to each ply, for its side to move, in 256ths of a centipawn.
+    advice: [i32; MAX_PLY + 2],
+    /// Questions put to Mentor in this search, for reports.
+    pub mentor_asked: u64,
     /// How a dead verdict is used: 0 searches the node shallower; 1 does too,
     /// but at most once on any path from the root; 2 keeps the node's depth and
     /// reduces its late moves one ply more instead; 4 searches it shallower and
@@ -276,6 +293,14 @@ impl Searcher {
             evaluator,
             pruning: Pruning::builtin(),
             worth: None,
+            mentor: None,
+            mentor_depth: 8,
+            mentor_every: 0,
+            mentor_weight: 50,
+            mentor_fade: 90,
+            mentor_cache: Vec::new(),
+            advice: [0; MAX_PLY + 2],
+            mentor_asked: 0,
             worth_mode: 0,
             worth_random: 400,
             worth_path: [false; MAX_PLY + 2],
@@ -412,6 +437,10 @@ impl Searcher {
                 h.evaluator = self.evaluator.clone();
                 h.worth = self.worth.clone();
                 h.worth_mode = self.worth_mode;
+                h.set_mentor(self.mentor.clone());
+                h.mentor_every = self.mentor_every;
+                (h.mentor_depth, h.mentor_weight, h.mentor_fade) =
+                    (self.mentor_depth, self.mentor_weight, self.mentor_fade);
                 h.worth_random = self.worth_random;
                 h.worth_prune_depth = self.worth_prune_depth;
                 h.pruning = self.pruning;
@@ -581,6 +610,8 @@ impl Searcher {
         self.limits = limits;
         self.nodes = 0;
         self.moves_pruned = 0;
+        self.mentor_asked = 0;
+        self.advice[0] = 0;
         self.seldepth = 0;
         self.aborted = false;
         self.killers = [[Move::NONE; 2]; MAX_PLY + 2];
@@ -590,6 +621,7 @@ impl Searcher {
         let owner = self.evaluator.network().map_or(0, |n| n as *const _ as usize);
         if owner != self.cache_owner {
             self.eval_cache.iter_mut().for_each(|e| e.0 = 0);
+            self.mentor_cache.iter_mut().for_each(|e| e.0 = 0);
             self.cache_owner = owner;
         }
         let worth_owner = self.worth.as_ref().map_or(0, |w| Arc::as_ptr(w) as usize);
@@ -717,7 +749,8 @@ impl Searcher {
     /// what the search has learned about similar positions.
     fn adjust(&self, board: &Board, ply: usize, score: i32) -> i32 {
         let score = score * (200 - board.halfmove.min(100) as i32) / 200;
-        (score + self.correction_value(board, ply)).clamp(-MAX_EVAL, MAX_EVAL)
+        (score + self.correction_value(board, ply) + self.advice[ply] / 256)
+            .clamp(-MAX_EVAL, MAX_EVAL)
     }
 
     fn network_eval(&mut self, board: &Board, ply: usize) -> Eval {
@@ -792,6 +825,44 @@ impl Searcher {
         self.line[ply + 1] = *new;
         self.ready[ply + 1] = false;
         self.worth_ready[ply + 1] = false;
+        // Good for one side is bad for the other, and less certain a move later.
+        self.advice[ply + 1] = -self.advice[ply] * self.mentor_fade / 100;
+    }
+
+    /// Uses this Mentor from now on, or none.
+    pub fn set_mentor(&mut self, mentor: Option<Arc<Mentor>>) {
+        let same = match (&self.mentor, &mentor) {
+            (Some(a), Some(b)) => Arc::ptr_eq(a, b),
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            self.mentor_cache = vec![(0, 0); if mentor.is_some() { MENTOR_CACHE } else { 0 }];
+            self.mentor = mentor;
+        }
+    }
+
+    /// Asks Mentor about this position, or remembers its answer. The difference from
+    /// the network's own score then corrects this node and, fading, those below it.
+    #[cold]
+    fn consult(&mut self, board: &Board, ply: usize) {
+        let Some(mentor) = &self.mentor else { return };
+        let slot = board.hash as usize & (MENTOR_CACHE - 1);
+        let gap = match self.mentor_cache[slot] {
+            (key, gap) if key == board.hash => gap,
+            _ => {
+                let every = if self.mentor_every > 0 { self.mentor_every } else { mentor.every() };
+                if self.mentor_asked * every > self.nodes {
+                    return; // over budget: what came from above still counts
+                }
+                let score = mentor.evaluate(board).0 as i32;
+                let gap = (score - self.network_eval(board, ply).score).clamp(-400, 400);
+                self.mentor_cache[slot] = (board.hash, gap);
+                self.mentor_asked += 1;
+                gap
+            }
+        };
+        self.advice[ply] = gap * self.mentor_weight * 256 / 100;
     }
 
     /// Where this position's entries sit in the correction tables: its pawn
@@ -976,6 +1047,9 @@ impl Searcher {
             }
         }
 
+        if self.mentor.is_some() && depth >= self.mentor_depth && !in_check && excluded.is_none() {
+            self.consult(board, ply);
+        }
         let eval = if in_check {
             Eval { score: alpha.clamp(-MAX_EVAL, MAX_EVAL), uncertainty: 0 }
         } else {
@@ -1636,6 +1710,9 @@ fn pawn_slot(board: &Board) -> usize {
         ^ pawns(Color::Black).wrapping_mul(0xC2B2_AE3D_27D4_EB4F).rotate_left(32);
     ((h ^ h >> 29).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 50) as usize
 }
+
+/// Mentor's answers remembered by each thread.
+const MENTOR_CACHE: usize = 1 << 14;
 
 /// Stored in the killer slot of a node reached by a null move. From == to, so
 /// it can never equal a legal move.
