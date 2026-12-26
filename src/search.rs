@@ -7,7 +7,7 @@ use crate::pruning::{Context, Pruning, SCALE};
 use crate::tt::{Bound, Table};
 use crate::types::*;
 use std::mem::MaybeUninit;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -223,6 +223,10 @@ pub struct Searcher {
     limits: Limits,
     start: Instant,
     nodes: u64,
+    /// `nodes` as other threads may see it, refreshed every 1024 nodes.
+    shown_nodes: Arc<AtomicU64>,
+    /// The helpers' `shown_nodes`, so that reports count every thread.
+    helper_nodes: Vec<Arc<AtomicU64>>,
     seldepth: usize,
     aborted: bool,
     /// Raw evaluations by position hash; see `evaluate`.
@@ -320,6 +324,8 @@ impl Searcher {
             limits: Limits::default(),
             start: Instant::now(),
             nodes: 0,
+            shown_nodes: Arc::default(),
+            helper_nodes: Vec::new(),
             seldepth: 0,
             aborted: false,
         }
@@ -347,6 +353,7 @@ impl Searcher {
             s.tt = self.tt.clone();
             self.helpers.push(s);
         }
+        self.helper_nodes = self.helpers.iter().map(|h| h.shown_nodes.clone()).collect();
     }
 
     pub fn set_hash(&mut self, megabytes: usize) {
@@ -401,6 +408,7 @@ impl Searcher {
         let done = Arc::new(AtomicBool::new(false));
         let report = std::thread::scope(|scope| {
             for h in &mut helpers {
+                h.shown_nodes.store(0, Ordering::Relaxed);
                 h.evaluator = self.evaluator.clone();
                 h.worth = self.worth.clone();
                 h.worth_mode = self.worth_mode;
@@ -432,7 +440,7 @@ impl Searcher {
             }
         }
         self.helpers = helpers;
-        Report { nodes: report.nodes + self.helpers.iter().map(|h| h.nodes).sum::<u64>(), ..report }
+        Report { nodes: self.nodes + self.helpers.iter().map(|h| h.nodes).sum::<u64>(), ..report }
     }
 
     pub(crate) fn worth_counts(&self) -> impl Iterator<Item = (i32, WorthCounts)> + '_ {
@@ -470,7 +478,7 @@ impl Searcher {
                     report.depth = depth;
                 }
             }
-            report.nodes = self.nodes;
+            report.nodes = self.all_nodes();
             report.seldepth = self.seldepth;
             report.time = self.start.elapsed();
             report.hashfull = self.tt.fill();
@@ -494,7 +502,7 @@ impl Searcher {
                 found.sort_by_key(|line| std::cmp::Reverse(line.0));
                 (score, report.pv) = found[0].clone();
                 (report.score, report.best) = (score, report.pv[0]);
-                report.nodes = self.nodes;
+                report.nodes = self.all_nodes();
                 report.time = self.start.elapsed();
                 for (k, (s, pv)) in found.into_iter().enumerate() {
                     line_scores[k] = s;
@@ -635,12 +643,18 @@ impl Searcher {
         }
     }
 
+    /// Positions searched so far by every thread.
+    fn all_nodes(&self) -> u64 {
+        self.nodes + self.helper_nodes.iter().map(|n| n.load(Ordering::Relaxed)).sum::<u64>()
+    }
+
     fn check_limits(&mut self) {
         if self.aborted {
             return;
         }
         let out_of_nodes = self.limits.nodes.is_some_and(|n| self.nodes >= n);
         if self.nodes & 1023 == 0 {
+            self.shown_nodes.store(self.nodes, Ordering::Relaxed);
             self.check_ponder();
         }
         let out_of_time = self.nodes & 1023 == 0

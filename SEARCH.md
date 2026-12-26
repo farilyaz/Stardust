@@ -63,7 +63,7 @@ Each switch alone, 60 positions, 700,000 positions a move. "Tree" is the work to
 | Mean depth at 1.2M positions (24 positions) | 19.0 | 22.5 | 23.4 |
 | Work for each further ply | ×1.51 | ×1.36 | ×1.34 |
 
-**Deeper is not yet stronger.** At 60,000 positions a move, earlier builds of the two combinations scored −11.6 ± 32.1 and −5.8 ± 36.0 Elo against 2.0.0 over 120 games each: no gain seen, and too few games to see a small one. Matches at 60 s + 0.6 s decide.
+**Deeper is not yet stronger.** At 60,000 positions a move, earlier builds of the two combinations scored −11.6 ± 32.1 and −5.8 ± 36.0 Elo against 2.0.0 over 120 games each: no gain seen, and too few games to see a small one. At 400,000 positions a move, 150 games each: `trim-1` −4.6 ± 26.5, `trim-2` +13.9 ± 24.7. Still inconclusive, both ranges include zero. Matches at 60 s + 0.6 s decide.
 
 ## What this says about method
 

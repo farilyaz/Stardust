@@ -2,6 +2,12 @@
 
 What changed in the engine, newest first. Elo is from matches at 60 s + 0.6 s against the version before, with 95% margins; a match that stops at a pass overstates its gain somewhat. "Same moves" means the search is identical and only faster. Ideas that were tried and dropped, with their results, are in [AGENTS.md](AGENTS.md); money is in [SPENDING.md](SPENDING.md).
 
+## After 2.0.0
+
+### 2026-12-26
+
+- With several threads, the position count and speed shown during a search now include every thread. Before, only the main thread was counted, so the display was too low. The other threads were always working. Same moves with one thread.
+
 ## 2.0.0 (2026-12-26)
 
 **Everything together against version 1.0.0: +151.6 ± 36.2** at 60 s + 0.6 s (`eaa4e8d6` against `ba5e482f`, SPRT passed, 25 December). The match stopped as soon as it passed, so the true gain may be somewhat smaller.
