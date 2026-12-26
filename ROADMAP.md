@@ -27,7 +27,7 @@ This replaces the plan written earlier the same day, which put the next money in
 
 - [x] **1. Build it** in the trainer and the engine; both give the same evaluations.
 - [ ] **2. Free (Kaggle):** the plain network, two hidden layers, three hidden layers, and three started from the plain network's neurons, on the same positions. The best shape and the best start are what we pay for. If no layered network beats the plain one clearly, nothing is paid.
-- [ ] **3. Paid, up to $10:** that one network, on the 2.0 billion prepared positions, about 25 hours at $0.36.
+- [ ] **3. Paid, up to $10:** that one network, on **5 billion prepared positions** (the author's decision, 26 December; the first paid run used 2.0 billion). That needs about 160 GB of disk. Preparing 2.0 billion took 1.9 hours, so 5 billion should take about 4.8; training starts on the first finished files instead of waiting, so the card is not idle meanwhile. The new shape's training speed on the card has to be measured first.
 - [ ] **4. Games:** at 60+0.6 against the plain network, after refitting the search's limits to the new scores. The layered network is slower for each position, so only games on the clock count.
 
 ## 1. Search-worthiness model: the move pruner (first priority)
