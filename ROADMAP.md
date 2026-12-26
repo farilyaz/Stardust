@@ -19,29 +19,16 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 | M4 | 40% or more against full Stockfish | Top-10 level engine |
 | M5 | 50% against full Stockfish | The goal |
 
-## The next training (plan of 26 December 2026)
+## The next training: hidden layers (26 December 2026, evening)
 
-What the first paid run taught us:
+This replaces the plan written earlier the same day, which put the next money into Doubletake. A look at every branch ([BRANCHES.md](BRANCHES.md)) showed that the main network's shape is the limit: it goes straight from 1,024 neurons to the score, and its last 10.8 hours of training gave +7.1 ± 11.8 Elo.
 
-- **More passes over the same data are nearly used up for Basic.** It went about five times over 2.0 billion positions. The last four of its 10.8 hours lowered the error only from 0.00310 to 0.00308, and the whole run is worth +6.5 ± 12.1 Elo in long games.
-- **Doubletake is the better place for the next money, if it holds on the clock.** It contains the traditional network as its first look, so training it is not a choice against the NNUE. Its first look still comes from the older network; the finished Basic can be put in its place.
-- **Mentor judges best (0.00254) but is far too slow to ask at every position.** Whether a few questions a second help is a matter for free tests.
+**The network:** 1,024 neurons a side, multiplied in pairs, then hidden layers of 16, 32 and 32 neurons, for each of 16 groups of positions, with two outputs: the score and its expected error (ARCHITECTURE.md).
 
-Steps, each one a gate for the next:
-
-- [ ] **1. Free:** Doubletake against Basic inside v3, long games on the clock. Pass: the whole 95% range above zero.
-- [ ] **2. Free:** Mentor in games, with its weight and fade fitted. Pass: +15 Elo or more in long games. If not, no more money for Mentor.
-- [ ] **3. Free (Kaggle):** the data trial: the same Doubletake trained equally long on (a) new Leela months and (b) positions from our own searches, scored by our own deeper search. At least 100 million of each. The better in games is what we pay to scale up.
-- [ ] **4. Paid, up to $10, about 27 hours at $0.36:** only after step 1 and step 3.
-
-| Part of the next $10 | Hours | Cost |
-|---|---:|---:|
-| Preparing at least 2 billion new positions | about 2.5 | $0.90 |
-| Doubletake with the finished Basic as its first look, both looks trained | about 18 | $6.50 |
-| A second, shorter training for whatever step 3 leaves open (Mentor only if it passed step 2) | about 4 | $1.40 |
-| Not spent: margin for faulty machines and copying | | $1.20 |
-
-If step 1 fails, the 18 hours go to Basic with hidden layers on the new data instead, not to more passes over the old.
+- [x] **1. Build it** in the trainer and the engine; both give the same evaluations.
+- [ ] **2. Free (Kaggle):** the plain network, two hidden layers, three hidden layers, and three started from the plain network's neurons, on the same positions. The best shape and the best start are what we pay for. If no layered network beats the plain one clearly, nothing is paid.
+- [ ] **3. Paid, up to $10:** that one network, on the 2.0 billion prepared positions, about 25 hours at $0.36.
+- [ ] **4. Games:** at 60+0.6 against the plain network, after refitting the search's limits to the new scores. The layered network is slower for each position, so only games on the clock count.
 
 ## 1. Search-worthiness model: the move pruner (first priority)
 

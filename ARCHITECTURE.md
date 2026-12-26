@@ -27,7 +27,8 @@ L1      1024 per side, int16, updated incrementally
 L2      1024 → 16, int8 weights, only the non-zero inputs are visited (sparse)
         dual activation: clipped x and clipped x², → 32
 L3      32 → 32, float, clipped ReLU
-out     L3 (32) and L2's dual activation (32, a skip connection) → 2 outputs:
+L4      32 → 32, the same again: the third hidden layer, optional (26 December)
+out     the last hidden layer (32) and L2's dual activation (32, a skip connection) → 2 outputs:
         score, and the expected absolute error of the score (uncertainty)
 ```
 
@@ -53,13 +54,17 @@ out     L3 (32) and L2's dual activation (32, a skip connection) → 2 outputs:
   was a second linear output; in Nova it shares the L2 and L3 features, so it can
   learn *which kinds of positions* are hard, not only which pieces are on the board.
   Search uses it to scale pruning margins.
-- **Warm start across architectures.** Nova's first layer starts from the old
+- **Warm start across architectures (in doubt since 26 December, see below).** Nova's first layer starts from the old
   network's trained feature weights (each new king bucket copies the old bucket
   that covered its squares), so training refines a working evaluator instead of
   starting from noise. The head starts small and random.
 - Phase 2 and later: threat features designed for incremental updates in a
   single-pass make/unmake engine, and uncertainty trained as a proper likelihood
   (the error's distribution, not only its mean).
+
+## The warm start may have held Nova back
+
+The plain network's neurons are mostly silent in any one position. Nova multiplies them in pairs, so with copied neurons almost every product is zero. Measured on 20,000 positions on 26 December: **1.2% of the inputs to L2 were in use after a copied start, 70% after a random one.** Neurons that give zero also learn nothing. December's Nova was trained from a copied start and ended with a higher error than the plain network did on Leela data, though on other held-out positions. `kaggle/shapes.ipynb` trains both starts, two and three hidden layers, and the plain network on the same positions to settle it.
 
 ## Phases
 
@@ -87,9 +92,10 @@ decay over a fixed time budget; held-out positions from a separate file.
 | magic `SDNNUE05` | 8 bytes |
 | hidden size H (1024) | u32 |
 | king bucket of each of the 32 king squares | 32 × u8 |
-| output buckets B, L2 size, L3 size, reserved | 4 × u8 |
+| output buckets B, L2 size, L3 size, L4 size (0: no third hidden layer) | 4 × u8 |
 | L1 weights [768 × kings][H], L1 biases [H] | i16, scale 255 |
 | L2 weights [B][H][L2] (input-major, for the sparse product) | i8, scale 64 |
 | L2 biases [B][L2] | f32 |
 | L3 weights [B][L3][2 × L2], biases [B][L3] | f32 |
+| L4 weights [B][L4][L3], biases [B][L4], if there is one | f32 |
 | output weights [B][2][L3 + 2 × L2], biases [B][2] | f32 |
