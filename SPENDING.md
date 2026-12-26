@@ -27,7 +27,7 @@ The card and its disk cost $0.36 an hour. The split is worked out from the hours
 | Three machines that did not work | 0.04 | $0.02 | Deleted within two minutes each |
 | Preparing 2.0 billion Leela positions | 1.9 | $0.67 | One data set, used by all three trainings |
 | Basic, the main network | 10.8 | $3.88 | Error on unseen positions 0.00328 to 0.00308. Games so far: +6.5 ± 12.1 Elo at 60+0.6 (804 games), not yet a proven gain |
-| Doubletake | 6.2 | $2.22 | Error 0.00312 to 0.00298. **+33.4 ± 19.1 Elo** over Basic at equal positions a move (376 games); it is about 18% slower, so its long games decide |
+| Doubletake | 6.2 | $2.22 | Error 0.00312 to 0.00298. **+33.4 ± 19.1 Elo** over Basic at equal positions a move (376 games); inside v3 it costs about 27% of the speed on an M2, so its long games decide |
 | Mentor (running) | about 6.2 | about $2.23 | Error 0.00254 so far, from a random start; not yet tested in games |
 
 ## Plan for the first paid run
