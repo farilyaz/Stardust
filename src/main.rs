@@ -134,6 +134,13 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         "gen-positions" => {
             selfplay::generate_positions(&data("positions.txt")?).map_err(|e| e.to_string())
         }
+        "margins" => stardust::margins::run(
+            &o.text("data", "positions.txt"),
+            &o.text("out", "margins.txt"),
+            o.get("depth", 10)?,
+            o.get("seed", 1u64)?,
+            &o.evaluator("net")?,
+        ),
         "blame" => stardust::blame::run(
             &o.text("out", "blame.txt"),
             o.get("nodes", 5000)?,

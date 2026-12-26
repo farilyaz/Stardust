@@ -73,6 +73,24 @@ We found no engine that writes hidden-layer weights or a move-ordering table fro
 
 None of the three has been shown to gain yet.
 
+### Measured: the expected error should set the margin, not the depth
+
+`stardust margins` takes positions, plays up to three random moves on each (a search is full of such positions), and compares the static score with searches of 1 to 10 plies. 8,414 positions, the plain network trained on the rented machine. The table shows the margin that would have been wrong in 2% of them: how far the search's score fell below the static one.
+
+| The network's own expected error | 1 ply | 3 plies | 5 plies | 7 plies | 10 plies |
+|---|---:|---:|---:|---:|---:|
+| 0–14 (surest fifth) | 15 | 27 | 34 | 33 | 34 |
+| 15–26 | 28 | 57 | 66 | 67 | 71 |
+| 27–43 | 43 | 83 | 93 | 96 | 113 |
+| 44–83 | 85 | 121 | 140 | 176 | 202 |
+| 84–400 (least sure fifth) | 152 | 240 | 268 | 293 | 414 |
+
+From the surest to the least sure fifth the safe margin grows 12 times at 10 plies. From 3 to 10 plies it grows by a fifth to two thirds. Our rule for positions far above the target (and, as far as we have read, everyone's) does the reverse: it grows in proportion to the depth, with the expected error as a small extra. The rank correlation between expected and real error rises from 0.43 at 1 ply to 0.51 at 10, against 0.35 and 0.44 for simply using the size of the score.
+
+The opposite direction, a search ending far *above* the static score, does not fit such a line: the random moves leave pieces hanging, and winning them dominates. So this measurement supports a new margin for one rule only.
+
+The new margin is `k × (10 + error × (1.2 + 0.17 × depth))`, behind weights that are off by default. Games decide.
+
 ## Language
 
 Rust stays, with assembly-level instructions in the hot loops. A Rust port that is compared daily with Stockfish measured 0.93 to 0.98 of the C++ speed, and found the evaluation equally fast in both; the gap was in ordering and making moves ([issue 19](https://github.com/mnayeemdev/Nayeem-Chess-Engine/issues/19)). Reckless, third on the CCRL list, is Rust. A rewrite would cost weeks for a few percent. The larger gains on the CCRL machines are elsewhere: memory pages of 2 MB (Stockfish's documentation: usually 5 to 10%), and a network small enough to stay in the processor's own cache.

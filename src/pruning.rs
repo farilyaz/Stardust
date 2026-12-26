@@ -3,7 +3,7 @@
 //!
 //! The weights change the hand-written rules, which all zeros leave alone.
 //! They are learned from game results, in `selfplay::learn_pruning`.
-pub const WEIGHTS: usize = 41;
+pub const WEIGHTS: usize = 44;
 
 /// The search was tuned on a network whose scores were about twice as large as
 /// the Leela-trained ones. The fixed part of the pruning margins, and limits
@@ -105,8 +105,19 @@ impl Pruning {
         (count / if improving { 1.0 } else { 2.0 }) as i32
     }
 
+    /// The margin that a search of `depth` plies crosses in 2% of positions, measured by the
+    /// `margins` command, times weight `i`: it follows the network's expected error far more than
+    /// the depth. Nothing where that weight is zero: the older margins then hold.
+    fn measured(&self, i: usize, depth: i32, uncertainty: i32) -> Option<i32> {
+        let line = 10.0 + uncertainty as f32 * (1.2 + 0.17 * depth as f32);
+        (self.0[i] > 0.0).then(|| (self.0[i] * line) as i32)
+    }
+
     /// Quiet moves are skipped if the score is this far below alpha.
     pub fn futility(&self, depth: i32, uncertainty: i32) -> i32 {
+        if let Some(margin) = self.measured(42, depth, uncertainty) {
+            return margin;
+        }
         let w = &self.0;
         let margin = 90.0 + 15.0 * w[16] + (90.0 + 12.0 * w[17]) * depth as f32;
         (SCALE * margin + uncertainty as f32 * (1.0 + 0.3 * w[18])) as i32
@@ -125,6 +136,9 @@ impl Pruning {
 
     /// A position this far above beta is not searched.
     pub fn winning(&self, depth: i32, uncertainty: i32) -> i32 {
+        if let Some(margin) = self.measured(41, depth, uncertainty) {
+            return margin;
+        }
         let w = &self.0;
         let margin = (75.0 + 9.0 * w[21]) * depth as f32;
         (SCALE * margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
@@ -132,6 +146,9 @@ impl Pruning {
 
     /// A position this far below alpha only has its captures searched.
     pub fn losing(&self, depth: i32, uncertainty: i32) -> i32 {
+        if let Some(margin) = self.measured(43, depth, uncertainty) {
+            return margin;
+        }
         (SCALE * (220.0 + 25.0 * self.0[23])) as i32 * depth + uncertainty
     }
 
