@@ -2,7 +2,7 @@
 
 Money for Stardust comes from its community, so every payment is written down here: before it is made as a plan, afterwards with what it really cost and what it bought. Payments are made by the author.
 
-**So far: $10.00 paid in, $0.02 of it used when the first training machine started on 25 December.** Updated when the machine is deleted.
+**So far: $10.00 paid in, $8.67 of it used, $1.33 left** (RunPod's own balance, 26 December, 22:00 IST). The machine is still training Mentor; the last hour should bring the total to about $9.05. Updated when the machine is deleted.
 
 ## Payments
 
@@ -17,6 +17,18 @@ Transfer and exchange fees get their own rows. Money left on an account is not s
 ## Free resources
 
 Kaggle: all matches, tuning and the network trainings of rounds 1 to 4, within its free weekly hours. Leela Chess Zero's public training data (ODbL).
+
+## What the first paid run bought
+
+The card and its disk cost $0.36 an hour. The split is worked out from the hours in the training log; the total is RunPod's.
+
+| Part | Hours | Cost | What came out of it |
+|---|---:|---:|---|
+| Three machines that did not work | 0.04 | $0.02 | Deleted within two minutes each |
+| Preparing 2.0 billion Leela positions | 1.9 | $0.67 | One data set, used by all three trainings |
+| Basic, the main network | 10.8 | $3.88 | Error on unseen positions 0.00328 to 0.00308. Games so far: +6.5 ± 12.1 Elo at 60+0.6 (804 games), not yet a proven gain |
+| Doubletake | 6.2 | $2.22 | Error 0.00312 to 0.00298. **+33.4 ± 19.1 Elo** over Basic at equal positions a move (376 games); it is about 18% slower, so its long games decide |
+| Mentor (running) | about 6.2 | about $2.23 | Error 0.00254 so far, from a random start; not yet tested in games |
 
 ## Plan for the first paid run
 

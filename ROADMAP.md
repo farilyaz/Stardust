@@ -7,7 +7,7 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 - About 3200: **+134 ± 59** against Stockfish `UCI_Elo=3190` at 60+0.6, one thread each.
 - Against full Stockfish at 60+0.6: 0 wins, 3 draws, 7 losses.
 - Same median depth as Stockfish (17), but its deep lines go much further (90th percentile 26 against our 20). Stockfish searches about half our nodes per second, but its pruning and evaluation buy more depth per node.
-- Data rule: every training score comes from Stardust's own search. Stockfish's networks learn from Leela data, so we must make up for that with our own compute.
+- Data: Leela Chess Zero's public positions and scores until about 3400 Elo, then our own self-play scored by our own deeper search.
 
 ## Milestones
 
@@ -18,6 +18,30 @@ The goal is to stand level with Stockfish at full strength. That is roughly a 40
 | M3 | 25% or more against full Stockfish, 100+ games at 60+0.6 | About 200 Elo behind |
 | M4 | 40% or more against full Stockfish | Top-10 level engine |
 | M5 | 50% against full Stockfish | The goal |
+
+## The next training (plan of 26 December 2026)
+
+What the first paid run taught us:
+
+- **More passes over the same data are nearly used up for Basic.** It went about five times over 2.0 billion positions. The last four of its 10.8 hours lowered the error only from 0.00310 to 0.00308, and the whole run is worth +6.5 ± 12.1 Elo in long games.
+- **Doubletake is the better place for the next money, if it holds on the clock.** It contains the traditional network as its first look, so training it is not a choice against the NNUE. Its first look still comes from the older network; the finished Basic can be put in its place.
+- **Mentor judges best (0.00254) but is far too slow to ask at every position.** Whether a few questions a second help is a matter for free tests.
+
+Steps, each one a gate for the next:
+
+- [ ] **1. Free:** Doubletake against Basic inside v3, long games on the clock. Pass: the whole 95% range above zero.
+- [ ] **2. Free:** Mentor in games, with its weight and fade fitted. Pass: +15 Elo or more in long games. If not, no more money for Mentor.
+- [ ] **3. Free (Kaggle):** the data trial: the same Doubletake trained equally long on (a) new Leela months and (b) positions from our own searches, scored by our own deeper search. At least 100 million of each. The better in games is what we pay to scale up.
+- [ ] **4. Paid, up to $10, about 27 hours at $0.36:** only after step 1 and step 3.
+
+| Part of the next $10 | Hours | Cost |
+|---|---:|---:|
+| Preparing at least 2 billion new positions | about 2.5 | $0.90 |
+| Doubletake with the finished Basic as its first look, both looks trained | about 18 | $6.50 |
+| A second, shorter training for whatever step 3 leaves open (Mentor only if it passed step 2) | about 4 | $1.40 |
+| Not spent: margin for faulty machines and copying | | $1.20 |
+
+If step 1 fails, the 18 hours go to Basic with hidden layers on the new data instead, not to more passes over the old.
 
 ## 1. Search-worthiness model: the move pruner (first priority)
 
