@@ -173,9 +173,9 @@ class Nova(torch.nn.Module):
     """L1 (factorised king buckets) -> pairwise product -> per-bucket deep head
     with a skip connection, two outputs: score and its expected error."""
 
-    def __init__(self, hidden, kings):
+    def __init__(self, hidden, kings, l4=0):
         super().__init__()
-        self.h, self.kings, self.layers = hidden, list(kings), ("nova",)
+        self.h, self.kings, self.layers, self.l4 = hidden, list(kings), ("nova", l4) if l4 else ("nova",), l4
         self.rows = (max(kings) + 1) * FEATURES
         self.ft = torch.nn.Parameter(torch.zeros(self.rows + 1, hidden))
         self.factor = torch.nn.Parameter((torch.rand(FEATURES + 1, hidden) - 0.5) * 0.2)
@@ -184,7 +184,9 @@ class Nova(torch.nn.Module):
         r = lambda *n: torch.nn.Parameter((torch.rand(*n) - 0.5) * 2 / math.sqrt(n[-1]))
         self.w2, self.b2 = r(nb, l2, hidden), torch.nn.Parameter(torch.zeros(nb, l2))
         self.w3, self.b3 = r(nb, l3, 2 * l2), torch.nn.Parameter(torch.zeros(nb, l3))
-        self.w4, self.b4 = r(nb, 2, l3 + 2 * l2), torch.nn.Parameter(torch.zeros(nb, 2))
+        if l4:  # a third hidden layer, between L3 and the output
+            self.w5, self.b5 = r(nb, l4, l3), torch.nn.Parameter(torch.zeros(nb, l4))
+        self.w4, self.b4 = r(nb, 2, (l4 or l3) + 2 * l2), torch.nn.Parameter(torch.zeros(nb, 2))
         self.zero_padding()
 
     zero_padding = Net.zero_padding
@@ -212,7 +214,10 @@ class Nova(torch.nn.Module):
         c = y.clamp(0, 1)
         d = torch.cat([c, c * c], 1)
         z = (torch.bmm(self.w3[bucket], d.unsqueeze(2)).squeeze(2) + self.b3[bucket]).clamp(0, 1)
+        if self.l4:
+            z = (torch.bmm(self.w5[bucket], z.unsqueeze(2)).squeeze(2) + self.b5[bucket]).clamp(0, 1)
         out = torch.bmm(self.w4[bucket], torch.cat([z, d], 1).unsqueeze(2)).squeeze(2) + self.b4[bucket]
+        self.busy = (act > 0).float().mean().detach()  # share of L2's inputs the engine must visit
         return out[:, 0], out[:, 1]
 
 
@@ -220,11 +225,12 @@ def save_nova(net, path):
     f32 = lambda t: t.detach().float().cpu().numpy().astype("<f4").tobytes()
     w2 = net.w2.detach().permute(0, 2, 1)  # [bucket][input][L2], for the engine's sparse product
     parts = [b"SDNNUE05", struct.pack("<I", net.h), bytes(net.kings),
-             bytes([NOVA_BUCKETS, NOVA_L2, NOVA_L3, 0]),
+             bytes([NOVA_BUCKETS, NOVA_L2, NOVA_L3, net.l4]),
              rounded(net.merged().clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
              rounded(net.fb.clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
              rounded(w2.clamp(-LIMIT, LIMIT), QB).astype("<i1").tobytes(),
-             f32(net.b2), f32(net.w3), f32(net.b3), f32(net.w4), f32(net.b4)]
+             f32(net.b2), f32(net.w3), f32(net.b3),
+             *([f32(net.w5), f32(net.b5)] if net.l4 else []), f32(net.w4), f32(net.b4)]
     with open(path, "wb") as f:
         f.write(b"".join(parts))
 
@@ -239,7 +245,7 @@ def load_nova(net, path):
     dev = net.fb.device
     t = lambda a, q: torch.tensor(a.astype(np.float32) / q, device=dev)
     if magic == b"SDNNUE05":
-        if list(data[12:44]) != net.kings or tuple(data[44:47]) != (NOVA_BUCKETS, NOVA_L2, NOVA_L3):
+        if list(data[12:44]) != net.kings or tuple(data[44:48]) != (NOVA_BUCKETS, NOVA_L2, NOVA_L3, net.l4):
             raise SystemExit(f"{path} has a different king layout or head")
         at = 48
         shorts = np.frombuffer(data, dtype="<i2", count=net.rows * h + h, offset=at)
@@ -253,7 +259,7 @@ def load_nova(net, path):
             net.fb[:] = t(shorts[net.rows * h :], QA)
             net.w2[:] = t(w2, QB).reshape(NOVA_BUCKETS, h, NOVA_L2).permute(0, 2, 1)
             k = 0
-            for p in (net.b2, net.w3, net.b3, net.w4, net.b4):
+            for p in (net.b2, net.w3, net.b3, *((net.w5, net.b5) if net.l4 else ()), net.w4, net.b4):
                 p.copy_(torch.tensor(floats[k : k + p.numel()].copy(), device=dev).reshape(p.shape))
                 k += p.numel()
         net.zero_padding()
@@ -646,6 +652,7 @@ def main():
     ap.add_argument("--arch", choices=["v3", "nova", "doubletake", "mentor"], default="v3",
                     help="nova: the SDNNUE05 network of ARCHITECTURE.md; doubletake: SDNNUE07, DOUBLETAKE.md; "
                          "mentor: the transformer of MENTOR.md, --hidden 128, 256 or 384 wide")
+    ap.add_argument("--l4", type=int, default=0, help="nova: neurons in a third hidden layer (0: none)")
     ap.add_argument("--freeze", action="store_true",
                     help="doubletake: leave the glance exactly as it is and train only the second look")
     ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
@@ -654,6 +661,7 @@ def main():
                          "each epoch samples --epoch-positions from every shard finished so far")
     ap.add_argument("--extra", default="",
                     help="more .bin files (commas), repeated so that they are --extra-share of what --watch trains on")
+    ap.add_argument("--test", default="", help="a .bin file to measure the held-out loss on, instead of the first shard's start")
     ap.add_argument("--extra-share", type=float, default=0.25)
     ap.add_argument("--epoch-positions", type=int, default=100_000_000)
     ap.add_argument("--ema", type=float, default=0.9995,
@@ -692,6 +700,9 @@ def main():
     total = sum(len(p) for p in parts)
     held = min(HELD_OUT, total // 40 + 1)
     test = torch.from_numpy(np.array(parts[0][:held])).to(dev)
+    if args.test:
+        held = 0  # nothing of the shards is held out
+        test = torch.from_numpy(np.fromfile(args.test, dtype=np.uint8).reshape(-1, RECORD)[:HELD_OUT]).to(dev)
     parts[0] = parts[0][held:]
     extra, extra_test = [], None
     if args.extra:
@@ -761,12 +772,12 @@ def main():
             for i in range(0, len(train), args.batch):
                 yield train[order[i : i + args.batch]].to(dev, non_blocking=True)
     del parts
-    print(f"{count:,} positions ({count * RECORD / 2**30:.1f} GiB, on {where}), {held:,} held out",
+    print(f"{count:,} positions ({count * RECORD / 2**30:.1f} GiB, on {where}), {len(test):,} held out",
           flush=True)
 
     layout = NOVA_KINGS if NOVA else KING_LAYOUT if args.kings == "buckets" else FLAT
     kings = torch.tensor(layout, device=dev)
-    layers = ("nova",) if NOVA else tuple(int(x) for x in args.layers.split(",") if x)
+    layers = (("nova", args.l4) if args.l4 else ("nova",)) if NOVA else tuple(int(x) for x in args.layers.split(",") if x)
     double = args.arch == "doubletake"
     if MENTOR:
         if args.init:
@@ -782,7 +793,7 @@ def main():
         layers = ("doubletake",)
         net = Doubletake(args.hidden, layout, args.freeze).to(dev)
     else:
-        net = (Nova(args.hidden, layout) if NOVA else Net(args.hidden, layout, layers)).to(dev)
+        net = (Nova(args.hidden, layout, args.l4) if NOVA else Net(args.hidden, layout, layers)).to(dev)
     if args.init:
         (load_doubletake if double else load_nova if NOVA else load_network)(net, args.init)
     opt = torch.optim.Adam([p for p in net.parameters() if p.requires_grad], lr=args.lr, betas=(0.9, 0.999), eps=1e-8)
@@ -855,6 +866,8 @@ def main():
         os.replace(checkpoint + ".tmp", checkpoint)  # never leaves half a checkpoint
 
     start_loss = held_out_loss()
+    if NOVA:
+        print(f"share of L2 inputs in use: {net.busy:.3f}", flush=True)
     print(f"start: held-out loss {start_loss:.5f}", flush=True)
     if first == 1 and args.init:
         best = start_loss  # a warm start must beat the network it started from
@@ -926,6 +939,8 @@ def main():
               f"{time.time() - start:.0f} s" + (f", {used / 3600:.2f} h of {args.hours} used" if timed else "")
               + f", {speed:,.0f} positions a second"
               + (", best so far" if improved else f", no better for {stale}"), flush=True)
+        if NOVA:
+            print(f"  share of L2 inputs in use: {net.busy:.3f}", flush=True)
         if hf:
             stem = name.removesuffix(".nnue")
             hf.send([(args.out, name), (args.out, f"epochs/{stem}-epoch{epoch}.nnue"),
