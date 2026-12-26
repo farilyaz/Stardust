@@ -3,7 +3,7 @@
 //!
 //! The weights change the hand-written rules, which all zeros leave alone.
 //! They are learned from game results, in `selfplay::learn_pruning`.
-pub const WEIGHTS: usize = 41;
+pub const WEIGHTS: usize = 50;
 
 /// The search was tuned on a network whose scores were about twice as large as
 /// the Leela-trained ones. The fixed part of the pruning margins, and limits
@@ -31,12 +31,21 @@ pub struct Context {
     /// Static evaluation minus alpha.
     pub margin: i32,
     pub uncertainty: i32,
+    /// How far the correction tables move the score here: large where the
+    /// network has often been wrong.
+    pub correction: i32,
+    /// Static evaluation now minus two plies ago.
+    pub gain: i32,
+    /// A move here already beat the first alpha.
+    pub raised: bool,
+    /// The hash table expects nothing here to reach alpha.
+    pub tt_low: bool,
 }
 
 impl Context {
     /// Hand-written reduction, in plies.
     pub fn baseline(&self) -> f32 {
-        let base = 0.6 + (self.depth as f32).ln() * (self.index as f32 + 1.0).ln() / 2.3;
+        let base = 1.6 + (self.depth as f32).ln() * (self.index as f32 + 1.0).ln() / 2.3;
         let mut r = base - self.history as f32 / 10_000.0;
         r += if self.cut_node { 0.8 } else { 0.0 };
         r -= if self.pv { 1.0 } else { 0.0 };
@@ -94,14 +103,22 @@ impl Pruning {
             + 0.2 * w[9] * c.uncertainty as f32 / 200.0
             + when(c.tt_capture, 10)
             + when(!c.quiet, 11)
-            + when(!c.tt_move, 12);
+            + when(!c.tt_move, 12)
+            + when(c.cut_node && !c.tt_move, 41)
+            - 0.2 * w[46] * (c.correction as f32 / (SCALE * 60.0)).min(2.0)
+            + when(c.raised, 47)
+            - 0.2 * w[48] * (c.gain as f32 / (SCALE * 100.0)).clamp(-1.5, 1.5)
+            + when(c.tt_low, 49);
         (c.baseline() + change) as i32
     }
 
     /// Quiet moves after this many are skipped.
     pub fn move_count(&self, depth: i32, improving: bool) -> i32 {
         let w = &self.0;
-        let count = 3.0 + 0.6 * w[14] + (depth * depth) as f32 * (1.0 + 0.15 * w[15]);
+        // From four plies the count grows at its own pace: the tuner sees few
+        // nodes that high, so one shared weight switched the rule off there.
+        let grow = 1.0 + 0.15 * if depth < 4 { w[15] } else { 3.0 + w[42] };
+        let count = 3.0 + 0.6 * w[14] + (depth * depth) as f32 * grow.max(0.3);
         (count / if improving { 1.0 } else { 2.0 }) as i32
     }
 
@@ -127,7 +144,8 @@ impl Pruning {
     pub fn winning(&self, depth: i32, uncertainty: i32) -> i32 {
         let w = &self.0;
         let margin = (75.0 + 9.0 * w[21]) * depth as f32;
-        (SCALE * margin + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
+        let steeper = SCALE * w[44] * (depth * depth) as f32;
+        (SCALE * margin + steeper + uncertainty as f32 * (0.5 + 0.2 * w[22])) as i32
     }
 
     /// A position this far below alpha only has its captures searched.
@@ -135,9 +153,19 @@ impl Pruning {
         (SCALE * (220.0 + 25.0 * self.0[23])) as i32 * depth + uncertainty
     }
 
+    /// So far below alpha that only captures are searched, at any depth.
+    pub fn hopeless(&self, depth: i32) -> i32 {
+        (SCALE * (350.0 + 25.0 * self.0[43]) * (depth * depth) as f32) as i32
+    }
+
+    /// A capture is skipped if the score with the piece won is this far below alpha.
+    pub fn capture_futility(&self, depth: i32) -> i32 {
+        (SCALE * (300.0 + 25.0 * self.0[45] + 200.0 * depth as f32)) as i32
+    }
+
     /// Reduction after passing the move.
     pub fn null(&self, depth: i32) -> i32 {
-        (3.0 + 0.3 * self.0[24] + depth as f32 * (0.25 + 0.04 * self.0[25])) as i32
+        (4.0 + 0.3 * self.0[24] + depth as f32 * (0.33 + 0.04 * self.0[25])) as i32
     }
 
     /// First aspiration window, and how much it widens after a miss.
@@ -200,15 +228,19 @@ mod tests {
         assert_eq!((p.window(), p.delta(), p.capture_limit()), ((12, 3.0), 108, 0));
         assert_eq!((p.probcut(4), p.probcut(5), p.capture_weight()), (None, Some(120), 64));
         for depth in 1..12 {
-            assert_eq!(p.move_count(depth, true), 3 + depth * depth);
-            assert_eq!(p.move_count(depth, false), (3 + depth * depth) / 2);
+            let grow = if depth < 4 { 1.0 } else { 1.45 };
+            let count = 3.0 + (depth * depth) as f32 * grow;
+            assert_eq!(p.move_count(depth, true), count as i32);
+            assert_eq!(p.move_count(depth, false), (count / 2.0) as i32);
+            assert_eq!(p.hopeless(depth), 210 * depth * depth);
+            assert_eq!(p.capture_futility(depth), 180 + 120 * depth);
             assert_eq!(p.futility(depth, 30), 84 + 54 * depth);
             assert_eq!(p.history(depth), -5000 * depth);
             assert_eq!(p.exchange(depth, true), -50 * depth);
             assert_eq!(p.exchange(depth, false), -90 * depth);
             assert_eq!(p.winning(depth, 30), 45 * depth + 15);
             assert_eq!(p.losing(depth, 30), 132 * depth + 30);
-            assert_eq!(p.null(depth), 3 + depth / 4);
+            assert_eq!(p.null(depth), (4.0 + depth as f32 * 0.33) as i32);
             assert_eq!(p.singular(depth), ((1.2 * depth as f32) as i32, 12));
             assert_eq!(p.bonus(depth), (depth * depth * 16).min(1600));
             for (rule, last) in [7, 3, 6, 4].into_iter().enumerate() {
