@@ -21,6 +21,19 @@ Our search at depth 18 on the six bench positions: 9.7 million nodes, 7.0 millio
 
 A network keyed by pawns and kings runs at about one evaluation in six. If it takes 1,000 ns, it adds about 155 ns to each evaluation; at 500 ns, 78 ns. Our plain network takes 107 ns on the same machine, and the two-hidden-layer one 260 ns. So the slow network must stay under about 500 ns, and the fast one must get cheaper to pay for it.
 
+### The first version was too slow, and what changed
+
+The engine can now run such a network (`SDNNUE08`), and `scripts/tide_check.py` shows that trainer and engine agree to within 0.7 centipawns on 1,000 positions. To measure only the cost, a slow network that changes nothing was added to a two-hidden-layer network: the tree stays the same, node for node. 300,000 nodes a position, Apple M2 with other programs running, so the figures are good to about 10%.
+
+| Slow network | Middlegame 1 | Middlegame 2 | Pawn endgame |
+|---|---:|---:|---:|
+| none | 1.26M nodes/s | 1.14M | 1.59M |
+| first version: reads pawns and kings, writes factors and all of L3's weights | 0.26M | 0.21M | 0.27M |
+| second: reads **pawns only**, writes factors and 96 scales | 0.81M | 0.77M | 1.28M |
+| second, scales only | 1.02M | 0.93M | 1.40M |
+
+The first version was hopeless for two reasons. In short searches 30 to 38% of the lookups missed, twice the figure in the table above, which came from long searches and a larger table. And writing 1,056 weights cost more than everything else together. So the slow network now reads the pawns alone (the fast network's first layer already knows its own king's square), and writes a factor for each of L2's 32 outputs and L3's 32 sums, plus 32 shifts. That still costs about a third of the speed in the middlegame. Factors stored and added as whole numbers should remove most of it; that work waits until training shows what the slow network is worth.
+
 ## What others have found that bears on it
 
 | Finding | Source | What we take from it |
@@ -37,6 +50,28 @@ A network keyed by pawns and kings runs at about one evaluation in six. If it ta
 | Logic-gate networks answer in a few ns, but reach only 62% on CIFAR-10 with 5 million gates, and their speed is reported with 64 inputs packed together | [arXiv 2210.08277](https://arxiv.org/abs/2210.08277) | Not for one position at a time |
 
 We found no engine that writes hidden-layer weights or a move-ordering table from a cached network. That is absence from a search of a few hours, not proof that nobody has.
+
+## Search
+
+[SEARCH.md](SEARCH.md) compares our search with Stockfish's rule by rule, and [BRANCHES.md](BRANCHES.md) shows that about thirty separate search rules gave us almost nothing. So v4 does not collect more rules. It changes what the rules are told.
+
+**What others found, December 2026**
+
+| Finding | Source | What we take from it |
+|---|---|---|
+| StormBreaker scales its pruning margins by expected error: +25.6 ± 9.9 with an estimate from the correction tables, then +21.3 ± 9.2 more with a trained output. Scaling late-move reductions the same way lost (−29.9 ± 29.6, 256 games). Its own tests at 8 s + 0.08 s, not confirmed in longer games | [StormBreaker](https://github.com/Stermere/StormBreakerEngine) | Independent support for our uncertainty output in margins. Leave it out of reductions |
+| Stockfish learns more from surprises: when the evaluation missed the best move, move histories count one ply more. Passed at short and long time | [cc5e425](https://github.com/official-stockfish/Stockfish/commit/cc5e425) | Worth testing. StormBreaker's version of surprise weighting did not gain (−1.4 ± 11.9) |
+| Stockfish splits capture history by whether the target square is defended, and the pawn correction by whether queens are on. Both passed | [eb0403f](https://github.com/official-stockfish/Stockfish/commit/eb0403f), [7f531dc](https://github.com/official-stockfish/Stockfish/commit/7f531dc) | The second fits our idea: what a pawn structure is worth depends on what else is there |
+| Each of these needed 100,000 to 450,000 games to show | same commits | We cannot find gains of this size one at a time. Only larger changes are worth our testing time |
+| No engine we found reports a measured gain from a learned move-ordering network inside alpha-beta | search of 27 December | Open ground, and a risk |
+
+**What v4's search will do differently**
+
+1. **Moves ordered by the pawn structure from the first node.** Today the move histories start empty and learn during the search. The slow network writes a table of 768 numbers (piece and from-square, piece and to-square) as a starting opinion. Reading it costs two additions a move. Training reports how often the table's first quiet move is the one that was played.
+2. **Margins set from measured mistakes.** We already have counters that search a random sample of what each rule cut, at full depth. They showed that most of our rules are too careful: 0.2 to 0.5% wrong, where Stockfish accepts 0.8 to 2.1%. Instead of guessing each of the 41 settings, set each margin, as a multiple of the network's own expected error, so that every rule makes the same share of mistakes for the work it saves. The rules stay written by hand; the numbers come from measurement. One setting, the accepted risk, is then tuned with games.
+3. **Refit after every new network.** Our clearest lesson: a new network with a different score scale loses until the margins fit it. With point 2 this becomes one measuring run instead of a long tuning.
+
+None of the three has been shown to gain yet.
 
 ## Language
 
@@ -56,5 +91,7 @@ All shapes see the same 400 million positions in the same order, and are measure
 | gate, head | Only one of the two |
 | two-flat, both-flat | One set of inputs for all king squares: does the slow network make up for the buckets? |
 | both-flat-1536 | The memory saved, spent on width |
+| pawns, pawns-scales, pawns-flat | The faster second version: reads only pawns; factors and scales, scales alone, and without king buckets |
+| moves-slow, moves-one | The move table, written by the slow network or the same for every position |
 
 These runs are a comparison, not a verdict: no shape is dropped for losing at this length unless it loses clearly and we understand why.
