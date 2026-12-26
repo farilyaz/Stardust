@@ -40,6 +40,10 @@ impl Evaluator {
             Evaluator::Nnue(net) => net.evaluate(acc, board),
         }
     }
+    /// Whether the network can look at a position a second time.
+    pub fn looks_twice(&self) -> bool {
+        self.network().is_some_and(|n| n.second.is_some())
+    }
     /// The score without the uncertainty, which is cheaper.
     pub fn score(&self, board: &Board, acc: &Accumulator) -> i32 {
         match self {

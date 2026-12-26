@@ -273,12 +273,181 @@ def load_nova(net, path):
     print(f"first layer from {path} ({magic.decode()}); the head starts fresh", flush=True)
 
 
+RELATIONS, RELATION_WIDTH = 12 * 12 * 64, 128  # must match src/nnue.rs
+RELATION_LIMIT = 127 / QA  # the relation weights are int8 in the engine
+KNIGHT = (1, 7)
+
+
+def move_tables(device):
+    """Squares by direction, for `relations`: rays[64][8][7] and knights[64][8], with 64
+    for off the board, and which of the 8 directions each of the 12 pieces uses."""
+    steps = [(1, 0), (1, 1), (0, 1), (-1, 1), (-1, 0), (-1, -1), (0, -1), (1, -1)]  # rank, file
+    jumps = [(2, 1), (1, 2), (-1, 2), (-2, 1), (-2, -1), (-1, -2), (1, -2), (2, -1)]
+    at = lambda r, f: r * 8 + f if 0 <= r < 8 and 0 <= f < 8 else 64
+    rays = [[[at(s // 8 + r * n, s % 8 + f * n) for n in range(1, 8)] for r, f in steps] for s in range(64)]
+    knights = [[at(s // 8 + r, s % 8 + f) for r, f in jumps] for s in range(64)]
+    every, straight, slanted = [1] * 8, [1, 0] * 4, [0, 1] * 4
+    up, down = [0, 1, 0, 0, 0, 0, 0, 1], [0, 0, 0, 1, 0, 1, 0, 0]  # own pawns attack up the board
+    uses = [up, every, slanted, straight, every, every, down, every, slanted, straight, every, every]
+    t = lambda x: torch.tensor(x, device=device)
+    return t(rays), t(knights), t(uses).bool()
+
+
+def relations(rec, tables):
+    """Every attacked or defended piece, as rows of the relation table for both sides:
+    (rows for the side to move, rows for the other, where each position's rows start)."""
+    rays, knights, uses = tables
+    b = rec.long()
+    n, dev = len(b), b.device
+    squares = torch.zeros(n, dtype=torch.long, device=dev)
+    for i in range(8):
+        squares |= b[:, i] << (8 * i)
+    bits = ((squares.unsqueeze(1) >> torch.arange(64, device=dev)) & 1).bool()
+    who, sq = bits.nonzero(as_tuple=True)  # in order of position, then square, as the record is
+    first = bits.sum(1).cumsum(0) - bits.sum(1)
+    slot = torch.arange(len(who), device=dev) - first[who]
+    byte = b[who, 8 + slot // 2]
+    kind = torch.where(slot % 2 == 0, byte & 15, byte >> 4)
+    board = torch.full((n, 65), 12, dtype=torch.long, device=dev)  # 12: empty, or off the board
+    board[who, sq] = kind
+    seen = rays[sq]  # [pieces, 8, 7]
+    hit = board[who.view(-1, 1, 1), seen] != 12
+    dist = hit.int().argmax(2)  # the first piece on each ray, if any
+    to = seen.gather(2, dist.unsqueeze(2)).squeeze(2)
+    ok = hit.any(2) & uses[kind]
+    short = (kind % 6 == 0) | (kind % 6 == 5)  # pawns and kings reach one square
+    ok &= ~short.unsqueeze(1) | (dist == 0)
+    jumper = ((kind == KNIGHT[0]) | (kind == KNIGHT[1])).unsqueeze(1)
+    to = torch.where(jumper, knights[sq], to)
+    ok = torch.where(jumper, board[who.unsqueeze(1), to] != 12, ok)
+    piece, way = ok.nonzero(as_tuple=True)
+    who, by, to = who[piece], kind[piece], to[piece, way]
+    victim = board[who, to]
+    other = lambda k: (k + 6) % 12
+    own = (by * 12 + victim) * 64 + to
+    opp = (other(by) * 12 + other(victim)) * 64 + (to ^ b[who, 24])
+    count = torch.bincount(who, minlength=n)
+    return own, opp, count.cumsum(0) - count
+
+
+class Doubletake(Net):
+    """The SDNNUE03 network as a glance, and a second look: which piece attacks or defends
+    which, and a deep head over that and the first layer, added to the glance (DOUBLETAKE.md)."""
+
+    def __init__(self, hidden, kings, freeze=False):
+        super().__init__(hidden, kings)
+        self.frozen = freeze
+        if freeze:
+            for p in self.parameters():
+                p.requires_grad_(False)
+        nb, l2, l3, w = BUCKETS, NOVA_L2, NOVA_L3, RELATION_WIDTH
+        r = lambda scale, *n: torch.nn.Parameter((torch.rand(*n) * 2 - 1) * scale)
+        z = lambda *n: torch.nn.Parameter(torch.zeros(*n))
+        self.rw, self.rb = r(0.1, RELATIONS, w), torch.nn.Parameter(torch.full((w,), 0.25))
+        self.w2 = r(0.1, nb, l2, 2 * hidden + w)
+        self.b2 = torch.nn.Parameter(torch.full((nb, l2), 0.25))
+        self.w3, self.b3 = r(0.25, nb, l3, 2 * l2), z(nb, l3)
+        self.w4, self.b4 = z(nb, 2, l3 + 2 * l2), z(nb, 2)  # at first it changes nothing
+        self.tables = None
+
+    def second(self):
+        return [self.rw, self.rb, self.w2, self.b2, self.w3, self.b3, self.w4, self.b4]
+
+    def clamp_weights(self):
+        with torch.no_grad():
+            if not self.frozen:
+                for p in (self.ft, self.factor, self.fb, self.ow, self.ob):
+                    p.clamp_(-LIMIT, LIMIT)
+            self.rw.clamp_(-RELATION_LIMIT, RELATION_LIMIT)
+            for p in (self.rb, self.w2):
+                p.clamp_(-LIMIT, LIMIT)
+
+    def both(self, rec, own_b, opp_b, own, opp, bucket):
+        """The glance's score and expected error, then the second look's."""
+        def side(idx_b, idx):
+            return (F.embedding_bag(idx_b, self.ft, mode="sum", padding_idx=self.rows)
+                    + F.embedding_bag(idx, self.factor, mode="sum", padding_idx=FEATURES) + self.fb)
+
+        with torch.set_grad_enabled(torch.is_grad_enabled() and not self.frozen):
+            acc = torch.cat([side(own_b, own), side(opp_b, opp)], 1).clamp(0, 1)
+            act = acc * acc
+            x = (act.unsqueeze(1) * self.ow[bucket]).sum(2) + self.ob[bucket]
+        if self.tables is None:
+            self.tables = move_tables(rec.device)
+        rows_own, rows_opp, starts = relations(rec, self.tables)
+
+        def related(rows):
+            v = (F.embedding_bag(rows, self.rw, starts, mode="sum") + self.rb).clamp(0, 1)
+            return v[:, : RELATION_WIDTH // 2] * v[:, RELATION_WIDTH // 2 :]
+
+        inp = torch.cat([act, related(rows_own), related(rows_opp)], 1)
+        inp = inp + (torch.floor(inp * NOVA_QP) / NOVA_QP - inp).detach()  # the engine's int8 grid
+        n = len(bucket)
+        y = (inp @ self.w2.reshape(-1, inp.shape[1]).t()).view(n, BUCKETS, NOVA_L2)
+        y = y[torch.arange(n, device=y.device), bucket] + self.b2[bucket]
+        c = y.clamp(0, 1)
+        d = torch.cat([c, c * c], 1)
+        z = (torch.bmm(self.w3[bucket], d.unsqueeze(2)).squeeze(2) + self.b3[bucket]).clamp(0, 1)
+        more = torch.bmm(self.w4[bucket], torch.cat([z, d], 1).unsqueeze(2)).squeeze(2) + self.b4[bucket]
+        return x[:, 0], x[:, 1], x[:, 0] + more[:, 0], x[:, 1] + more[:, 1]
+
+
+def save_doubletake(net, path):
+    f32 = lambda t: t.detach().float().cpu().numpy().astype("<f4").tobytes()
+    glance = plain_bytes(net)
+    parts = [b"SDNNUE07", glance[8:],
+             rounded(net.rw.clamp(-RELATION_LIMIT, RELATION_LIMIT), QA).astype("<i1").tobytes(),
+             rounded(net.rb.clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
+             rounded(net.w2.permute(0, 2, 1).clamp(-LIMIT, LIMIT), QB).astype("<i1").tobytes()]
+    parts += [f32(t) for t in (net.b2, net.w3, net.b3, net.w4, net.b4)]
+    with open(path, "wb") as f:
+        f.write(b"".join(parts))
+
+
+def load_doubletake(net, path):
+    """Starts from a Doubletake file, or takes an SDNNUE03 network as the glance."""
+    data = open(path, "rb").read()
+    if data[:8] != b"SDNNUE07":
+        return load_network(net, path)
+    h, l2, w = net.h, NOVA_L2, RELATION_WIDTH
+    glance = 44 + (net.rows * h + h + BUCKETS * 4 * h) * 2 + BUCKETS * 8
+    load_network(net, path, b"SDNNUE03" + data[8:glance])
+    at = glance
+
+    def take(dtype, n):
+        nonlocal at
+        a = np.frombuffer(data, dtype=dtype, count=n, offset=at)
+        at += a.nbytes
+        return torch.tensor(a.astype(np.float32), device=net.fb.device)
+
+    with torch.no_grad():
+        net.rw[:] = take("<i1", RELATIONS * w).reshape(RELATIONS, w) / QA
+        net.rb[:] = take("<i2", w) / QA
+        net.w2[:] = take("<i1", BUCKETS * (2 * h + w) * l2).reshape(BUCKETS, 2 * h + w, l2).permute(0, 2, 1) / QB
+        for p in (net.b2, net.w3, net.b3, net.w4, net.b4):
+            p.copy_(take("<f4", p.numel()).reshape(p.shape))
+    if at != len(data):
+        raise SystemExit(f"{path} has the wrong length")
+
+
 RESULT_WEIGHT = 0.1  # share of the game result in the target; set by --result-weight
 HARD = 0.0  # extra weight on the positions the network gets most wrong; set by --hard
 
 
 def loss_of(net, rec, kings, train=False):
     own_b, opp_b, own, opp, bucket, score, result = decode(rec, kings, net.rows)
+    if isinstance(net, Doubletake):
+        target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
+        gx, gu, x, u = net.both(rec, own_b, opp_b, own, opp, bucket)
+        per = lambda x, u: ((torch.sigmoid(x) - target) ** 2
+                            + U * (u - (x - score).abs().clamp(max=1).detach()) ** 2)
+        thought = per(x, u)
+        if train:
+            # Search looks again when its window is within the glance's expected error,
+            # which happens in proportion to that error: weigh the positions the same way.
+            w = gu.detach().clamp(0.01, 1)
+            thought = thought * (w / w.mean())
+        return thought.mean() if net.frozen else (per(gx, gu).mean() + thought.mean()) / 2
     x, u = net(own_b, opp_b, own, opp, bucket)
     target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
     guess = torch.sigmoid(x)
@@ -301,6 +470,8 @@ def rounded(x, scale):
 
 
 def save(net, path):
+    if isinstance(net, Doubletake):
+        return save_doubletake(net, path)
     if isinstance(net, Nova):
         return save_nova(net, path)
     h = net.h
@@ -313,23 +484,27 @@ def save(net, path):
         with open(path, "wb") as f:
             f.write(b"".join(parts))
         return
-    parts = [
+    with open(path, "wb") as f:
+        f.write(plain_bytes(net))
+
+
+def plain_bytes(net):
+    """An SDNNUE03 file."""
+    return b"".join([
         b"SDNNUE03",
-        struct.pack("<I", h),
+        struct.pack("<I", net.h),
         bytes(net.kings),
         rounded(net.merged().clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(),
         rounded(net.fb, QA).astype("<i2").tobytes(),
         rounded(net.ow, QB).astype("<i2").tobytes(),  # bucket, output, stm half then other half
         rounded(net.ob, QA * QB).astype("<i4").tobytes(),
-    ]
-    with open(path, "wb") as f:
-        f.write(b"".join(parts))
+    ])
 
 
-def load_network(net, path):
+def load_network(net, path, data=None):
     """Starts from a saved network. One-bucket files fill the shared factor table;
     files with the same king layout fill the bucket table."""
-    data = open(path, "rb").read()
+    data = data or open(path, "rb").read()
     magic, h = data[:8], struct.unpack("<I", data[8:12])[0]
     if h != net.h:
         raise SystemExit(f"{path} has {h} neurons, not {net.h}")
@@ -439,8 +614,10 @@ def main():
                     help="stop after this many epochs without a better held-out loss")
     ap.add_argument("--stream", action="store_true",
                     help="read data from disk in shuffled chunks instead of loading it all")
-    ap.add_argument("--arch", choices=["v3", "nova"], default="v3",
-                    help="nova: the SDNNUE05 network of ARCHITECTURE.md")
+    ap.add_argument("--arch", choices=["v3", "nova", "doubletake"], default="v3",
+                    help="nova: the SDNNUE05 network of ARCHITECTURE.md; doubletake: SDNNUE07, DOUBLETAKE.md")
+    ap.add_argument("--freeze", action="store_true",
+                    help="doubletake: leave the glance exactly as it is and train only the second look")
     ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
     ap.add_argument("--watch", default="",
                     help="a glob of .bin shards that grows while training (converters adding to it); "
@@ -544,15 +721,20 @@ def main():
     layout = NOVA_KINGS if NOVA else KING_LAYOUT if args.kings == "buckets" else FLAT
     kings = torch.tensor(layout, device=dev)
     layers = ("nova",) if NOVA else tuple(int(x) for x in args.layers.split(",") if x)
-    net = (Nova(args.hidden, layout) if NOVA else Net(args.hidden, layout, layers)).to(dev)
+    double = args.arch == "doubletake"
+    if double:
+        layers = ("doubletake",)
+        net = Doubletake(args.hidden, layout, args.freeze).to(dev)
+    else:
+        net = (Nova(args.hidden, layout) if NOVA else Net(args.hidden, layout, layers)).to(dev)
     if args.init:
-        (load_nova if NOVA else load_network)(net, args.init)
-    opt = torch.optim.Adam(net.parameters(), lr=args.lr, betas=(0.9, 0.999), eps=1e-8)
+        (load_doubletake if double else load_nova if NOVA else load_network)(net, args.init)
+    opt = torch.optim.Adam([p for p in net.parameters() if p.requires_grad], lr=args.lr, betas=(0.9, 0.999), eps=1e-8)
 
     # Weight averaging: an exponential moving average of the weights, which sits
     # nearer the middle of the valley than the last step does. Each epoch both are
     # scored on the held-out positions and the better one is kept.
-    params = [p for p in net.parameters()]
+    params = [p for p in net.parameters() if p.requires_grad]
     ema = [p.detach().clone() for p in params] if args.ema > 0 else None
 
     def swap_in_ema():
@@ -640,7 +822,7 @@ def main():
             opt.zero_grad(set_to_none=True)
             loss_of(net, batch, kings, train=True).backward()
             opt.step()
-            if isinstance(net, Nova):
+            if isinstance(net, (Nova, Doubletake)):
                 net.clamp_weights()  # only the integer layers; the head is float
             else:
                 with torch.no_grad():

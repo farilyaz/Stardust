@@ -33,6 +33,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
                       the move each picks at --depth (--a --b --seed --csv)
   gen-worth           search-worthiness labels: --out --count --depth --shallow --seed --threads --tree --decide (4: move labels; 2, 3: older node labels) --worth (champion pruner for the games and --tree positions) --net
   train-nnue          --data --out --hidden --epochs --threads --kings flat|buckets
+  second-look         a Doubletake network from a plain one: --net --out --seed (DOUBLETAKE.md)
   nnue-loss           loss of --net on the first --count positions of --data (.bin)
   learn-pruning       as gen-positions, plus --rate; --games counts pairs
                       (--net classic is the hand-written evaluation)
@@ -220,6 +221,20 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             println!("loss {loss:.5}");
             Ok(())
         }
+        "second-look" => {
+            // Gives a plain network the second look of DOUBLETAKE.md, untrained.
+            let net = Network::load(&o.text("net", "nets/stardust.nnue"))?;
+            let mut net = net.with_blank_second_look(o.get("seed", 1)?)?;
+            if o.text("random", "no") == "yes" {
+                // Only for checking the trainer against the engine: a blank last layer hides mistakes.
+                let head = &mut net.second.as_mut().expect("just added").head;
+                for (i, w) in head.w4.iter_mut().enumerate() {
+                    *w = ((i * 7919 % 1000) as f32 / 500.0 - 1.0) * 0.3;
+                }
+            }
+            std::fs::write(o.text("out", "doubletake.nnue"), net.to_bytes())
+                .map_err(|e| e.to_string())
+        }
         "nnue-eval" => {
             // Static evaluation of each FEN on standard input (`fen` or `fen|...`):
             // score and uncertainty in centipawns, from the side to move.
@@ -228,8 +243,14 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 let fen = line.split('|').next().unwrap_or("").trim();
                 match Board::from_fen(fen) {
                     Ok(board) => {
-                        let e = net.evaluate(&net.refresh(&board), &board);
-                        println!("{} {}", e.score, e.uncertainty);
+                        let acc = net.refresh(&board);
+                        let e = net.evaluate(&acc, &board);
+                        print!("{} {}", e.score, e.uncertainty);
+                        if net.second.is_some() {
+                            let e = net.look_again(&acc, &board, e);
+                            print!(" {} {}", e.score, e.uncertainty);
+                        }
+                        println!();
                     }
                     Err(e) => println!("error {e}"),
                 }
