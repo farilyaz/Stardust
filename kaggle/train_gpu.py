@@ -285,15 +285,52 @@ def load_nova(net, path):
 SLOW_PAIRS = 32 * 4 * 64  # own king square (32, mirrored) x (own pawn, own king, other pawn, other king) x square
 
 
+def quiet_moves(rec, tables):
+    """Every quiet move of the side to move, castling apart and pins ignored:
+    (position, piece kind 0-5, from, to), squares as that side sees them."""
+    rays, knights, uses = tables
+    b = rec.long()
+    n, dev = len(b), b.device
+    squares = torch.zeros(n, dtype=torch.long, device=dev)
+    for i in range(8):
+        squares |= b[:, i] << (8 * i)
+    bits = ((squares.unsqueeze(1) >> torch.arange(64, device=dev)) & 1).bool()
+    who, sq = bits.nonzero(as_tuple=True)
+    first = bits.sum(1).cumsum(0) - bits.sum(1)
+    slot = torch.arange(len(who), device=dev) - first[who]
+    byte = b[who, 8 + slot // 2]
+    kind = torch.where(slot % 2 == 0, byte & 15, byte >> 4)
+    full = torch.cat([bits, torch.ones(n, 1, dtype=torch.bool, device=dev)], 1)  # off the board: blocked
+    own = kind < 6
+    who, sq, kind = who[own], sq[own], kind[own]
+    seen = rays[sq]  # [pieces, 8, 7]
+    free = (~full[who.view(-1, 1, 1), seen]).cumprod(2).bool()
+    ok = free & uses[kind].unsqueeze(2)
+    far = torch.arange(7, device=dev)
+    ok &= ~(kind == 5).view(-1, 1, 1) | (far == 0)
+    pawn = (kind == 0).view(-1, 1, 1)
+    up = torch.zeros(8, dtype=torch.bool, device=dev)
+    up[0] = True  # straight up the board, two squares from the second rank
+    step = (far == 0) | ((far == 1) & (sq // 8 == 1).view(-1, 1, 1))
+    ok = torch.where(pawn, free & up.view(1, 8, 1) & step & (sq // 8 != 6).view(-1, 1, 1), ok)
+    ok &= (kind != 1).view(-1, 1, 1)
+    p, d, k = ok.nonzero(as_tuple=True)
+    jump = ~full[who.unsqueeze(1), knights[sq]] & (kind == 1).unsqueeze(1)
+    q, j = jump.nonzero(as_tuple=True)
+    at = torch.cat([p, q])
+    return who[at], kind[at], sq[at], torch.cat([seen[p, d, k], knights[sq[q], j]])
+
+
 class Tide(torch.nn.Module):
     """Two networks on two clocks (RESEARCH-V4.md). The slow one reads only pawns and kings, which
     change seldom, so the engine keeps its answers in a table. It writes settings for the fast one:
     a factor for every product of the first layer (`gate`), and weights of the head (`head`)."""
 
-    def __init__(self, hidden, kings, slow=256, gate=True, head=True):
+    def __init__(self, hidden, kings, slow=256, gate=True, head=True, moves=""):
         super().__init__()
         self.h, self.kings, self.slow, self.gate, self.head = hidden, list(kings), slow, gate, head
-        self.layers = ("tide", slow, int(gate), int(head))
+        self.moves, self.tables = moves, None
+        self.layers = ("tide", slow, int(gate), int(head), moves)
         self.rows = (max(kings) + 1) * FEATURES
         self.ft = torch.nn.Parameter(torch.zeros(self.rows + 1, hidden))
         self.factor = torch.nn.Parameter((torch.rand(FEATURES + 1, hidden) - 0.5) * 0.2)
@@ -316,9 +353,40 @@ class Tide(torch.nn.Module):
         if head:
             self.sh = torch.nn.Linear(2 * slow, l3 * (2 * l2 + 1))
             torch.nn.init.zeros_(self.sh.weight), torch.nn.init.zeros_(self.sh.bias)
+        if moves:  # a score for every (piece kind, from) and (piece kind, to), to order quiet moves by
+            self.table = z(768)
+            if moves in ("slow", "all"):
+                self.sm = torch.nn.Linear(2 * slow, 768)
+            if moves == "all":  # and the first layer's products: what the whole position could add
+                self.fm = torch.nn.Linear(hidden, 768)
         self.zero_padding()
 
     merged = Net.merged
+
+    def order_loss(self, rec):
+        """How surprised the move table is by the quiet move played, and how often it had it first."""
+        if self.tables is None:
+            self.tables = move_tables(rec.device)
+        known = rec[:, 31] == 1
+        rec = rec[known]
+        t = self.table.expand(len(rec), -1)
+        if self.moves in ("slow", "all"):
+            t = t + self.sm(self.seen[0][known])
+        if self.moves == "all":
+            t = t + self.fm(self.seen[1][known])
+        who, kind, sq, to = quiet_moves(rec, self.tables)
+        x = t[who, kind * 64 + sq] + t[who, 384 + kind * 64 + to]
+        played = (sq == rec[who, 29]) & (to == rec[who, 30])
+        n = len(rec)
+        top = torch.full((n,), -1e9, device=x.device, dtype=x.dtype).scatter_reduce(0, who, x.detach(), "amax")
+        total = torch.zeros(n, device=x.device, dtype=x.dtype).index_add(0, who, torch.exp(x - top[who])).log() + top
+        found = torch.zeros(n, device=x.device, dtype=torch.bool)
+        found[who[played]] = True
+        mine = torch.zeros(n, device=x.device, dtype=x.dtype).index_add(0, who[played], x[played])
+        loss = (total - mine)[found]
+        self.first = ((mine >= top) & found).float().sum() / found.sum().clamp(min=1)
+        self.known = found.float().mean()
+        return loss.mean()
 
     def zero_padding(self):
         Net.zero_padding(self)
@@ -359,6 +427,7 @@ class Tide(torch.nn.Module):
             return (x * (1 + self.sg(slow)).clamp(0, 4)).clamp(0, 1) if self.gate else x
 
         act = torch.cat([side(own_b, own, mine), side(opp_b, opp, theirs)], 1)
+        self.seen = torch.cat([mine, theirs], 1), act
         act = act + (torch.floor(act * NOVA_QP) / NOVA_QP - act).detach()
         n = len(bucket)
         y = (act @ self.w2.reshape(-1, self.h).t()).view(n, NOVA_BUCKETS, l2)
@@ -533,6 +602,7 @@ def load_doubletake(net, path):
 
 
 RESULT_WEIGHT = 0.1  # share of the game result in the target; set by --result-weight
+ORDER = 0.0005  # weight of the move table's loss beside the score's; set by --order-weight
 HARD = 0.0  # extra weight on the positions the network gets most wrong; set by --hard
 
 
@@ -573,6 +643,11 @@ def loss_of(net, rec, kings, train=False):
             thought = thought * (w / w.mean())
         return thought.mean() if net.frozen else (per(gx, gu).mean() + thought.mean()) / 2
     x, u = net(rec, own) if MENTOR else net(own_b, opp_b, own, opp, bucket)
+    order = 0
+    if getattr(net, "moves", ""):
+        cost = net.order_loss(rec)
+        net.surprise = cost.detach()
+        order = ORDER * cost if train else 0  # the loss reported is of the score alone
     target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
     guess = torch.sigmoid(x)
     error = (x - score).abs().clamp(max=1).detach()
@@ -584,7 +659,7 @@ def loss_of(net, rec, kings, train=False):
         miss = (guess - target).abs().detach()
         w = 1 + HARD * miss / (miss.mean() + 1e-9)
         per = per * (w / w.mean())
-    return (per + U * (u - error) ** 2).mean()
+    return (per + U * (u - error) ** 2).mean() + order
 
 
 def rounded(x, scale):
@@ -748,6 +823,10 @@ def main():
     ap.add_argument("--l4", type=int, default=0, help="nova: neurons in a third hidden layer (0: none)")
     ap.add_argument("--slow", type=int, default=256, help="tide: width of the slow network")
     ap.add_argument("--writes", default="gate,head", help="tide: what the slow network writes: gate, head or both")
+    ap.add_argument("--moves", choices=["", "table", "slow", "all"], default="",
+                    help="tide: also learn a table that orders quiet moves: one for all positions, "
+                         "written by the slow network, or written by the whole network")
+    ap.add_argument("--order-weight", type=float, default=0.0005)
     ap.add_argument("--freeze", action="store_true",
                     help="doubletake: leave the glance exactly as it is and train only the second look")
     ap.add_argument("--init", default="", help="network to start from, e.g. nets/stardust.nnue")
@@ -773,7 +852,8 @@ def main():
         args.stream = True
     # A warm start only needs to adjust a trained network; a full rate undoes it.
     args.lr = args.lr or (0.0003 if args.init else 0.001)
-    global RESULT_WEIGHT, NOVA, HARD, MENTOR
+    global RESULT_WEIGHT, NOVA, HARD, MENTOR, ORDER
+    ORDER = args.order_weight
     RESULT_WEIGHT = args.result_weight
     HARD = args.hard
     NOVA = args.arch in ("nova", "tide")
@@ -888,7 +968,7 @@ def main():
         layers = ("doubletake",)
         net = Doubletake(args.hidden, layout, args.freeze).to(dev)
     elif args.arch == "tide":
-        net = Tide(args.hidden, layout, args.slow, "gate" in args.writes, "head" in args.writes).to(dev)
+        net = Tide(args.hidden, layout, args.slow, "gate" in args.writes, "head" in args.writes, args.moves).to(dev)
         layers = net.layers
     else:
         net = (Nova(args.hidden, layout, args.l4) if NOVA else Net(args.hidden, layout, layers)).to(dev)
@@ -1039,6 +1119,8 @@ def main():
               + (", best so far" if improved else f", no better for {stale}"), flush=True)
         if NOVA:
             print(f"  share of L2 inputs in use: {net.busy:.3f}", flush=True)
+        if getattr(net, "moves", ""):
+            print(f"  move table: surprise {net.surprise:.4f}, first {net.first:.4f}, move known {net.known:.3f}", flush=True)
         if hf:
             stem = name.removesuffix(".nnue")
             hf.send([(args.out, name), (args.out, f"epochs/{stem}-epoch{epoch}.nnue"),

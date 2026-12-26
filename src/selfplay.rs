@@ -221,7 +221,7 @@ pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
                 }
                 let score = if p.board.stm == Color::White { p.score } else { -p.score };
                 if binary {
-                    match crate::train::record(&p.board, score, result) {
+                    match crate::train::record_with_move(&p.board, score, result, p.best) {
                         Some(r) => out.write_all(&r)?,
                         None => continue,
                     }

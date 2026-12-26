@@ -138,6 +138,18 @@ pub fn record(board: &Board, score: i32, result: f32) -> Option<[u8; RECORD]> {
     Some(out)
 }
 
+/// A record that also holds the quiet move played, for the trainer's move table: from and
+/// to as the side to move sees them (bytes 29 and 30) and a 1 (byte 31). Castling has none.
+pub fn record_with_move(board: &Board, score: i32, result: f32, m: Move) -> Option<[u8; RECORD]> {
+    let mut out = record(board, score, result)?;
+    if m.is_quiet() && !m.is_castle() {
+        let mirror = mirrored(board, board.stm);
+        let seen = |sq| feature(board.stm, mirror, board.stm, Kind::Pawn, sq) as u8 % 64;
+        out[29..].copy_from_slice(&[seen(m.from()), seen(m.to()), 1]);
+    }
+    Some(out)
+}
+
 fn read_record(b: &[u8]) -> Position {
     Position {
         squares: u64::from_le_bytes(b[..8].try_into().unwrap()),
@@ -390,12 +402,12 @@ pub fn convert(input: &str, output: &str) -> Result<(), String> {
         let parsed = (|| {
             let board = Board::from_fen(parts.next()?).ok()?;
             let (score, result) = (parts.next()?.parse().ok()?, parts.next()?.parse().ok()?);
-            if let Some(best) = parts.next() {
-                if board.in_check() || !board.parse_uci(best.trim())?.is_quiet() {
-                    return None;
-                }
+            let Some(best) = parts.next() else { return record(&board, score, result) };
+            let best = board.parse_uci(best.trim())?;
+            if board.in_check() || !best.is_quiet() {
+                return None;
             }
-            record(&board, score, result)
+            record_with_move(&board, score, result, best)
         })();
         if let Some(r) = parsed {
             out.write_all(&r).map_err(|e| e.to_string())?;
