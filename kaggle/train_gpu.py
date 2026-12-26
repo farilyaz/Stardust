@@ -326,11 +326,11 @@ class Tide(torch.nn.Module):
     change seldom, so the engine keeps its answers in a table. It writes settings for the fast one:
     a factor for every product of the first layer (`gate`), and weights of the head (`head`)."""
 
-    def __init__(self, hidden, kings, slow=256, gate=True, head=True, moves=""):
+    def __init__(self, hidden, kings, slow=256, gate=True, head=True, moves="", neck=0):
         super().__init__()
         self.h, self.kings, self.slow, self.gate, self.head = hidden, list(kings), slow, gate, head
         self.moves, self.tables = moves, None
-        self.layers = ("tide", slow, int(gate), int(head), moves)
+        self.layers = ("tide", slow, int(gate), int(head), moves, neck)
         self.rows = (max(kings) + 1) * FEATURES
         self.ft = torch.nn.Parameter(torch.zeros(self.rows + 1, hidden))
         self.factor = torch.nn.Parameter((torch.rand(FEATURES + 1, hidden) - 0.5) * 0.2)
@@ -346,7 +346,10 @@ class Tide(torch.nn.Module):
         self.sp = z(SLOW_PAIRS + 1, slow)
         self.ss = torch.nn.Parameter((torch.rand(4 * 64 + 1, slow) - 0.5) * 0.2)
         self.sb = torch.nn.Parameter(torch.full((slow,), 0.25))
-        self.s2 = torch.nn.Linear(slow, slow)
+        # `neck`: the slow network's own answer is this narrow, which makes writing the settings
+        # cheap; without it the second layer is as wide as the first and added to it.
+        self.neck, self.s2 = neck, torch.nn.Linear(slow, neck or slow)
+        slow = neck or slow
         if gate:
             self.sg = torch.nn.Linear(slow, hidden // 2)
             torch.nn.init.zeros_(self.sg.weight), torch.nn.init.zeros_(self.sg.bias)
@@ -414,7 +417,8 @@ class Tide(torch.nn.Module):
         paired = torch.where(keep, king * 256 + at, SLOW_PAIRS)
         x = (F.embedding_bag(paired, self.sp, mode="sum", padding_idx=SLOW_PAIRS)
              + F.embedding_bag(shared, self.ss, mode="sum", padding_idx=4 * 64) + self.sb).clamp(0, 1)
-        return x + self.s2(x).clamp(0, 1)
+        y = self.s2(x)
+        return F.leaky_relu(y, 0.05) if self.neck else x + y.clamp(0, 1)
 
     def forward(self, own_b, opp_b, own, opp, bucket):
         half, l2, l3 = self.h // 2, NOVA_L2, NOVA_L3
@@ -822,6 +826,7 @@ def main():
                          "mentor: the transformer of MENTOR.md, --hidden 128, 256 or 384 wide")
     ap.add_argument("--l4", type=int, default=0, help="nova: neurons in a third hidden layer (0: none)")
     ap.add_argument("--slow", type=int, default=256, help="tide: width of the slow network")
+    ap.add_argument("--neck", type=int, default=0, help="tide: width of the slow network's answer (0: as wide as --slow)")
     ap.add_argument("--writes", default="gate,head", help="tide: what the slow network writes: gate, head or both")
     ap.add_argument("--moves", choices=["", "table", "slow", "all"], default="",
                     help="tide: also learn a table that orders quiet moves: one for all positions, "
@@ -968,7 +973,7 @@ def main():
         layers = ("doubletake",)
         net = Doubletake(args.hidden, layout, args.freeze).to(dev)
     elif args.arch == "tide":
-        net = Tide(args.hidden, layout, args.slow, "gate" in args.writes, "head" in args.writes, args.moves).to(dev)
+        net = Tide(args.hidden, layout, args.slow, "gate" in args.writes, "head" in args.writes, args.moves, args.neck).to(dev)
         layers = net.layers
     else:
         net = (Nova(args.hidden, layout, args.l4) if NOVA else Net(args.hidden, layout, layers)).to(dev)
