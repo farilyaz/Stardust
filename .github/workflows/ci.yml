@@ -38,5 +38,5 @@ jobs:
         run: target/release/stardust bench | tail -1
       - name: Training scripts and notebooks parse
         run: |
-          python3 -m py_compile kaggle/*.py
+          python3 -m py_compile tools/*.py kaggle/*.py
           for f in kaggle/*.ipynb; do python3 -c "import json,sys; json.load(open(sys.argv[1]))" "$f"; done
