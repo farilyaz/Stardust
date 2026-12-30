@@ -79,9 +79,14 @@ Stardust speaks [UCI](https://backscattering.de/chess/uci/) and has no board of 
 | `Hash` | 256 | Memory for remembered positions, in MB |
 | `Threads` | 1 | Processor threads |
 | `MultiPV` | 1 | How many best lines to show |
+| `Move Overhead` | 30 ms | Time reserved per move to allow for lag (0 to 5000 ms) |
 | `SyzygyPath` | none | Folder with [Syzygy endgame tables](docs/SYZYGY.md) |
 | `Ponder` | off | Think on the opponent's time |
 | `UCI_Chess960` | off | Fischer random chess |
+| `EvalFile` | empty | NNUE network file (empty uses the built-in network, `classic` selects hand-written evaluation) |
+| `PruningFile` | empty | Pruning weights file (empty uses the built-in weights, `rules` selects hand-written pruning) |
+| `Careful` | off | Search with less aggressive pruning and reductions |
+| `Clear Hash` | — | Button to clear the hash table and search history |
 
 <details>
 <summary>From Python, or in engine matches</summary>
