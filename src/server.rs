@@ -101,6 +101,11 @@ fn handle(mut stream: TcpStream, engine: &Engine) -> std::io::Result<()> {
 fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
     match (method, path) {
         ("GET", "/") => ok("text/html; charset=utf-8", include_str!("../web/index.html")),
+        ("GET", "/about" | "/about/" | "/about/index.html") => {
+            ok("text/html; charset=utf-8", include_str!("../web/about/index.html"))
+        }
+        ("GET", "/robots.txt") => ok("text/plain", include_str!("../web/robots.txt")),
+        ("GET", "/sitemap.xml") => ok("application/xml", include_str!("../web/sitemap.xml")),
         ("GET", "/bc" | "/bc/" | "/bc/index.html") => {
             ok("text/html; charset=utf-8", include_str!("../web/bc/index.html"))
         }
@@ -158,5 +163,71 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
             }
         }
         _ => fail("404 Not Found", "not found"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::eval::Evaluator;
+
+    fn test_engine() -> Engine {
+        let build = || Searcher::new(1, Evaluator::Classic);
+        Engine { searcher: Mutex::new(build()), arena: Arena::new(Vec::new(), build) }
+    }
+
+    #[test]
+    fn serves_about_robots_and_sitemap() {
+        let engine = test_engine();
+        for path in ["/about", "/about/", "/about/index.html"] {
+            let resp = route("GET", path, "", &engine);
+            assert_eq!(resp.status, "200 OK", "GET {path}");
+            assert_eq!(resp.kind, "text/html; charset=utf-8", "GET {path}");
+            assert_eq!(resp.body, include_bytes!("../web/about/index.html"));
+        }
+
+        let robots = route("GET", "/robots.txt", "", &engine);
+        assert_eq!(robots.status, "200 OK");
+        assert_eq!(robots.kind, "text/plain");
+        assert_eq!(robots.body, include_bytes!("../web/robots.txt"));
+
+        let sitemap = route("GET", "/sitemap.xml", "", &engine);
+        assert_eq!(sitemap.status, "200 OK");
+        assert_eq!(sitemap.kind, "application/xml");
+        assert_eq!(sitemap.body, include_bytes!("../web/sitemap.xml"));
+
+        let missing = route("GET", "/does-not-exist", "", &engine);
+        assert_eq!(missing.status, "404 Not Found");
+    }
+
+    #[test]
+    fn http_handle_serves_about_robots_and_sitemap() {
+        let engine = test_engine();
+        for (path, expected_type, expected_body) in [
+            ("/about", "text/html; charset=utf-8", include_str!("../web/about/index.html")),
+            ("/robots.txt", "text/plain", include_str!("../web/robots.txt")),
+            ("/sitemap.xml", "application/xml", include_str!("../web/sitemap.xml")),
+        ] {
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let addr = listener.local_addr().unwrap();
+            let client = std::thread::spawn(move || {
+                let mut stream = TcpStream::connect(addr).unwrap();
+                write!(stream, "GET {path} HTTP/1.1\r\nHost: localhost:{}\r\n\r\n", addr.port())
+                    .unwrap();
+                let mut raw = String::new();
+                stream.read_to_string(&mut raw).unwrap();
+                raw
+            });
+            let (server_stream, _) = listener.accept().unwrap();
+            handle(server_stream, &engine).unwrap();
+            let raw = client.join().unwrap();
+            let (headers, body) = raw.split_once("\r\n\r\n").unwrap();
+            assert!(headers.starts_with("HTTP/1.1 200 OK\r\n"), "GET {path}: {headers}");
+            assert!(
+                headers.contains(&format!("Content-Type: {expected_type}\r\n")),
+                "GET {path}: {headers}"
+            );
+            assert_eq!(body, expected_body, "GET {path}");
+        }
     }
 }
