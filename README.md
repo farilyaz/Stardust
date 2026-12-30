@@ -79,7 +79,7 @@ Stardust speaks [UCI](https://backscattering.de/chess/uci/) and has no board of 
 | `Hash` | 256 | Memory for remembered positions, in MB |
 | `Threads` | 1 | Processor threads |
 | `MultiPV` | 1 | How many best lines to show |
-| `SyzygyPath` | none | Folder with Syzygy endgame tables |
+| `SyzygyPath` | none | Folder with [Syzygy endgame tables](docs/SYZYGY.md) |
 | `Ponder` | off | Think on the opponent's time |
 | `UCI_Chess960` | off | Fischer random chess |
 
