@@ -19,7 +19,7 @@ Every side sees the board as its own: own pieces first, mirrored when its king s
 
 Then 1,024 neurons a side, pairwise products, 32 neurons, 32 neurons, and two outputs: the score and **how wrong it may be**. The second steers our pruning and is ours. The small layers exist 32 times, chosen by the number of pieces and by who has a queen.
 
-The exact numbering is at the top of `src/inputs.rs`; `scripts/inputs.py` is a second version, alike on 5,000 positions. On average 64 rows are on for a side, and a legal move changes 10.7: 2.07 of the pieces, 6.03 attack pairs, 0.96 verdicts, 1.45 pawn pairs, 0.03 passed pawns, 0.14 material (1,000 positions; 5.1% of moves change the king square or material class instead, which recounts the piece rows).
+The exact numbering is at the top of `src/inputs.rs`; `tools/inputs.py` is a second version, alike on 5,000 positions. On average 64 rows are on for a side, and a legal move changes 10.7: 2.07 of the pieces, 6.03 attack pairs, 0.96 verdicts, 1.45 pawn pairs, 0.03 passed pawns, 0.14 material (1,000 positions; 5.1% of moves change the king square or material class instead, which recounts the piece rows).
 
 ## Which inputs earned their place
 
