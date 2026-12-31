@@ -193,7 +193,14 @@ async function draw() {
   // The bar follows the live game only; its score comes from the engines.
   const e = watched < 0 ? data.score : null;
   $('arenaFill').style.setProperty('--fill', (e ? Math.max(2, Math.min(98, winChance(e))) : 50) + '%');
-  const label = !e ? '' : e.mate != null ? (e.mate < 0 ? '-M' : '+M') + Math.abs(e.mate) : (e.score > 0 ? '+' : '') + (e.score / 100).toFixed(1);
+  let label = '';
+  if (e) {
+    if (e.mate != null) label = (e.mate < 0 ? '-M' : '+M') + Math.abs(e.mate);
+    else {
+      const s = e.score / 100;
+      label = Math.abs(s) >= 9.95 ? (s > 0 ? '+' : '-') + Math.round(Math.abs(s)) : (e.score > 0 ? '+' : '') + s.toFixed(1);
+    }
+  }
   $('arenaEval').textContent = label;
   $('arenaEval').classList.toggle('losing', !!e && winChance(e) < 50);
 }

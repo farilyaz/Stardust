@@ -332,7 +332,9 @@ function drawMoves() {
 function evalLabel(e) {
   if (e.text) return e.text;
   if (e.mate != null) return (e.mate < 0 ? '-M' : '+M') + Math.abs(e.mate);
-  const v = (e.score / 100).toFixed(1);
+  const s = e.score / 100;
+  if (Math.abs(s) >= 9.95) return (s > 0 ? '+' : '-') + Math.round(Math.abs(s));
+  const v = s.toFixed(1);
   return v === '0.0' || v === '-0.0' ? '0.0' : e.score > 0 ? '+' + v : v;
 }
 function drawEval() {

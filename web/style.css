@@ -103,12 +103,9 @@ main { width: max-content; min-height: calc(100vh - var(--header)); margin: 0 au
 
 /* The bar is always white against black, whatever the theme. */
 .evalBar { width: var(--bar); height: var(--size); margin-top: var(--strip); background: #22221f; box-shadow: inset 0 0 0 2px #2e2e2a; clip-path: var(--notch); overflow: hidden; position: relative; }
-.evalFill { position: absolute; inset: auto 0 0 0; height: var(--fill, 50%); background: #f3efe4; transition: height .6s var(--step), width .6s var(--step); }
-.evalFill::before, .evalFill::after { content: ""; position: absolute; left: 0; right: 0; height: 4px; }
-.evalFill::before { bottom: 100%; background: repeating-conic-gradient(#f3efe4 0 25%, #0000 0 50%) 0 0 / 8px 8px; }
-.evalFill::after { bottom: calc(100% + 4px); background: conic-gradient(from 90deg at 4px 4px, #f3efe4 0 25%, #0000 0) 0 0 / 8px 8px; }
+.evalFill { position: absolute; inset: auto 0 0 0; height: var(--fill, 50%); background: repeating-conic-gradient(#f3efe4 0 25%, #d6d0c2 0 50%) 0 0 / 4px 4px; transition: height .5s steps(10), width .5s steps(10); }
+.evalFill::before, .evalFill::after { display: none; }
 .flipped #evalFill { inset: 0 0 auto 0; }
-.flipped #evalFill::before { bottom: auto; top: 100%; } .flipped #evalFill::after { bottom: auto; top: calc(100% + 4px); }
 .evalText { position: absolute; left: 0; right: 0; bottom: 8px; z-index: 1; text-align: center; font-size: 11px; line-height: 1; font-weight: 800; letter-spacing: -.04em; color: #22221f; }
 .evalText.losing, .flipped #evalText { bottom: auto; top: 8px; }
 .evalText.losing { color: #f3efe4; }
