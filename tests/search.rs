@@ -142,3 +142,22 @@ fn multipv_lines_come_from_searchmoves_only() {
     assert_eq!(seen.len(), 2);
     assert!(seen.iter().all(|l| allowed.contains(&l.best)));
 }
+
+/// `stardust epd` solves every position with one searcher, cleared in between.
+#[test]
+fn a_cleared_searcher_searches_like_a_new_one() {
+    let fens = [
+        "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
+        "8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1",
+        "r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0 10",
+    ];
+    let mut reused = Searcher::new(4, Evaluator::builtin());
+    for fen in fens {
+        let board = Board::from_fen(fen).unwrap();
+        let limits = || Limits { depth: Some(7), ..Default::default() };
+        let fresh = Searcher::new(4, Evaluator::builtin()).search(&board, &[], limits(), |_| {});
+        reused.clear();
+        let again = reused.search(&board, &[], limits(), |_| {});
+        assert_eq!((again.best, again.score, again.nodes), (fresh.best, fresh.score, fresh.nodes));
+    }
+}

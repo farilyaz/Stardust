@@ -302,7 +302,8 @@ fn run_epd(_cmd: &str, o: &Options) -> CliResult {
     let mut solved = 0usize;
     let mut total = 0usize;
 
-    let evaluator = o.evaluator("net")?;
+    let mut searcher = Searcher::new(64, o.evaluator("net")?);
+    searcher.set_threads(threads);
 
     for line in lines {
         let line = line.trim();
@@ -329,9 +330,8 @@ fn run_epd(_cmd: &str, o: &Options) -> CliResult {
             .collect();
         let ep_bm = (!best_moves.is_empty()).then(|| best_moves.join(" "));
 
-        // Set up searcher
-        let mut searcher = Searcher::new(64, evaluator.clone());
-        searcher.set_threads(threads);
+        // Each position is independent: forget what the previous ones left behind.
+        searcher.clear();
         let limits = Limits::movetime(movetime);
 
         // Search
