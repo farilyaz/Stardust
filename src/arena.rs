@@ -787,6 +787,54 @@ mod tests {
     }
 
     #[test]
+    fn parses_empty_options() {
+        assert!(Spec::parse("engine", "").options.is_empty());
+    }
+
+    #[test]
+    fn trims_whitespace_around_commas_and_equals() {
+        let spec = Spec::parse("engine", " Threads = 1 , UCI_Elo = 2000 ");
+        assert_eq!(
+            spec.options,
+            [("Threads".to_owned(), "1".to_owned()), ("UCI_Elo".to_owned(), "2000".to_owned())]
+        );
+    }
+
+    #[test]
+    fn ignores_segments_without_equals() {
+        let spec = Spec::parse("engine", ",invalid,Threads=1,, ,missing value,");
+        assert_eq!(spec.options, [("Threads".to_owned(), "1".to_owned())]);
+    }
+
+    #[test]
+    fn keeps_duplicate_options_in_order() {
+        let spec = Spec::parse("engine", "Threads=1,Ponder=false,Threads=4");
+        assert_eq!(
+            spec.options,
+            [
+                ("Threads".to_owned(), "1".to_owned()),
+                ("Ponder".to_owned(), "false".to_owned()),
+                ("Threads".to_owned(), "4".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn spec_name_shows_filename_and_visible_options() {
+        let spec = Spec::parse(
+            "engines/bin/engine.exe",
+            "Hash=256,Threads=1,EvalFile=net.nnue,UCI_Elo=2000,BookFile=book.bin",
+        );
+        assert_eq!(spec_name(&spec), "engine.exe (Threads=1, UCI_Elo=2000)");
+    }
+
+    #[test]
+    fn spec_name_shows_only_filename_when_all_options_are_hidden() {
+        let spec = Spec::parse("engines/bin/engine.exe", "Hash=256,EvalFile=net.nnue");
+        assert_eq!(spec_name(&spec), "engine.exe");
+    }
+
+    #[test]
     fn plays_a_short_game() {
         let mut a = Player::Internal(Box::new(Searcher::new(1, Evaluator::Classic)));
         let mut b = Player::Internal(Box::new(Searcher::new(1, Evaluator::Classic)));
