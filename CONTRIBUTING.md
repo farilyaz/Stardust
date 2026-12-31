@@ -1,6 +1,6 @@
 # Contributing
 
-People and AI agents are both welcome. [AGENTS.md](AGENTS.md) maps the code, and [docs/HISTORY.md](docs/HISTORY.md) lists what has been tried already.
+People and AI agents are both welcome. [AGENTS.md](AGENTS.md) maps the code, and [docs/HISTORY.md](docs/HISTORY.md) lists what has been tried already. The helper scripts are listed in [tools/README.md](tools/README.md).
 
 ## Things to work on
 

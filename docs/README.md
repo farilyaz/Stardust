@@ -12,6 +12,7 @@ Start with the [project notes](NOTES.md): where Stardust stands today, what is r
 | Why games are lost | [LOSSES.md](LOSSES.md) |
 | What 35 top engines do, and CCRL's conditions | [COMPETITIVE-ANALYSIS.md](COMPETITIVE-ANALYSIS.md) |
 | How to train a network | [TRAINING.md](TRAINING.md) |
+| The helper scripts in `tools/` | [tools](../tools/README.md) |
 | Every payment and what it bought | [SPENDING.md](SPENDING.md) |
 | Every test up to 27 December 2026 | [HISTORY.md](HISTORY.md) |
 | Match results, games and training logs | [records](records/README.md) |
