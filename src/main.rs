@@ -270,7 +270,10 @@ fn report(t: &Tally, elo0: f64, elo1: f64) {
 }
 
 fn run_perft(args: &[String]) -> CliResult {
-    let depth: u32 = args.first().and_then(|d| d.parse().ok()).unwrap_or(5);
+    let depth: u32 = match args.first() {
+        None => 5,
+        Some(value) => value.parse().map_err(|_| format!("perft: bad depth {value}"))?,
+    };
     let fen = if args.len() > 1 { args[1..].join(" ") } else { START_FEN.into() };
     let board = Board::from_fen(&fen)?;
     let start = Instant::now();

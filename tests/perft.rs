@@ -1,5 +1,6 @@
 use stardust::board::{Board, START_FEN};
 use stardust::movegen::perft;
+use std::process::{Command, Output};
 
 const CASES: &[(&str, &[u64])] = &[
     (START_FEN, &[20, 400, 8902, 197_281, 4_865_609]),
@@ -28,6 +29,32 @@ fn perft_matches_published_counts() {
         for (i, &n) in counts.iter().enumerate() {
             assert_eq!(perft(&board, i as u32 + 1), n, "{fen} depth {}", i + 1);
         }
+    }
+}
+
+fn perft_cli(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_stardust")).arg("perft").args(args).output().unwrap()
+}
+
+#[test]
+fn perft_cli_rejects_bad_depths() {
+    for depth in ["abc", "-1", "4294967296"] {
+        let out = perft_cli(&[depth]);
+        assert_eq!(out.status.code(), Some(1), "{depth}");
+        assert!(out.stdout.is_empty(), "{depth}");
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(error.contains(&format!("perft: bad depth {depth}")), "{error}");
+    }
+}
+
+#[test]
+fn perft_cli_accepts_default_depth_zero_and_a_fen() {
+    let (fen, counts) = CASES[1];
+    for (args, nodes) in [(&[][..], 4_865_609), (&["0"], 0), (&["2", fen], counts[1])] {
+        let out = perft_cli(args);
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(text.contains(&format!("\n{nodes} nodes ")), "{text}");
     }
 }
 
