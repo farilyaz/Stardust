@@ -4,6 +4,10 @@ What changed in the engine, newest first. Elo is from matches at 60 s + 0.6 s ag
 
 ## After 2.0.0
 
+### 2026-12-31
+
+- `stardust bench` now uses the evaluator chosen with `--net classic` or `--net FILE`. Without the option it still uses the built-in network.
+
 ### 2026-12-30
 
 - **Version 5 is in `main`.** The engine can now play v5's network: 150,210 inputs, 1,024 neurons a side, two hidden layers ([docs/NETWORK-5.md](docs/NETWORK-5.md)). It was trained on 100 billion Leela positions. We estimate it at about 3655 (3624 to 3689) in blitz, from 100 games against ten rated engines; the newest numbers are in the [notes](docs/NOTES.md).

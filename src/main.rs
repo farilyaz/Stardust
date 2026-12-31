@@ -16,7 +16,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   uci                 talk to a chess GUI (default)
   serve               play in a browser: --port --net --threads
                       --engines path,path (extra Arena opponents)
-  bench               fixed search benchmark
+  bench               fixed search benchmark: --net
   perft <depth> [fen] count legal move sequences
   epd                 solve positions from --file <path> with --movetime (ms) --threads --net
   gen-positions       NNUE data: --out (.bin for binary) --games --nodes --threads --seed --net
@@ -55,10 +55,6 @@ pub fn main() {
     let result = match args.first().map(String::as_str) {
         None | Some("uci") => {
             stardust::uci::run();
-            Ok(())
-        }
-        Some("bench") => {
-            bench();
             Ok(())
         }
         Some("perft") => run_perft(rest),
@@ -249,6 +245,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             report(&t, options.elo0, options.elo1);
             Ok(())
         }
+        "bench" => bench(o),
         "epd" => run_epd(cmd, o),
         "compare-nets" => compare_nets(o),
         _ => Err(format!("unknown command {cmd}\n{USAGE}")),
@@ -370,7 +367,8 @@ fn run_epd(_cmd: &str, o: &Options) -> CliResult {
 }
 
 /// Fixed-depth searches: a speed check and a fingerprint of search behaviour.
-fn bench() {
+fn bench(o: &Options) -> CliResult {
+    let evaluator = o.evaluator("net")?;
     const FENS: [&str; 6] = [
         START_FEN,
         "r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1",
@@ -383,12 +381,13 @@ fn bench() {
     let mut nodes = 0;
     for fen in FENS {
         let board = Board::from_fen(fen).expect("bench FEN is valid");
-        let mut s = Searcher::new(16, Evaluator::builtin());
+        let mut s = Searcher::new(16, evaluator.clone());
         let limits = Limits { depth: Some(12), ..Default::default() };
         nodes += s.search(&board, &[], limits, |_| {}).nodes;
     }
     let secs = start.elapsed().as_secs_f64();
     println!("{nodes} nodes {:.0} nps", nodes as f64 / secs);
+    Ok(())
 }
 
 /// How differently two evaluation networks see the same positions: their static
