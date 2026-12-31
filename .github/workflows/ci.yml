@@ -5,6 +5,8 @@ on:
   pull_request:
 permissions:
   contents: read
+env:
+  CARGO_TERM_COLOR: always
 jobs:
   test:
     runs-on: ubuntu-latest
@@ -12,10 +14,27 @@ jobs:
       - uses: actions/checkout@v6
       # Pinned so new lints in later releases cannot break the build.
       - run: rustup toolchain install 1.95.0 --profile minimal -c rustfmt -c clippy && rustup default 1.95.0
+      - run: rustup target add wasm32-unknown-unknown
+      - name: Cache Cargo and build artifacts
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/debug/
+            target/wasm32-unknown-unknown/debug/
+            target/.rustc_info.json
+            target/CACHEDIR.TAG
+          key: ${{ runner.os }}-cargo-test-1.95.0-wasm32-${{ env.CARGO_TERM_COLOR }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-test-1.95.0-wasm32-
+            ${{ runner.os }}-cargo-test-
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
-      - run: rustup target add wasm32-unknown-unknown && ./wasm/build.sh
+      - run: ./wasm/build.sh
 
   # Quick checks that the engine itself still works, on every push and pull request.
   engine:
@@ -23,6 +42,20 @@ jobs:
     steps:
       - uses: actions/checkout@v6
       - run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+      - name: Cache Cargo dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+            target/.rustc_info.json
+            target/CACHEDIR.TAG
+          key: ${{ runner.os }}-cargo-engine-1.95.0-${{ env.CARGO_TERM_COLOR }}-${{ hashFiles('Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-engine-1.95.0-
+            ${{ runner.os }}-cargo-engine-
       - run: cargo build --release
       - name: Move generation is exact (perft)
         run: |
