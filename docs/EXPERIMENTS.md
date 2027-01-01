@@ -36,7 +36,7 @@ The 41 numbers in `nets/stardust.prune` bend the hand-written pruning rules. The
 
 | Games | Score for the 41 settings | Elo |
 |---:|---|---:|
-| 358 (still running) | +133 =184 −41 | +91 ± 24 |
+| 600 | +212 =316 −72 | +82.6 ± 18.3 |
 
 They carry over well and stay. They are also worth a lot, so measuring them again for v5 is worthwhile; that is running.
 
