@@ -10,7 +10,7 @@ As of 30 December 2026, 09:00 IST. Training costs are from RunPod's own balance,
 |---|---:|
 | The website, stardustchess.online | $5.00 |
 | First three big trainings: Basic, Doubletake and Mentor (25 and 26 December) | $9.07 |
-| One machine since 27 December: the networks with three-bit weights ($1.39), three compact networks (about $4.90), v5 to 100 billion positions, a small network, a wide one, and all their games | about $24 so far; it stops on 1 January, 02:00 IST, at about $36.60 |
+| One machine since 27 December: the networks with three-bit weights ($1.39), three compact networks (about $4.90), v5 to 100 billion positions, a small network, a wide one, and all their games | $36.99, by RunPod's own bill. It stopped on 1 January, 02:04 IST, and is deleted |
 | **Total** | **about $36.10 so far, about $40 when the machine stops** |
 
 **Paid in: $80.00**, of which $5.00 for the website and $75.00 to RunPod ($10.00, $25.00 and $40.00). Not included: Nova's first training on a rented 4-core machine, whose cost is not known yet.

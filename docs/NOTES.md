@@ -85,7 +85,7 @@ These are not CCRL ratings. The ranges cover chance only, not the choice of open
 | 28 Dec | **v5** | the same machine | 10 billion, finished at 19:17 IST | inside the same $9 | error on unseen positions 0.00539 at 0.8 billion, 0.00486 at 5.2 billion, 0.00473 at 10 billion; 3624 on our CCRL Blitz estimate |
 | 28 to 30 Dec | v5 goes on, to 100 billion | the same machine | 50 billion at 11:17 IST on 29 December, 100 billion at 07:34 IST on 30 December | inside about $23.60 for the machine | error on unseen positions 0.00456 at 20 billion, 0.00439 at 50 billion, 0.00447 at 100 billion; 3655 (3624 to 3689) on our CCRL Blitz estimate |
 | 30 Dec | Small network: 704 neurons a side, layers of 16 and 32, 200,050 inputs | the same machine | 4.0 billion at 09:00 IST, 30 billion is the aim | the same | error 0.00521 at 4.0 billion, with large steps still; v5 had 0.00539 at 0.8 and 0.00486 at 5.2 billion. Blitz games follow |
-| 30 Dec, running | Wide network: 2,048 neurons a side, layers of 16, 32 and 32, 99,292 inputs | the same machine | began at 18:01 IST; 30 billion is the aim | the same | branch `wide-2048`. File about 205 MB; CCRL's pages for 40/15, Blitz and 40/2 name no limit for a network's size |
+| 30 and 31 Dec | Wide network: 2,048 neurons a side, layers of 16, 32 and 32, 99,292 inputs | the same machine | 50 billion | the same | branch `wide-2048`. File about 205 MB; CCRL's pages for 40/15, Blitz and 40/2 name no limit for a network's size |
 
 All positions and scores come from Leela Chess Zero's public data. Stockfish's evaluations are never used for training or tuning.
 
@@ -107,11 +107,19 @@ On 30 December at 09:00 IST: **$80.00 paid in; about $36.10 spent on Stardust**,
 
 | What | Where | Until |
 |---|---|---|
-| The small network's training and its games, then the wide network's | RunPod | the machine stops itself at 02:00 IST on 1 January |
+| Nothing | | The rented machine is gone since 1 January |
 
 **Next:** single-processor speed and the clock, the entry to CCRL, then research for a new architecture.
 
 ## Diary
+
+### 1 January 2027
+
+- The wide network reached 50 billion positions at 23:24 IST on 31 December; error 0.00441 at the end, 0.00436 at its lowest. State, network and log are in `data/lean-2048/50b`, sums compared.
+- Blitz against the ten engines, 100 games each: 3632 (3607 to 3658) at 40 billion, 3640 (3612 to 3671) at 45 and 3667 (3635 to 3700) at 50, with +21 =70 -9. Against v5 at 100 billion: +6 =67 -7 (-4 ± 31) at 40, +8 =65 -7 (+4 ± 26) at 45, and +4 =107 -8 at 50 (about -12 ± 20; 119 of 120 games came home before the machine stopped). The network of 30 billion, over 400 games: +37 =323 -40 (-3 ± 12).
+- The small network's true 30 billion: 3624 (3593 to 3657) in blitz and +11 =171 -18 (-12 ± 16) against v5 at 100 billion.
+- So both new networks are level with v5 at 100 billion after 30 billion positions, and the 20 billion more gave the wide one nothing that these games can show for certain.
+- The rented machine stopped as planned at 02:00 IST and has since been deleted, not by this work's scripts. Lost with it: the state of v5 at 50 billion and the copies of all networks from the middle of their trainings. Kept: states of v5 at 100, small at 30, wide at 30 and 50 billion, and all games.
 
 ### 31 December 2026
 
