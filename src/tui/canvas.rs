@@ -156,7 +156,8 @@ fn sprites(n: usize) -> Vec<Vec<u8>> {
         if slim(n) {
             let art = rows(format!("slim {n} {name}"), n / 2);
             for (i, dot) in sprite.iter_mut().enumerate() {
-                *dot = art[i / n / 2][i % n];
+                let (x, y) = (i % n, i / n / 2);
+                *dot = art[y][x];
             }
             return sprite;
         }
@@ -196,8 +197,12 @@ impl Canvas {
         let black = (side == Color::Black) as usize;
         Some(match self.sprites[kind as usize][i] {
             b'.' => return None,
-            b'x' if slim(self.n) => return None,
-            _ if slim(self.n) => t.ink(side),
+            _ if self.n == 8 => t.ink(side),
+            _ if slim(self.n) => {
+                let fill = t.ink(side);
+                let rim = if fill == shades[0] { shades[3] } else { shades[0] };
+                return self.bordered(kind, i, false, fill, rim);
+            }
             b'#' => shades[0],
             _ if self.look == Look::Flat => shades[3 - black],
             b'd' => shades[1],
@@ -360,34 +365,44 @@ impl Canvas {
         }
     }
 
-    /// A dot of a piece on an open board, as in a printed book: each side is solid on one kind
-    /// of square and drawn in lines on the other.
+    /// A dot of a piece on an open board: white or black, always with a border.
     fn printed(&self, (side, kind): Piece, i: usize, under: Option<Rgb>) -> Option<Rgb> {
-        let dot = self.sprites[kind as usize][i];
-        let white = side == Color::White;
-        let ground = under? == CLEAR;
-        // What stands out here.
-        let ink = if ground { [255; 3] } else { [0; 3] };
+        const GREY: Rgb = [136; 3];
+        let (fill, line) =
+            if side == Color::White { ([255; 3], [0; 3]) } else { ([0; 3], [255; 3]) };
+        // The border is grey where the other colour would not show.
+        let hidden = if side == Color::White { CLEAR } else { [255; 3] };
+        let rim = if under? == hidden { GREY } else { line };
+        if self.n == 8 {
+            // No room for a border: grey where the piece would not show.
+            let hidden = under? == fill || (under? == CLEAR && side == Color::Black);
+            let grey = if side == Color::White { [168; 3] } else { [112; 3] };
+            let solid = self.sprites[kind as usize][i] != b'.';
+            return solid.then_some(if hidden { grey } else { fill });
+        }
         if slim(self.n) {
-            let solid = white == ground;
-            return match dot {
-                b'.' => None,
-                b'x' if solid => None,
-                _ if solid => Some(ink),
-                // Too small for lines: grey, on its own colour.
-                b'#' if self.n < 16 && under != Some([255; 3]) && !ground => Some([255; 3]),
-                b'#' if self.n < 16 => Some(if white { [168; 3] } else { [112; 3] }),
-                b'#' | b'x' => Some(ink).filter(|_| self.n >= 16),
-                _ if white => Some([255; 3]),
-                _ => None,
-            };
+            return self.bordered(kind, i, under? == fill, fill, rim);
         }
-        match dot {
+        match self.sprites[kind as usize][i] {
             b'.' => None,
-            _ if self.outer(kind, i) => Some(ink),
-            b'#' => Some(if white { [0; 3] } else { [255; 3] }),
-            _ => Some(if white { [255; 3] } else { [0; 3] }),
+            _ if self.outer(kind, i) => Some(rim),
+            b'#' => Some(line),
+            _ => Some(fill),
         }
+    }
+
+    /// A dot of a slim piece. A character has only two colours, so where one shows the square
+    /// and the piece, the piece is all border there, unless it has the square's colour.
+    fn bordered(&self, kind: Kind, i: usize, same: bool, fill: Rgb, rim: Rgb) -> Option<Rgb> {
+        let (n, sprite) = (self.n, &self.sprites[kind as usize]);
+        match sprite[i] {
+            b'.' => return None,
+            b'#' | b'x' => return Some(rim),
+            _ => {}
+        }
+        let (x, y) = (i % n / 2 * 2, i / n / 4 * 4);
+        let edge = (0..8).any(|k| sprite[(y + k / 2) * n + x + k % 2] == b'.');
+        Some(if edge && !same { rim } else { fill })
     }
 
     /// Whether a dot of a piece lies on its rim.
