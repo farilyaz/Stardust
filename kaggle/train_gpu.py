@@ -1071,6 +1071,9 @@ def blocks(chunks):
             yield block
 
 
+LESSONS = False  # --lessons: some records are limits (src/lessons.rs), not exact scores
+
+
 def loss_of(net, rec, kings, train=False):
     own_b, opp_b, own, opp, bucket, score, result = decode(rec, kings, net.rows)
     if isinstance(net, Doubletake):
@@ -1100,6 +1103,12 @@ def loss_of(net, rec, kings, train=False):
     target = (1 - RESULT_WEIGHT) * torch.sigmoid(score) + RESULT_WEIGHT * result
     guess = torch.sigmoid(x)
     error = (x - score).abs().clamp(max=1).detach()
+    if LESSONS:  # byte 29: the score is exact (0), or the position is worth at least (1) or at most (2) so much
+        kind = rec[:, 29]
+        fine = (kind == 1) & (x >= score) | (kind == 2) & (x <= score)
+        # On the right side there is nothing to correct, and a limit says nothing about the game's result.
+        target = torch.where(fine, guess.detach(), torch.where((kind == 1) | (kind == 2), torch.sigmoid(score), target))
+        error = torch.where(fine, u.detach(), error)  # nor how far off the score is
     per = (guess - target) ** 2
     if train and HARD > 0:
         # Hard-example weighting: each position counts 1 + HARD * (its error / the batch's
@@ -1331,7 +1340,10 @@ def main():
     ap.add_argument("--ema", type=float, default=0.9995,
                     help="decay of the weight average kept beside the weights (0: none)")
     ap.add_argument("--threads", type=int, default=0, help="CPU threads for PyTorch (0: its default)")
+    ap.add_argument("--lessons", action="store_true", help="records may be limits, as `stardust gen-lessons` writes them")
     args = ap.parse_args()
+    global LESSONS
+    LESSONS = args.lessons
     if args.threads:
         torch.set_num_threads(args.threads)
     if args.watch:

@@ -135,6 +135,8 @@ pub struct DataOptions {
 
 fn data_games<S: Send>(
     o: &DataOptions,
+    // How much better one side may be after the random opening, in centipawns.
+    lopsided: i32,
     setup: impl Fn(u64) -> Searcher + Sync,
     save: impl Fn(&mut S, &mut Searcher, f32, &[Ply]) -> std::io::Result<usize> + Sync,
     sink: S,
@@ -151,7 +153,7 @@ fn data_games<S: Send>(
                     let mut checker = Searcher::new(1, o.evaluator.clone());
                     while next.fetch_add(1, Ordering::Relaxed) < o.games {
                         s.clear();
-                        let opening = random_opening(&mut rng, &mut checker, 350);
+                        let opening = random_opening(&mut rng, &mut checker, lopsided);
                         let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
                         let (result, plies) = play_self(opening, &mut s, &limits);
                         let n = save(&mut sink.lock().unwrap(), &mut s, result, &plies)?;
@@ -231,6 +233,7 @@ pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
     let binary = o.output.ends_with(".bin");
     data_games(
         o,
+        350,
         |_| Searcher::new(8, o.evaluator.clone()),
         |out, _, result, plies| {
             let mut n = 0;
@@ -257,11 +260,15 @@ pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
     )
 }
 
+/// Lessons come from games that start about level: decided positions teach little about close ones.
+const LEVEL: i32 = 80;
+
 /// Self-play games that save what each search learned on the way (src/lessons.rs): at most
 /// `most` lessons for every move played.
 pub fn lesson_games(o: &DataOptions, depth: i32, most: usize) -> std::io::Result<()> {
     data_games(
         o,
+        LEVEL,
         |_| {
             let mut s = Searcher::new(8, o.evaluator.clone());
             s.lessons = Some(Box::new(crate::lessons::Lessons::new(depth)));

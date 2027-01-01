@@ -18,6 +18,9 @@ pub struct Lesson {
     pub bound: Bound,
 }
 
+/// Lessons with a higher score are left out: the game is decided, and the exact size says little.
+const DECIDED: i32 = 1000;
+
 /// The lessons of one search, the deepest for each position.
 pub struct Lessons {
     /// Shallower results are not worth keeping.
@@ -31,6 +34,9 @@ impl Lessons {
     }
 
     pub fn add(&mut self, board: &Board, score: i32, depth: i32, bound: Bound) {
+        if score.abs() > DECIDED {
+            return;
+        }
         let better = self.found.get(&board.hash).is_none_or(|old| {
             depth > old.depth
                 || depth == old.depth && (bound == Bound::Exact || old.bound != Bound::Exact)
