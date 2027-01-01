@@ -879,6 +879,10 @@ function dragTo(e) {
   drag.piece.el.style.transform = `translate(${e.clientX - r.left - s / 2}px, ${e.clientY - r.top - s / 2}px)`;
 }
 $('board').addEventListener('contextmenu', e => e.preventDefault());
+// The tap that opened the picker can also click the piece now under the finger.
+$('board').addEventListener('touchend', e => {
+  if (e.target.closest('.sq') && $('board').querySelector('.promo')) e.preventDefault();
+}, { passive: false });
 $('board').addEventListener('pointerdown', e => {
   if (e.button === 2) {
     if (drag) return cancelDrag();
