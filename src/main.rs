@@ -148,6 +148,12 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             selfplay::pruning_slopes(&data("slopes.txt")?, &book, nudge, hours)
                 .map_err(|e| e.to_string())
         }
+        "mix" => {
+            let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
+            let plan = o.text("plan", "plan.txt");
+            let text = std::fs::read_to_string(&plan).map_err(|e| format!("{plan}: {e}"))?;
+            selfplay::mix(&data("mix.txt")?, &book, &text, o.get("often", 0.5)?)
+        }
         "train-nnue" => train::train_nnue(
             &o.text("data", "positions.txt"),
             &o.text("out", "stardust.nnue"),

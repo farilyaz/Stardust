@@ -127,6 +127,7 @@ pub fn run() {
                 say("option name UCI_Chess960 type check default false");
                 say("option name EvalFile type string default <empty>");
                 say("option name PruningFile type string default <empty>");
+                say("option name Knobs type string default <empty>");
                 say("option name Careful type check default false");
                 say("option name SyzygyPath type string default <empty>");
                 say("option name Clear Hash type button");
@@ -210,6 +211,9 @@ impl Uci {
                 Ok(())
             }
             "evalfile" => Network::load(value).map(|n| s.evaluator = Evaluator::Nnue(Arc::new(n))),
+            "knobs" => crate::knobs::Knobs::builtin()
+                .with(if unset { "" } else { value })
+                .map(|k| s.knobs = k.keep()),
             "careful" => value
                 .parse()
                 .map(|on| s.careful = on)

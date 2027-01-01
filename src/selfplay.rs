@@ -124,6 +124,105 @@ fn play(mut board: Board, players: [&mut Searcher; 2], limits: &Limits) -> (f32,
     }
 }
 
+/// A game at a set number of positions a move, for trying out settings: like `play`, but called as
+/// soon as both sides have agreed on a clear win for four moves, or on a level game for twenty.
+/// White's result.
+fn quick_game(mut board: Board, players: [&mut Searcher; 2], limits: &Limits) -> f32 {
+    let (mut keys, mut won, mut level) = (Vec::new(), 0, 0);
+    loop {
+        if let Some(result) = finished(&board, &keys, keys.len()) {
+            return result;
+        }
+        let side = board.stm.idx();
+        let r = players[side].search(&board, &keys, limits.clone(), |_| {});
+        let white = if board.stm == Color::White { r.score } else { -r.score };
+        won = match white {
+            w if w > 700 => 1.max(won + 1),
+            w if w < -700 => (-1).min(won - 1),
+            _ => 0,
+        };
+        level = if white.abs() <= 8 { level + 1 } else { 0 };
+        if i32::abs(won) >= 4 {
+            return if won > 0 { 1.0 } else { 0.0 };
+        }
+        if level >= 20 && keys.len() >= 80 {
+            return 0.5;
+        }
+        keys.push(board.hash);
+        board.make_move(r.best);
+    }
+}
+
+/// Tests many search settings at once. `plan` has a line for each: name, usual value, other value. In
+/// every pair of games (one opening, both colours) each setting takes its other value on one side, drawn
+/// at random, with chance `often`; the rest stay as they are on both. One line a pair goes to
+/// `o.output`: side A's points out of 2, then for each setting 1, -1 or 0: A has the other value, B, nobody.
+/// With `often` of 2 side A has all the other values: a plain match.
+pub fn mix(o: &DataOptions, book: &[Board], plan: &str, often: f32) -> Result<(), String> {
+    use crate::knobs::Knobs;
+    use std::io::Write;
+    let plan: Vec<Vec<&str>> = plan
+        .lines()
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .filter(|l| l.len() >= 3 && !l[0].starts_with('#'))
+        .collect();
+    let knobs = |other: &dyn Fn(usize) -> bool| {
+        let value = |(i, l): (usize, &Vec<&str>)| format!("{}={}", l[0], l[1 + other(i) as usize]);
+        Knobs::builtin().with(&plan.iter().enumerate().map(value).collect::<Vec<_>>().join(";"))
+    };
+    knobs(&|_| true)?;
+    let fail = |e: std::io::Error| format!("{}: {e}", o.output);
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(&o.output);
+    let out = Mutex::new(file.map_err(fail)?);
+    let next = AtomicUsize::new(0);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..o.threads)
+            .map(|_| {
+                let (next, out, plan, knobs) = (&next, &out, &plan, &knobs);
+                scope.spawn(move || -> Result<(), String> {
+                    let mut a = Searcher::new(16, o.evaluator.clone());
+                    let mut b = Searcher::new(16, o.evaluator.clone());
+                    let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
+                    loop {
+                        let pair = next.fetch_add(1, Ordering::Relaxed);
+                        if pair >= o.games / 2 {
+                            return Ok(());
+                        }
+                        let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(pair as u64));
+                        for _ in 0..4 {
+                            rng.below(2);
+                        }
+                        let way: Vec<i32> = plan
+                            .iter()
+                            .map(|_| match (often, rng.below(1000) as f32 / 1000.0 < often) {
+                                (o, _) if o >= 2.0 => 1,
+                                (_, false) => 0,
+                                _ => [1, -1][rng.below(2)],
+                            })
+                            .collect();
+                        a.knobs = knobs(&|i| way[i] == 1)?.keep();
+                        b.knobs = knobs(&|i| way[i] == -1)?.keep();
+                        let opening = book[rng.below(book.len())];
+                        let mut score = 0.0;
+                        for a_white in [true, false] {
+                            a.clear();
+                            b.clear();
+                            let players =
+                                if a_white { [&mut a, &mut b] } else { [&mut b, &mut a] };
+                            let white = quick_game(opening, players, &limits);
+                            score += if a_white { white } else { 1.0 - white };
+                        }
+                        let way: Vec<_> = way.iter().map(|w| w.to_string()).collect();
+                        let mut out = out.lock().unwrap();
+                        writeln!(out, "{score} {}", way.join(" ")).map_err(fail)?;
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().try_for_each(|w| w.join().expect("worker panicked"))
+    })
+}
+
 pub struct DataOptions {
     pub output: String,
     pub games: usize,

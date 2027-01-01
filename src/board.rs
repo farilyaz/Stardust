@@ -551,6 +551,25 @@ impl Board {
         Some(if self.stm == strong { score } else { -score })
     }
 
+    /// Every square the opponent attacks.
+    pub fn attacked(&self) -> Bitboard {
+        let (them, occ) = (!self.stm, self.occ());
+        let mut out = 0;
+        for kind in Kind::ALL {
+            for sq in Squares(self.bb(them, kind)) {
+                out |= match kind {
+                    Kind::Pawn => attacks::pawn(them, sq),
+                    Kind::Knight => attacks::knight(sq),
+                    Kind::Bishop => attacks::bishop(sq, occ),
+                    Kind::Rook => attacks::rook(sq, occ),
+                    Kind::Queen => attacks::bishop(sq, occ) | attacks::rook(sq, occ),
+                    Kind::King => attacks::king(sq),
+                };
+            }
+        }
+        out
+    }
+
     /// Pieces of the side to move that would be lost where they stand: attacked by something
     /// cheaper, or attacked and not defended.
     pub fn hanging(&self) -> Bitboard {

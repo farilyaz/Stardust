@@ -8,6 +8,7 @@ pub mod clock;
 pub mod eval;
 pub mod game;
 pub mod inputs;
+pub mod knobs;
 pub mod movegen;
 pub mod nnue;
 pub mod pairs;
