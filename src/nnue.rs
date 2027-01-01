@@ -19,6 +19,14 @@ use crate::board::Board;
 use crate::eval::{Eval, MAX_EVAL};
 use crate::types::*;
 
+thread_local! {
+    /// When set, the last evaluation leaves its final layers in `NOTE`, for `probe`.
+    pub static NOTING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The products of the first layer, as the last noted evaluation saw them.
+    pub static WIDE: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
+    pub static NOTE: std::cell::RefCell<(usize, Vec<f32>)> = const { std::cell::RefCell::new((0, Vec::new())) };
+}
+
 pub const MAGIC: &[u8; 8] = b"SDNNUE03";
 /// Files from before king buckets: the same, without the bucket table.
 const MAGIC_V2: &[u8; 8] = b"SDNNUE02";
@@ -1519,6 +1527,13 @@ impl Network {
     }
 
     /// Nova: pairwise product of each side's two halves, then the bucket's head.
+    #[inline]
+    fn note(b: usize, d: &[f32], z: &[f32]) {
+        if NOTING.with(|n| n.get()) {
+            NOTE.with(|n| *n.borrow_mut() = (b, d.iter().chain(z).copied().collect()));
+        }
+    }
+
     fn evaluate_nova(
         &self,
         head: &Head,
@@ -1589,9 +1604,13 @@ impl Network {
                 }
             }
         }
+        if NOTING.with(|n| n.get()) {
+            WIDE.with(|w| *w.borrow_mut() = prods[..p].to_vec());
+        }
         let d = &mut d[..2 * l2];
         if let Some(funnel) = &head.funnel {
             let (mid, low) = funnel.run(b, d);
+            Self::note(b, d, &low);
             let n = L3 + MID + 2 * l2;
             let out = |o: usize| {
                 let (wz, rest) = head.w4[(b * 2 + o) * n..][..n].split_at(L3);
@@ -1624,6 +1643,7 @@ impl Network {
         for block in &head.blocks {
             block.apply(b, &mut z);
         }
+        Self::note(b, d, &z);
         let n = L3 + 2 * l2;
         let out = |o: usize| {
             let row = &head.w4[(b * 2 + o) * n..][..n];

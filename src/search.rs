@@ -82,7 +82,27 @@ pub struct Report {
 
 /// Entries in each thread's evaluation cache (a power of two).
 const EVAL_CACHE: usize = 1 << 18;
+/// One position met inside a search, for `probe`.
+#[derive(Clone)]
+pub struct Met {
+    pub board: Board,
+    pub ply: usize,
+    pub depth: i32,
+    pub correction: i32,
+    pub beta: i32,
+    pub group: u64,
+    /// Every quiet legal move, with the history score it has at this moment.
+    pub quiets: Vec<(Move, i32)>,
+}
+
 pub struct Searcher {
+    /// Up to this many evaluated positions are kept, a fair sample of all of them.
+    pub keep: usize,
+    pub met: Vec<Met>,
+    pub met_seen: u64,
+    met_at: (i32, i32),
+    /// The family look: from this depth on, how much it orders, how much it reduces.
+    pub family: [i32; 3],
     pub tt: Arc<Table>,
     /// Extra searchers that share the table, one per extra thread.
     helpers: Vec<Searcher>,
@@ -168,6 +188,12 @@ fn from_tt(score: i32, ply: usize) -> i32 {
 impl Searcher {
     pub fn new(hash_mb: usize, evaluator: Evaluator) -> Self {
         Searcher {
+            keep: 0,
+            met: Vec::new(),
+            met_seen: 0,
+            met_at: (0, 0),
+            family: ["FAM", "FAMW", "FAMR"]
+                .map(|k| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
             tt: Arc::new(Table::new(hash_mb)),
             helpers: Vec::new(),
             evaluator,
@@ -205,6 +231,11 @@ impl Searcher {
             seldepth: 0,
             aborted: false,
         }
+    }
+
+    pub fn forget_met(&mut self) {
+        self.met.clear();
+        self.met_seen = 0;
     }
 
     pub fn clear(&mut self) {
@@ -535,6 +566,37 @@ impl Searcher {
             (key, e) if key == board.hash && e.uncertainty != UNKNOWN => e,
             _ => {
                 let e = self.network_eval(board, ply);
+                if self.keep > 0 && ply >= 2 && !board.in_check() {
+                    self.met_seen += 1;
+                    let n = self.met_seen;
+                    let pick = (board.hash ^ n).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 20;
+                    let at = if self.met.len() < self.keep {
+                        self.met.len()
+                    } else {
+                        (pick % n) as usize
+                    };
+                    if at < self.keep {
+                        let m = Met {
+                            board: *board,
+                            ply,
+                            depth: self.met_at.0,
+                            beta: self.met_at.1,
+                            correction: self.correction_value(board, ply),
+                            group: self.line[ply.min(3)].hash,
+                            quiets: board
+                                .legal_moves()
+                                .iter()
+                                .filter(|m| board.kind_at(m.to()).is_none())
+                                .map(|&m| (m, self.quiet_history(board, m, ply)))
+                                .collect(),
+                        };
+                        if at == self.met.len() {
+                            self.met.push(m)
+                        } else {
+                            self.met[at] = m
+                        }
+                    }
+                }
                 self.eval_cache[slot] = (board.hash, e);
                 e
             }
@@ -693,6 +755,7 @@ impl Searcher {
         cut_node: bool,
     ) -> i32 {
         self.pv[ply].clear();
+        self.met_at = (depth, beta);
         let in_check = board.in_check();
         let careful = self.careful;
         if in_check && careful {
@@ -951,7 +1014,21 @@ impl Searcher {
         // Fifths of the late-move count that are still searched.
         let count = if careful { 5 } else { 2 };
 
-        while let Some(m) = picker.next(board) {
+        // Every quiet reply's own evaluation, looked up only where a large tree hangs below.
+        let mut family: Option<[i32; 256]> = None;
+        let wants = self.family[0] > 0 && depth >= self.family[0] && !in_check && ply > 0;
+        loop {
+            if wants && family.is_none() && (index > 0 || tt_move.is_none()) {
+                family = Some(self.muster(board, ply, &moves, eval.score));
+                let f = family.as_ref().unwrap();
+                let w = self.family[1];
+                for (i, key) in picker.keys().iter_mut().enumerate() {
+                    if *key != GONE && moves.get(i).is_some_and(|m| m.is_quiet()) {
+                        *key += (f[i] * w) << 8;
+                    }
+                }
+            }
+            let Some(m) = picker.next(board) else { break };
             if m == excluded || (ply == 0 && self.root_skip.contains(&m)) {
                 continue;
             }
@@ -1062,7 +1139,12 @@ impl Searcher {
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
                     };
-                    r = self.pruning.reduction(&ctx).clamp(0, (new_depth - 1).max(0));
+                    r = self.pruning.reduction(&ctx);
+                    if let (Some(f), true, true) = (&family, quiet, self.family[2] > 0) {
+                        let z = moves.iter().position(|&x| x == m).map_or(0, |i| f[i]);
+                        r -= (z / self.family[2]).clamp(-1, 1);
+                    }
+                    r = r.clamp(0, (new_depth - 1).max(0));
                 }
                 self.reductions[ply + 1] = r.max(0);
                 s = -self.negamax(&next, -alpha - 1, -alpha, new_depth - r, ply + 1, true);
@@ -1177,6 +1259,32 @@ impl Searcher {
                 }
             }
         }
+    }
+
+    /// How each quiet move changes the evaluation, against the average of them. Every
+    /// evaluation not already known counts as a node.
+    fn muster(&mut self, board: &Board, ply: usize, moves: &[Move], _now: i32) -> [i32; 256] {
+        let mut out = [0; 256];
+        let (mut sum, mut n) = (0, 0);
+        let keep = self.places[ply];
+        for (i, &m) in moves.iter().enumerate().filter(|(_, m)| m.is_quiet()) {
+            let mut next = *board;
+            next.make_move(m);
+            self.places[ply] = Self::place(board, m);
+            self.line[ply + 1] = next;
+            self.ready[ply + 1] = false;
+            if self.eval_cache[next.hash as usize & (EVAL_CACHE - 1)].0 != next.hash {
+                self.nodes += 1;
+            }
+            out[i] = -self.evaluate_score(&next, ply + 1);
+            sum += out[i];
+            n += 1;
+        }
+        self.places[ply] = keep;
+        for (i, _) in moves.iter().enumerate().filter(|(_, m)| m.is_quiet()) {
+            out[i] = (out[i] - sum / n.max(1)).clamp(-300, 300);
+        }
+        out
     }
 
     fn capture_slot(board: &Board, m: Move) -> usize {

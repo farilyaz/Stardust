@@ -245,6 +245,65 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             report(&t, options.elo0, options.elo1);
             Ok(())
         }
+        "depths" => {
+            let book = selfplay::load_book("books/natural.txt")?;
+            let (depth, n) = (o.get("depth", 14)?, o.get("n", 40)?);
+            let mut s = Searcher::new(32, o.evaluator("net")?);
+            let (mut logs, mut all, start) = (0.0, 0, Instant::now());
+            for k in 0..n {
+                let mut b = book[(k * 97 + 5) % book.len()];
+                s.clear();
+                s.keep = 0;
+                let fam = std::mem::replace(&mut s.family, [0; 3]);
+                for _ in 0..(k * 13) % 50 {
+                    if b.legal_moves().len() < 2 {
+                        break;
+                    }
+                    let m = s
+                        .search(&b, &[], Limits { nodes: Some(1500), ..Default::default() }, |_| {})
+                        .best;
+                    b.make_move(m);
+                }
+                s.family = fam;
+                s.clear();
+                let x = s
+                    .search(&b, &[], Limits { depth: Some(depth), ..Default::default() }, |_| {})
+                    .nodes;
+                print!("{x} ");
+                logs += (x.max(1) as f64).ln();
+                all += x;
+            }
+            println!(
+                "\nmean {:.0} total {all} seconds {:.1}",
+                (logs / n as f64).exp(),
+                start.elapsed().as_secs_f64()
+            );
+            Ok(())
+        }
+        "endgames" => stardust::probe::endgames(
+            o.evaluator("net")?,
+            &o.text("syzygy", ""),
+            o.get("games", 100)?,
+            o.get("skip", 0)?,
+        ),
+        "harvest" => stardust::probe::harvest(o.evaluator("net")?, o.get("roots", 40)?),
+        "probe-moves" => stardust::probe::moves(
+            o.evaluator("net")?,
+            &o.text("out", "moves.bin"),
+            o.get("roots", 10)?,
+            o.get("skip", 0)?,
+            o.get("keep", 1200)?,
+            o.get("labelled", 100)?,
+        ),
+        "probe" => stardust::probe::run(
+            o.evaluator("net")?,
+            &o.text("out", "probe.bin"),
+            o.get("roots", 10)?,
+            o.get("skip", 0)?,
+            o.get("root-nodes", 200_000)?,
+            o.get("label-nodes", 4000)?,
+            o.get("keep", 256)?,
+        ),
         "bench" => bench(o),
         "epd" => run_epd(cmd, o),
         "compare-nets" => compare_nets(o),
