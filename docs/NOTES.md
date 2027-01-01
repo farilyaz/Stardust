@@ -115,6 +115,7 @@ On 30 December at 09:00 IST: **$80.00 paid in; about $36.10 spent on Stardust**,
 
 ### 1 January 2027
 
+- **Decision: a new kind of engine, aimed at 4000 in blitz.** The network shall learn from the engine's own search trees and judge all replies in one look. $20 is set aside for experiments; nothing paid has started. The measurements behind it are under "Headroom" in [EXPERIMENTS.md](EXPERIMENTS.md).
 - Places our estimates would take on CCRL's lists of 25 and 29 December (best versions only, our count): blitz 3655 about 66th, 40/15 3514 about 90th, Chess960 3850 about 47th. First places: 3805, 3649 and 4116.
 - CCRL shows much less than engines gain against themselves: two Stockfish versions, each announced as up to 44 and 46 Elo stronger, added 16 in blitz and 10 at 40/15 together.
 - Battle Chess is gone from the website and the local server. The old roadmap and the list of untested ideas left `docs/archive`; both are in the history before this day.

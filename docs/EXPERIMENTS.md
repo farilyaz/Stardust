@@ -516,6 +516,23 @@ All the speedups of 25 December: +54.0 ± 18.7. The engine ported to Blood: +3.5
 
 Version 1.0.0 scored +134 ± 59 against Stockfish limited to 3190. Against full strength, Basic's predecessor scored 0 wins, 18 draws and 32 losses in 50 games at 20 s + 0.2 s, while searching about twice as many positions a second. Speed alone does not close that gap.
 
+### Headroom: what an idea could win, measured before building it (1 January 2027)
+
+Version 5 at 100 billion positions, one core of a Mac, positions met inside its own searches. Fits were always tested on trees they had not seen. The code is on the branch `headroom`.
+
+| Question | Answer |
+|---|---|
+| Are the network's errors shared within one search tree, so that it could be retuned for every move? | Hardly. Tuning to the tree removes 25% of the squared error, a fix learned from other trees 30%; among calm positions 2 to 3% |
+| Does the last layer know what the search will find? | A linear readout removes 32% of the error, but a constant alone removes 19% and the doubt 28%. For the decision to cut it is worse than the plain score: 62% of positions against 66% at 2% errors |
+| How good is the rule that cuts a position without searching it? | At 1% errors it settles 51% by the score alone, 59% with the doubt, 60% with the whole last layer, and 60% with a real one-ply search. Nearly nothing is left to win there |
+| How well are quiet moves ranked? (the remembered move left out) | The best one is first in 23% by history, 24% with threats and 48% if every reply is evaluated; among the first three in 43, 45 and 76% |
+| Can one evaluation rank all replies? | Not from the present layers: first in 26%, first three in 47%. Not tried yet: a network trained for it |
+| Evaluating every reply at depth 8 or more, each counted as a position | Tree ×1.05 ± 0.08. In games at 15,000 positions a move −7 ± 34 and −3 ± 39 after 154 and 124 games; not finished |
+| How many lessons does a search leave in its table? | About 13,800 a second from depth 4 or more. A search of 20,000 positions confirms 86 to 92% of them; where the network disagrees, 81 to 86% |
+| Would larger endgame tables help? | 88 endgames of five pieces from our own games: the network alone is right in 84, after 4,000 positions in 87, after 100,000 in all |
+
+The judge is the engine itself with a longer search, so blind spots it shares with the network do not show.
+
 ## What we have learned
 
 1. Judge a network where the search uses it, then by games. Error on game positions misled us repeatedly.
