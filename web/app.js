@@ -145,10 +145,41 @@ const moverColor = () => game.result ? spot?.turn : game.color;
 
 // ---- Board ----
 const squares = [], pieces = new Map(); // square -> { code, el }
-for (let i = 0; i < 64; i++) {
-  const el = document.createElement('div');
-  $('board').append(el);
-  squares.push(el);
+const square = (x, y) => flipped ? y * 8 + 7 - x : (7 - y) * 8 + x;
+const colorName = c => c === 'w' ? 'White' : 'Black';
+const kinds = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+const pieceName = code => code ? `${colorName(code[0])} ${kinds[code[1]]}` : 'empty';
+let cursor;
+
+function buildGrid() {
+  $('grid').replaceChildren();
+  cursor = index(flipped ? 'e7' : 'e2');
+  for (let y = 0; y < 8; y++) {
+    const row = document.createElement('div');
+    row.setAttribute('role', 'row');
+    for (let x = 0; x < 8; x++) {
+      const i = square(x, y), cell = document.createElement('div'), el = document.createElement('button');
+      cell.setAttribute('role', 'gridcell');
+      cell.append(el);
+      if (i === cursor) el.setAttribute('aria-describedby', 'keys');
+      el.tabIndex = i === cursor ? 0 : -1;
+      el.onfocus = () => {
+        squares[cursor].tabIndex = -1;
+        cursor = i;
+        el.tabIndex = 0;
+      };
+      el.onclick = e => {
+        if (e.detail) return; // Pointer moves are handled on the board.
+        el.focus();
+        chooseSquare(i);
+      };
+      el.innerHTML = (x === 0 ? `<i class="coord rank">${1 + (i >> 3)}</i>` : '') +
+        (y === 7 ? `<i class="coord file">${'abcdefgh'[i % 8]}</i>` : '');
+      squares[i] = el;
+      row.append(cell);
+    }
+    $('grid').append(row);
+  }
 }
 // The moves on screen: the game, or a side line branching off it.
 function here() {
@@ -219,9 +250,10 @@ function drawSquares() {
     if (targets.includes(i)) cls.push(map.has(i) ? 'ring' : 'dot');
     if (drag?.over === i) cls.push('over');
     el.className = cls.join(' ');
+    const target = targets.includes(i) ? ', destination' : '';
+    el.setAttribute('aria-label', `${name(i)}, ${pieceName(map.get(i))}${target}`);
+    el.setAttribute('aria-pressed', selected === i);
     el.style.setProperty('--mark', played && !['book', 'excellent', 'good', 'best'].includes(played) ? GRADES[played][1] + '99' : '');
-    el.innerHTML = (x === 0 ? `<i class="coord rank">${1 + (i >> 3)}</i>` : '') +
-      (y === 7 ? `<i class="coord file">${'abcdefgh'[i % 8]}</i>` : '');
   });
 }
 
@@ -247,7 +279,9 @@ function drawClocks() {
   for (const c of 'wb') {
     const el = document.querySelector(`.clock[data-c=${c}]`);
     if (!el) continue;
-    el.textContent = clockText(game.clocks[c]);
+    // Replacing both clock labels every tick can drown out move announcements.
+    const text = clockText(game.clocks[c]);
+    if (el.textContent !== text) el.textContent = text;
     el.classList.toggle('active', !game.result && state?.turn === c);
     el.classList.toggle('low', game.clocks[c] < 20000);
   }
@@ -267,9 +301,10 @@ function drawPlayers() {
     $(id).classList.toggle('bot', bot);
     const rating = bot ? RATING : game?.result && s.rating ? s.rating + '?' : '';
     const tip = bot ? 'CCRL 40/15 estimate for v5' : 'Estimated from this game only';
-    $(id).innerHTML = `${avatar(bot)}<div class="id"><span class="who${bot && thinking ? ' thinking' : ''}">${bot ? BOT : 'You'}
+    const html = `${avatar(bot)}<div class="id"><span class="who${bot && thinking ? ' thinking' : ''}">${bot ? BOT : 'You'}
       ${rating ? `<small title="${tip}">(${rating})</small>` : ''}</span>${material(c)}</div>
       ${game?.time ? `<span class="clock" data-c="${c}"></span>` : ''}`;
+    if ($(id).dataset.html !== html) $(id).dataset.html = $(id).innerHTML = html;
   }
   if (game?.time) drawClocks();
 }
@@ -557,6 +592,24 @@ function addMark(m) {
 }
 function clearMarks() { marks = []; drawMarks(); }
 
+function announcePosition() {
+  if (!game || !state) return;
+  const h = here(), m = h.moves[h.at - 1], san = h.sans[h.at - 1] ?? '';
+  let move = '';
+  if (m) {
+    const before = parseFen(h.fens[h.at - 1]), piece = before.get(index(m));
+    move = `${pieceName(piece)} ${m.slice(0, 2)} ${san.includes('x') ? 'takes' : 'to'} ${m.slice(2, 4)}`;
+    if (san.startsWith('O-O')) move += san.startsWith('O-O-O') ? ', queenside castle' : ', kingside castle';
+    if (san.includes('x') && !before.has(index(m.slice(2)))) move += ' en passant';
+    if (m[4]) move += `, promotes to ${kinds[m[4]]}`;
+    move += san.endsWith('+') ? '. Check. ' : '. ';
+  }
+  const turn = colorName(currentFen().split(' ')[1]);
+  const result = atEnd() ? game.result?.text : null;
+  const text = move + (result ?? (san.endsWith('#') ? 'Checkmate.' : `${turn} to move.`));
+  if ($('position').textContent !== text) $('position').textContent = text;
+}
+
 function draw() {
   document.documentElement.dataset.theme = prefs.theme;
   document.body.classList.toggle('flipped', flipped);
@@ -567,6 +620,7 @@ function draw() {
   $('statusText').textContent = game?.result?.text ?? '';
   document.querySelectorAll('[data-go]').forEach(b => b.disabled = !state || (['first', 'prev'].includes(b.dataset.go) ? here().at === 0 : here().at === here().fens.length - 1));
   for (const id of ['hint', 'undo', 'resign']) $(id).disabled = !game || !!game.result;
+  announcePosition();
   if (game?.result) $('hint').disabled = !canExplore() || !spot.legal.length;
   if (!game || game.result) return;
   $('hint').disabled = !myTurn();
@@ -808,9 +862,24 @@ function choosePromotion(to, options) {
   box.className = 'promo';
   box.style.left = x * 12.5 + '%';
   box.style[y === 0 ? 'top' : 'bottom'] = 0;
-  const close = () => { shade.remove(); box.remove(); };
+  box.setAttribute('role', 'toolbar');
+  box.setAttribute('aria-orientation', 'vertical');
+  box.setAttribute('aria-label', `Promote pawn on ${name(to)}`);
+  const close = () => { shade.remove(); box.remove(); squares[to].focus(); };
+  box.onkeydown = e => {
+    e.stopPropagation();
+    if (e.key === 'Escape' || e.key === 'Tab') return close();
+    const down = e.key === 'ArrowDown';
+    if (!down && e.key !== 'ArrowUp') return;
+    e.preventDefault();
+    const next = down ? e.target.nextElementSibling ?? box.firstChild : e.target.previousElementSibling ?? box.lastChild;
+    e.target.tabIndex = -1;
+    next.tabIndex = 0;
+    next.focus();
+  };
   for (const k of 'qnrb') {
     const b = document.createElement('button');
+    b.tabIndex = k === 'q' ? 0 : -1;
     b.innerHTML = pieceSvg(moverColor() + k);
     b.setAttribute('aria-label', { q: 'Queen', n: 'Knight', r: 'Rook', b: 'Bishop' }[k]);
     b.onclick = () => { close(); if (canMove()) makeMove(options.find(m => m.endsWith(k))); };
@@ -818,6 +887,7 @@ function choosePromotion(to, options) {
   }
   shade.onclick = close;
   $('board').append(shade, box);
+  requestAnimationFrame(() => box.firstChild.focus());
 }
 function reset() {
   token++;
@@ -844,6 +914,8 @@ async function begin(g) {
   state = null;
   view = 0;
   flipped = game.color === 'b';
+  buildGrid();
+  drawSquares();
   lastTick = performance.now();
   if (game.result) say('Want to review the crime scene?');
   else pick('start');
@@ -868,11 +940,37 @@ function newGame(opts) {
   track('game-start');
 }
 // ---- Board input ----
+function chooseSquare(i) {
+  if (drag || !canMove()) return;
+  if (marks.length) clearMarks();
+  const own = pieces.get(i)?.code[0] === moverColor();
+  if (selected !== null && tryMove(selected, i)) return;
+  selected = own && i !== selected ? i : null;
+  drawSquares();
+}
+
+$('grid').onkeydown = e => {
+  if (e.altKey || e.ctrlKey || e.metaKey || drag) return;
+  const [x, y] = place(cursor);
+  const next = { ArrowLeft: [x - 1, y], ArrowRight: [x + 1, y], ArrowUp: [x, y - 1], ArrowDown: [x, y + 1] }[e.key];
+  if (!next && !['Enter', ' ', 'Escape'].includes(e.key)) return;
+  e.preventDefault();
+  e.stopPropagation(); // Leave the history shortcuts to the rest of the page.
+  if (next) {
+    if (next.every(n => n >= 0 && n < 8)) squares[square(...next)].focus();
+  } else if (e.key === 'Escape') {
+    selected = null;
+    premoves = [];
+    marks = [];
+    draw();
+  } else if (!e.repeat) chooseSquare(cursor);
+};
+
 function squareAt(e) {
   const r = $('board').getBoundingClientRect();
   const x = Math.floor((e.clientX - r.left) / r.width * 8), y = Math.floor((e.clientY - r.top) / r.height * 8);
   if (x < 0 || y < 0 || x > 7 || y > 7) return null;
-  return flipped ? y * 8 + 7 - x : (7 - y) * 8 + x;
+  return square(x, y);
 }
 function dragTo(e) {
   const r = $('board').getBoundingClientRect(), s = r.width / 8;
