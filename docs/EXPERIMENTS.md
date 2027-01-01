@@ -533,12 +533,12 @@ Version 5 at 100 billion positions, one core of a Mac, positions met inside its 
 
 The judge is the engine itself with a longer search, so blind spots it shares with the network do not show.
 
-**Second part, the same evening.**
+**Second part, the same evening.** Raw data: [records/headroom](records/headroom).
 
 | Question | Answer |
 |---|---|
-| Can a small, fast network keep up? | Version 3's network searches 2.6 times as many positions a second as version 5's on one Mac core (1,360,000 and 526,000; the 704-neuron network 665,000). At equal time, 52,000 positions a move against 20,000: +71 =73 −82, −17 ± 29, unfinished. Short searches favour speed, so a real clock has to confirm it |
-| What is twice the speed worth? | At 40,000 against 20,000 positions: +29 =27 −4, about +150. Stopped early because it was clear, so a little too high |
+| Can a small, fast network keep up? | Version 3's network searches 2.6 times as many positions a second as version 5's on one Mac core (1,360,000 and 526,000; the 704-neuron network 665,000). At equal time, 52,000 positions a move against 20,000: +114 =126 −148, −30.5 ± 21.7, so slightly weaker. Short searches favour speed, so on a real clock it would probably do no better |
+| What is twice the speed worth? | At 40,000 against 20,000 positions: +29 =27 −4, +154 ± 48. Stopped early because it was clear, so a little too high |
 | Do stronger rivals show more mistakes? | Yes. In 1,680 blitz games, version 5's own score fell by 0.4 pawns or more between two of its moves 2.6 times in 100 moves against Stockfish 19 and 2.7 against Reckless, 0.5 to 0.7 against the three weakest |
 | Would seven-piece tables win points? | No. 678 of those games reached seven pieces with a clear answer in the public tables; 677 ended as perfect play says, and the other favoured version 5 |
 | Does a learned choice between small expert layers beat piece count? | Not shown. 36,000 positions: one expert chosen by a learned router has 17 to 23% more error than one chosen by piece count; all blended, 2 to 4% less. The router was not trained to choose only one |
@@ -556,7 +556,7 @@ The judge is the engine itself with a longer search, so blind spots it shares wi
 | Losing exchanges | 0.6% | 0.1% | | |
 | Late moves reduced | 1.0% | 0.7% | 0.3% | 0.2% |
 
-In almost every rule the mistakes sit close to the limit. For reverse futility, 62% of them are in the riskiest 5% of cuts. Trying more quiet moves near the limit left the tree no larger (×0.93 to depth 14, 50 positions), but shows no gain in games so far: +42 =53 −51, −21 ± 33, unfinished. A minimum margin for reverse futility cost ×1.26, one more ply off late moves from 7 plies on saved nothing (×1.01).
+In almost every rule the mistakes sit close to the limit. For reverse futility, 62% of them are in the riskiest 5% of cuts. Trying more quiet moves near the limit left the tree no larger (×0.93 to depth 14, 50 positions), but shows no proven gain in games: +192 =223 −185, +4.1 ± 16.6 at 20,000 positions a move. A minimum margin for reverse futility cost ×1.26, one more ply off late moves from 7 plies on saved nothing (×1.01).
 
 ## What we have learned
 
