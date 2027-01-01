@@ -34,11 +34,16 @@ pub struct Theme {
     pub ground: Ground,
     /// The marks on the ground.
     pub fleck: Rgb,
-    /// The edge around the board.
-    pub frame: Rgb,
+    /// The edge around the board. Boards without one are plain: no relief and no shadows.
+    pub frame: Option<Rgb>,
 }
 
 impl Theme {
+    /// Whether some squares are left to the terminal.
+    pub fn open(&self) -> bool {
+        self.squares[1] == CLEAR
+    }
+
     /// One colour for a side's small pieces: of its line and its light, what stands out more
     /// from both kinds of squares.
     pub fn ink(&self, side: Color) -> Rgb {
@@ -62,7 +67,7 @@ const fn four(v: [u32; 4]) -> [Rgb; 4] {
     [rgb(v[0]), rgb(v[1]), rgb(v[2]), rgb(v[3])]
 }
 
-pub const THEMES: [Theme; 16] = [
+pub const THEMES: [Theme; 17] = [
     Theme {
         name: "slate",
         squares: [rgb(0xe9ecef), rgb(0x8b93a3)],
@@ -74,7 +79,22 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xe8c468),
         ground: Ground::Flat,
         fleck: rgb(0xffffff),
-        frame: rgb(0x3b4252),
+        frame: None,
+    },
+    // Only the light squares are painted. Each side is the other's negative, so that both show
+    // on paint and on any terminal's own ground.
+    Theme {
+        name: "contrast",
+        squares: [rgb(0xffffff), CLEAR],
+        low: [rgb(0xffffff), CLEAR],
+        sides: [
+            four([0x000000, 0xffffff, 0xffffff, 0xffffff]),
+            four([0xffffff, 0x000000, 0x000000, 0x000000]),
+        ],
+        hot: rgb(0xffc400),
+        ground: Ground::Flat,
+        fleck: rgb(0xffffff),
+        frame: None,
     },
     Theme {
         name: "green",
@@ -87,7 +107,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xf2d45c),
         ground: Ground::Flat,
         fleck: rgb(0xffffff),
-        frame: rgb(0x1f4a3a),
+        frame: Some(rgb(0x1f4a3a)),
     },
     Theme {
         name: "wood",
@@ -100,7 +120,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xf0b840),
         ground: Ground::Wood,
         fleck: rgb(0x5a3418),
-        frame: rgb(0x5a3520),
+        frame: Some(rgb(0x5a3520)),
     },
     Theme {
         name: "night",
@@ -113,7 +133,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0x58b8d8),
         ground: Ground::Flat,
         fleck: rgb(0xffffff),
-        frame: rgb(0x1c2142),
+        frame: Some(rgb(0x1c2142)),
     },
     Theme {
         name: "mono",
@@ -126,7 +146,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xffffff),
         ground: Ground::Flat,
         fleck: rgb(0xffffff),
-        frame: rgb(0x303030),
+        frame: Some(rgb(0x303030)),
     },
     Theme {
         name: "dusk",
@@ -139,7 +159,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xffe066),
         ground: Ground::Dither,
         fleck: rgb(0xffffff),
-        frame: rgb(0x2c1c4c),
+        frame: Some(rgb(0x2c1c4c)),
     },
     Theme {
         name: "ocean",
@@ -152,7 +172,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xffd27a),
         ground: Ground::Waves,
         fleck: rgb(0xffffff),
-        frame: rgb(0x12406c),
+        frame: Some(rgb(0x12406c)),
     },
     Theme {
         name: "meadow",
@@ -165,7 +185,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xffe45c),
         ground: Ground::Grass,
         fleck: rgb(0x2c6428),
-        frame: rgb(0x3c6c30),
+        frame: Some(rgb(0x3c6c30)),
     },
     Theme {
         name: "sakura",
@@ -178,7 +198,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xffd86c),
         ground: Ground::Petals,
         fleck: rgb(0xd84c80),
-        frame: rgb(0x8c3c60),
+        frame: Some(rgb(0x8c3c60)),
     },
     Theme {
         name: "marble",
@@ -191,7 +211,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xe8b848),
         ground: Ground::Marble,
         fleck: rgb(0x9ca09c),
-        frame: rgb(0x23302d),
+        frame: Some(rgb(0x23302d)),
     },
     Theme {
         name: "ember",
@@ -204,7 +224,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xff8c30),
         ground: Ground::Cracks,
         fleck: rgb(0xff6a1c),
-        frame: rgb(0x1c1418),
+        frame: Some(rgb(0x1c1418)),
     },
     Theme {
         name: "space",
@@ -217,7 +237,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0x6cf0d8),
         ground: Ground::Stars,
         fleck: rgb(0xffffff),
-        frame: rgb(0x12102c),
+        frame: Some(rgb(0x12102c)),
     },
     Theme {
         name: "frost",
@@ -230,7 +250,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0x7ce8e0),
         ground: Ground::Frost,
         fleck: rgb(0xffffff),
-        frame: rgb(0x4c7ca4),
+        frame: Some(rgb(0x4c7ca4)),
     },
     Theme {
         name: "handheld",
@@ -243,7 +263,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xf0f8a8),
         ground: Ground::Dots,
         fleck: rgb(0x1c3418),
-        frame: rgb(0x1c3418),
+        frame: Some(rgb(0x1c3418)),
     },
     Theme {
         name: "castle",
@@ -256,7 +276,7 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xf4c84c),
         ground: Ground::Brick,
         fleck: rgb(0x3c3830),
-        frame: rgb(0x3c3834),
+        frame: Some(rgb(0x3c3834)),
     },
     Theme {
         name: "neon",
@@ -269,9 +289,12 @@ pub const THEMES: [Theme; 16] = [
         hot: rgb(0xf8f050),
         ground: Ground::Grid,
         fleck: rgb(0x6450a0),
-        frame: rgb(0x0c0a14),
+        frame: Some(rgb(0x0c0a14)),
     },
 ];
+
+/// Stands for no colour at all: the terminal's own ground shows. No theme uses it otherwise.
+pub const CLEAR: Rgb = [254, 0, 253];
 
 pub const ALARM: Rgb = rgb(0xe0483c);
 

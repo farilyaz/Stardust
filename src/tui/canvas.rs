@@ -1,5 +1,5 @@
 //! The board as pixel art: squares of `n` by `n` dots, and pieces drawn by hand for each `n`.
-use super::theme::{mix, Ground, Rgb, Theme, ALARM};
+use super::theme::{mix, Ground, Rgb, Theme, ALARM, CLEAR};
 use crate::types::*;
 use std::collections::HashMap;
 
@@ -155,9 +155,9 @@ impl Canvas {
         }
     }
 
-    /// Whether there is room for drawn pieces.
-    pub fn drawn(&self) -> bool {
-        !self.sprites.is_empty()
+    /// Whether there is room for drawn pieces. Open boards need the lines of the larger ones.
+    pub fn drawn(&self, t: &Theme) -> bool {
+        !self.sprites.is_empty() && (self.n >= 8 || !t.open())
     }
 
     fn color(&self, t: &Theme, (side, kind): Piece, i: usize) -> Option<Rgb> {
@@ -184,6 +184,9 @@ impl Canvas {
         // In a few steps rather than smoothly, with a ragged edge between them.
         let ragged = if (i + j).is_multiple_of(2) { 0.25 } else { -0.25 };
         let down = ((down * 24.0 + ragged).round() / 24.0).clamp(0.0, 1.0);
+        if t.squares[dark] == CLEAR {
+            return CLEAR;
+        }
         let base = mix(t.squares[dark], t.low[dark], down);
         if n < 8 {
             // Too small for anything but the colour.
@@ -205,7 +208,7 @@ impl Canvas {
         let ground = &self.floor[t.name];
         for sq in 0..64 {
             let mut tint: Vec<(Rgb, f32)> = Vec::new();
-            if n < 8 {
+            if n < 8 && !t.open() {
                 // Without lines around them, both sides must stand out from the square.
                 tint.push(([20; 3], 0.25));
             }
@@ -229,10 +232,18 @@ impl Canvas {
                 for i in 0..n {
                     let (a, z) = (i.min(j), i.max(j));
                     let floor = ground[(sq / 8 * n + j) * 8 * n + sq % 8 * n + i];
-                    let base = tint.iter().fold(floor, |c, &(to, much)| mix(c, to, much));
-                    let mark = mix(base, if light(base) { [0; 3] } else { [255; 3] }, 0.4);
+                    let open = floor == CLEAR;
+                    let base = match tint.last() {
+                        // There is nothing to mix with.
+                        Some(&(to, _)) if open => mix(to, [0; 3], 0.15),
+                        _ => tint.iter().fold(floor, |c, &(to, much)| mix(c, to, much)),
+                    };
+                    let mark = match base {
+                        CLEAR => [128; 3],
+                        _ => mix(base, if light(base) { [0; 3] } else { [255; 3] }, 0.4),
+                    };
                     let mut c = match () {
-                        _ if t.ground == Ground::Grid => base,
+                        _ if t.ground == Ground::Grid || t.frame.is_none() => base,
                         _ if n >= 12 && a == 0 => mix(base, [255; 3], 0.16),
                         _ if n >= 12 && z == n - 1 => mix(base, [0; 3], 0.08),
                         _ => base,
@@ -254,14 +265,18 @@ impl Canvas {
                         c = ALARM;
                     }
                     if corner && scene.cursor == Some(sq) {
-                        c = if light(base) { [16, 20, 32] } else { [255; 3] };
+                        c = match base {
+                            _ if t.open() => t.hot,
+                            _ if light(base) => [16, 20, 32],
+                            _ => [255; 3],
+                        };
                     }
                     self.px[(sq / 8 * n + j) * 8 * n + sq % 8 * n + i] = c;
                 }
             }
         }
-        if self.drawn() {
-            if n >= 10 {
+        if self.drawn(t) {
+            if n >= 10 && t.frame.is_some() {
                 // A short shadow to the right.
                 for &((_, kind), x, y) in &scene.pieces {
                     for i in 0..n * n {
@@ -274,8 +289,16 @@ impl Canvas {
             }
             for &(piece, x, y) in &scene.pieces {
                 for i in 0..n * n {
+                    let (x, y) = (x + (i % n) as i32, y + (i / n) as i32);
                     if let Some(c) = self.color(t, piece, i) {
-                        self.dot(x + (i % n) as i32, y + (i / n) as i32, c);
+                        // On an open board the outline is whatever shows on the ground there.
+                        let outline = t.open() && self.outer(piece.1, i);
+                        let c = match self.at(x, y) {
+                            Some(CLEAR) if outline => [255; 3],
+                            Some(_) if outline => [0; 3],
+                            _ => c,
+                        };
+                        self.dot(x, y, c);
                     }
                 }
             }
@@ -291,6 +314,20 @@ impl Canvas {
         }
     }
 
+    /// Whether a dot of a piece lies on its rim.
+    fn outer(&self, kind: Kind, i: usize) -> bool {
+        let (n, sprite) = (self.n, &self.sprites[kind as usize]);
+        let (x, y) = (i % n, i / n);
+        let rim = x == 0 || y == 0 || x == n - 1 || y == n - 1;
+        rim || [i - 1, i + 1, i - n, i + n].iter().any(|&k| sprite[k] == b'.')
+    }
+
+    fn at(&self, x: i32, y: i32) -> Option<Rgb> {
+        let wide = 8 * self.n as i32;
+        let inside = (0..wide).contains(&x) && (0..wide).contains(&y);
+        inside.then(|| self.px[(y * wide + x) as usize])
+    }
+
     fn dot(&mut self, x: i32, y: i32, c: Rgb) {
         let wide = 8 * self.n as i32;
         if (0..wide).contains(&x) && (0..wide).contains(&y) {
@@ -302,7 +339,7 @@ impl Canvas {
         let wide = 8 * self.n as i32;
         if (0..wide).contains(&x) && (0..wide).contains(&y) {
             let p = &mut self.px[(y * wide + x) as usize];
-            *p = mix(*p, c, much);
+            *p = if *p == CLEAR { c } else { mix(*p, c, much) };
         }
     }
 
@@ -337,7 +374,7 @@ impl Canvas {
         push: [f32; 2],
         now: f64,
     ) -> Vec<Bit> {
-        if !self.drawn() {
+        if !self.drawn(t) {
             return Vec::new();
         }
         let n = self.n;
@@ -374,6 +411,6 @@ mod tests {
             let c = Canvas::new(n);
             assert!(c.sprites.len() == 6 && c.sprites.iter().all(|s| s.len() == n * n), "{n}");
         }
-        assert!(!Canvas::new(4).drawn());
+        assert!(!Canvas::new(4).drawn(&crate::tui::theme::THEMES[0]));
     }
 }

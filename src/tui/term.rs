@@ -2,7 +2,7 @@
 //! (iTerm2's or kitty's way) or as block characters.
 use super::canvas::Canvas;
 use super::png;
-use super::theme::{nearest, Rgb};
+use super::theme::{nearest, Rgb, CLEAR};
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -281,9 +281,15 @@ impl Term {
             for cy in 0..4 * n {
                 for cx in 0..wide {
                     let (top, low) = (c.px[2 * cy * wide + cx], c.px[(2 * cy + 1) * wide + cx]);
-                    let (ch, fg) = if top == low { (' ', None) } else { ('▀', Some(top)) };
+                    let (ch, fg, bg) = match (top, low) {
+                        (CLEAR, CLEAR) => (' ', None, None),
+                        (CLEAR, _) => ('▄', Some(low), None),
+                        (_, CLEAR) => ('▀', Some(top), None),
+                        _ if top == low => (' ', None, Some(low)),
+                        _ => ('▀', Some(top), Some(low)),
+                    };
                     self.grid[(y + cy) * self.cols + x + cx] =
-                        Cell { ch, fg, bg: Some(low), style: Style::Plain };
+                        Cell { ch, fg, bg, style: Style::Plain };
                 }
             }
             return;
@@ -360,7 +366,11 @@ impl Term {
             let mut at = usize::MAX;
             for x in 0..self.cols {
                 let i = y * self.cols + x;
-                let c = self.grid[i];
+                let mut c = self.grid[i];
+                if c.ch == PICTURE && !fresh && self.shown[i].ch != PICTURE {
+                    // Old text would show through a picture with holes.
+                    c = EMPTY;
+                }
                 if c.ch == PICTURE || (!fresh && self.shown[i] == c) {
                     continue;
                 }

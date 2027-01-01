@@ -1,6 +1,8 @@
 //! A small PNG writer, for terminals that show pictures: fixed Huffman codes and a one-entry
 //! hash for matches, which is quick and about halves a board tile.
 
+use super::theme::CLEAR;
+
 struct Bits {
     out: Vec<u8>,
     acc: u64,
@@ -133,6 +135,8 @@ pub fn encode<'a>(w: usize, h: usize, rows: impl Iterator<Item = &'a [[u8; 3]]>)
     let mut head = [(w as u32).to_be_bytes(), (h as u32).to_be_bytes()].concat();
     head.extend([8, 2, 0, 0, 0]);
     chunk(b"IHDR", &head);
+    // This one colour is transparent.
+    chunk(b"tRNS", &CLEAR.map(|v| [0, v]).concat());
     chunk(b"IDAT", &zlib(&raw));
     chunk(b"IEND", &[]);
     out

@@ -1272,7 +1272,7 @@ impl App {
         let size = 128 + 2 * EDGE;
         let dot = |x: usize, y: usize| match (x.checked_sub(EDGE), y.checked_sub(EDGE)) {
             (Some(x), Some(y)) if x < 128 && y < 128 => canvas.px[y * 128 + x],
-            _ => theme.frame,
+            _ => theme.frame.unwrap_or(theme.squares[1]),
         };
         let big: Vec<Rgb> =
             (0..size * size * K * K).map(|i| dot(i % (size * K) / K, i / (size * K) / K)).collect();
@@ -1307,19 +1307,30 @@ impl App {
                 }
             }
             t.board(canvas, p.x, p.y, p.w, p.h);
-            if !canvas.drawn() {
+            if !canvas.drawn(theme) {
                 for &((side, kind), x, y) in &scene.pieces {
                     let n = canvas.n as i32;
                     let (x, y) = ((x + n / 2).div_euclid(n), (y + n / 2).div_euclid(n));
                     let (x, y) = (x.clamp(0, 7) as usize, y.clamp(0, 7) as usize);
-                    let shape = ["♟", "♞", "♝", "♜", "♛", "♚"][kind as usize];
-                    let color = theme.ink(side);
+                    let (full, line) =
+                        (["♟", "♞", "♝", "♜", "♛", "♚"], ["♙", "♘", "♗", "♖", "♕", "♔"]);
+                    let white = side == Color::White;
+                    let (shape, color) = match (x + y) % 2 {
+                        _ if !theme.open() => (full, Some(theme.ink(side))),
+                        // As in a book on paint, and its negative on the terminal's ground.
+                        0 => (if white { line } else { full }, Some([0; 3])),
+                        _ => (if white { full } else { line }, None),
+                    };
+                    let shape = shape[kind as usize];
                     let (x, y) = (p.x + x * p.w + (p.w - 1) / 2, p.y + y * p.h + (p.h - 1) / 2);
-                    t.put(x, y, shape, Some(color), Style::Plain);
+                    t.put(x, y, shape, color, Style::Plain);
                 }
             }
-            self.edge(t, theme.frame);
-            let ink = Some(mix(theme.frame, [255; 3], 0.6));
+            if let Some(frame) = theme.frame {
+                self.edge(t, frame);
+            }
+            let ink = theme.frame.map(|f| mix(f, [255; 3], 0.6));
+            let style = if ink.is_some() { Style::Plain } else { Style::Dim };
             for i in 0..8 {
                 let at = |v: usize| if self.flip { 7 - v } else { v } as u8;
                 let file = ((b'a' + at(i)) as char).to_string();
@@ -1327,8 +1338,8 @@ impl App {
                 if matches!(self.task, Some(Task::Find { .. })) {
                     break;
                 }
-                t.put(p.x + i * p.w + (p.w - 1) / 2, p.y + 8 * p.h, &file, ink, Style::Plain);
-                t.put(1, p.y + i * p.h + (p.h - 1) / 2, &rank, ink, Style::Plain);
+                t.put(p.x + i * p.w + (p.w - 1) / 2, p.y + 8 * p.h, &file, ink, style);
+                t.put(1, p.y + i * p.h + (p.h - 1) / 2, &rank, ink, style);
             }
         }
         // The moves, or what the last command said.
