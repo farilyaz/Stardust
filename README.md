@@ -65,7 +65,7 @@ curl -fsSL https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh |
 **From source** (with version 3's network; [NOTES.md](docs/NOTES.md) says where version 5's is), with [Rust](https://rustup.rs) 1.95 or newer:
 
 ```bash
-cargo install --locked --git https://github.com/farilyaz/Stardust
+cargo install --locked --git https://github.com/farilyaz/Stardust stardust
 ```
 
 ## Use it

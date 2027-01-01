@@ -54,11 +54,11 @@ if [ -z "$TARGET" ]; then
         aarch64 | arm64)
           # Android (Termux) and Alpine lack the C library the normal build uses.
           if [ "$(uname -o 2>/dev/null)" = Android ] || [ -f /etc/alpine-release ]; then TARGET=linux-arm64-musl; else TARGET=linux-arm64; fi ;;
-        *) die "no prebuilt binary for Linux on $arch; build from source with: cargo install --git https://github.com/$REPO" ;;
+        *) die "no prebuilt binary for Linux on $arch; build from source with: cargo install --git https://github.com/$REPO stardust" ;;
       esac ;;
     MINGW* | MSYS* | CYGWIN*)
       die "on Windows, download the .zip from https://github.com/$REPO/releases/latest" ;;
-    *) die "no prebuilt binary for $os; build from source with: cargo install --git https://github.com/$REPO" ;;
+    *) die "no prebuilt binary for $os; build from source with: cargo install --git https://github.com/$REPO stardust" ;;
   esac
 fi
 
