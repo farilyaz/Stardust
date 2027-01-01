@@ -150,6 +150,12 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             selfplay::learn_pruning(&data("stardust.prune")?, Pruning::builtin(), rate)
                 .map_err(|e| e.to_string())
         }
+        "nudge-rules" => {
+            let book = selfplay::load_book(&o.text("book", "books/varied.txt"))?;
+            let middle = stardust::search::dials_from(&o.text("dials", ""));
+            selfplay::nudge_rules(&data("nudges.txt")?, &book, middle, o.get("step", 1.0)?)
+                .map_err(|e| e.to_string())
+        }
         "pruning-slopes" => {
             let book = selfplay::load_book(&o.text("book", "books/varied.txt"))?;
             let (nudge, hours) = (o.get("nudge", 2.0)?, o.get("hours", 1.0)?);

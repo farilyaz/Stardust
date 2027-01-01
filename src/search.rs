@@ -95,6 +95,53 @@ pub struct Met {
     pub quiets: Vec<(Move, i32)>,
 }
 
+/// The hand-written rules, one dial each: up cuts more, down cuts less.
+pub const DIALS: [&str; 18] = [
+    "far above, 1-3 plies",
+    "far above, 4+ plies",
+    "far below",
+    "passing, how much",
+    "passing almost held",
+    "capture clears by far",
+    "shallow old result",
+    "nothing happened",
+    "move count, 1-3 plies",
+    "move count, 4+ plies",
+    "hopeless, 1-3 plies",
+    "hopeless, 4+ plies",
+    "bad history",
+    "loses material",
+    "room for doubt",
+    "only good move",
+    "late moves, 3-6 plies",
+    "late moves, 7+ plies",
+];
+const FAR_LEAF: usize = 0;
+const FAR_DEEP: usize = 1;
+const RAZOR: usize = 2;
+const PASS: usize = 3;
+const ALMOST: usize = 4;
+const PROBCUT: usize = 5;
+const STALE: usize = 6;
+const QUIET_LINE: usize = 7;
+const COUNT_LEAF: usize = 8;
+const COUNT_DEEP: usize = 9;
+const BELOW_LEAF: usize = 10;
+const BELOW_DEEP: usize = 11;
+const HISTORY: usize = 12;
+const EXCHANGE: usize = 13;
+const DOUBT: usize = 14;
+const SINGLE: usize = 15;
+const LATE_LEAF: usize = 16;
+const LATE_DEEP: usize = 17;
+
+/// Dials from text, such as `0.5 -1 0`; missing ones are 0.
+pub fn dials_from(text: &str) -> [f32; DIALS.len()] {
+    let mut d = [0.0; DIALS.len()];
+    d.iter_mut().zip(text.split_whitespace()).for_each(|(d, t)| *d = t.parse().unwrap_or(0.0));
+    d
+}
+
 pub struct Searcher {
     /// Up to this many evaluated positions are kept, a fair sample of all of them.
     pub keep: usize,
@@ -106,6 +153,8 @@ pub struct Searcher {
     bare: usize,
     /// Trial rules of 1 January 2027, one bit each: count, far-above-beta, late reductions.
     pub trial: u32,
+    /// One dial per hand-written rule (`DIALS`); 0 leaves the rule as it is, 1 cuts a step more.
+    pub dials: [f32; DIALS.len()],
     checking: bool,
     met_at: (i32, i32),
     /// The family look: from this depth on, how much it orders, how much it reduces.
@@ -201,6 +250,7 @@ impl Searcher {
             risk: 0,
             risks: vec![],
             bare: usize::MAX,
+            dials: dials_from(&std::env::var("DIALS").unwrap_or_default()),
             trial: std::env::var("PR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
             checking: false,
             met_at: (0, 0),
@@ -558,6 +608,11 @@ impl Searcher {
 
     /// Whether the score has stayed within a narrow band, narrower for deeper nodes, over the
     /// last four plies.
+    /// What a margin is multiplied by: smaller with the dial up, so the rule cuts more.
+    fn less(&self, dial: usize, step: f32) -> f32 {
+        (1.0 - step * self.dials[dial]).max(0.1)
+    }
+
     fn flat(&self, score: i32, depth: i32, ply: usize) -> bool {
         let Some(from) = ply.checked_sub(4) else { return false };
         let last = &self.evals[from..ply];
@@ -567,7 +622,7 @@ impl Searcher {
             let e = if i % 2 == 1 { -e } else { e };
             (low, high) = (low.min(e), high.max(e));
         }
-        !last.contains(&-INF) && (high - low) * depth <= FLAT
+        !last.contains(&-INF) && (high - low) * depth <= (FLAT as f32 * (1.0 + 0.4 * self.dials[QUIET_LINE])) as i32
     }
 
     fn evaluate(&mut self, board: &Board, ply: usize) -> Eval {
@@ -936,7 +991,7 @@ impl Searcher {
             && cut_node
             && depth >= 8
             && excluded.is_none()
-            && entry.is_some_and(|e| !e.mv.is_none() && e.depth as i32 + 4 <= depth)
+            && entry.is_some_and(|e| !e.mv.is_none() && e.depth as i32 + 4 - self.dials[STALE].round() as i32 <= depth)
         {
             depth -= 1;
         }
@@ -946,7 +1001,9 @@ impl Searcher {
             // Margins widen with uncertainty: prune only when the score is trustworthy.
             let floor = if self.trial & 2 != 0 { 110 } else { 0 };
             let doubt = eval.uncertainty.max(floor);
+            let doubt = (doubt as f32 * self.less(DOUBT, 0.4)) as i32;
             let margin = bold(self.pruning.winning(depth - improving as i32, doubt));
+            let margin = (margin as f32 * self.less(if depth <= 3 { FAR_LEAF } else { FAR_DEEP }, 0.15)) as i32;
             if self.pruning.reaches(depth, 0) && eval.score - margin >= beta {
                 if self.sampled() {
                     let s = self.check_node(board, (alpha, beta), depth, ply, cut_node);
@@ -955,7 +1012,10 @@ impl Searcher {
                 return eval.score;
             }
             if self.pruning.reaches(depth, 1)
-                && eval.score + self.pruning.losing(depth, eval.uncertainty) < alpha
+                && eval.score
+                    + ((self.pruning.losing(depth, eval.uncertainty) as f32 * self.less(RAZOR, 0.15))
+                        as i32)
+                    < alpha
             {
                 let s = self.quiesce(board, alpha, beta, ply);
                 if s <= alpha {
@@ -973,7 +1033,7 @@ impl Searcher {
                 && ply > 0
                 && board.has_pieces(board.stm)
             {
-                let r = self.pruning.null(depth)
+                let r = self.pruning.null_by(depth, 0.5 * self.dials[PASS])
                     + ((eval.score - beta) / (SCALE * 200.0) as i32).min(3);
                 let mut next = *board;
                 next.make_null();
@@ -995,14 +1055,15 @@ impl Searcher {
                     return if is_mate(s) { beta } else { s };
                 }
                 // Passing almost held beta, so a real move probably does: one ply less.
-                if !careful && s >= beta - (SCALE * 80.0) as i32 {
+                if !careful && s >= beta - (SCALE * 80.0 * (1.0 + 0.4 * self.dials[ALMOST])) as i32 {
                     depth -= 1;
                 }
             }
         }
         // ProbCut: a capture that clears beta by a wide margin in a shallow
         // search very likely clears it in a full one.
-        let probcut = beta + self.pruning.probcut(depth).unwrap_or(0);
+        let probcut =
+            beta + (self.pruning.probcut(depth).unwrap_or(0) as f32 * self.less(PROBCUT, 0.2)) as i32;
         if !pv_node
             && !in_check
             && self.pruning.probcut(depth).is_some()
@@ -1079,6 +1140,14 @@ impl Searcher {
         let mut checks = None;
         // Fifths of the late-move count that are still searched.
         let count = if careful { 5 } else { 2 };
+        let enough = self.pruning.move_count(depth, improving) as f32
+            * self.less(if depth <= 3 { COUNT_LEAF } else { COUNT_DEEP }, 0.25);
+        let hopeless = {
+            let doubt = (eval.uncertainty as f32 * self.less(DOUBT, 0.4)) as i32;
+            let dial = if depth <= 3 { BELOW_LEAF } else { BELOW_DEEP };
+            (bold(self.pruning.futility(depth, doubt)) as f32 * self.less(dial, 0.15)) as i32
+        };
+        let bad_history = (self.pruning.history(depth) as f32 * self.less(HISTORY, 0.2)) as i32;
 
         // Every quiet reply's own evaluation, looked up only where a large tree hangs below.
         let mut family: Option<[i32; 256]> = None;
@@ -1112,13 +1181,12 @@ impl Searcher {
                 if quiet
                     && self.pruning.reaches(depth, 2)
                     && (holds
-                        && index as i32 * 5 > self.pruning.move_count(depth, improving) * count
+                        && (index * 5) as f32 > enough * count as f32
                         || !pv_node
-                            && eval.score + bold(self.pruning.futility(depth, eval.uncertainty))
-                                <= alpha)
+                            && eval.score + hopeless <= alpha)
                 {
                     if !pv_node && self.sampled() {
-                        let fut = eval.score + bold(self.pruning.futility(depth, eval.uncertainty)) <= alpha;
+                        let fut = eval.score + hopeless <= alpha;
                         let s = self.check_move(board, m, alpha, depth, ply, cut_node);
                         self.risks.push([if fut { 4 } else { 3 }, depth, eval.uncertainty, (s > alpha) as i32, 0, improving as i32, index as i32, alpha - eval.score]);
                     }
@@ -1132,7 +1200,7 @@ impl Searcher {
                 }
                 if quiet && holds && self.pruning.reaches(depth, 3) {
                     let h = self.quiet_history(board, m, ply);
-                    if h < self.pruning.history(depth) {
+                    if h < bad_history {
                         if !pv_node && self.sampled() {
                             let s = self.check_move(board, m, alpha, depth, ply, cut_node);
                             self.risks.push([5, depth, eval.uncertainty, (s > alpha) as i32, 0, improving as i32, index as i32, alpha - eval.score]);
@@ -1142,7 +1210,8 @@ impl Searcher {
                     }
                     history = Some(h);
                 }
-                let limit = self.pruning.exchange(depth, quiet);
+                let limit =
+                    (self.pruning.exchange(depth, quiet) as f32 * self.less(EXCHANGE, 0.25)) as i32;
                 if depth <= 6 && !board.see_ge(m, limit) {
                     if !pv_node && self.sampled() {
                         let s = self.check_move(board, m, alpha, depth, ply, cut_node);
@@ -1166,6 +1235,7 @@ impl Searcher {
                 if reliable && excluded.is_none() && !is_mate(s) {
                     // Is every other move clearly worse?
                     let (margin, double) = self.pruning.singular(depth);
+                    let margin = (margin as f32 * (1.0 + 0.25 * self.dials[SINGLE])) as i32;
                     let target = s - margin;
                     let saved = self.places[ply];
                     self.excluded[ply] = m;
@@ -1220,7 +1290,8 @@ impl Searcher {
                         margin: eval.score - alpha,
                         uncertainty: eval.uncertainty,
                     };
-                    r = self.pruning.reduction(&ctx);
+                    let dial = if depth <= 6 { LATE_LEAF } else { LATE_DEEP };
+                    r = self.pruning.reduction_by(&ctx, 0.35 * self.dials[dial]);
                     if let (Some(f), true, true) = (&family, quiet, self.family[2] > 0) {
                         let z = moves.iter().position(|&x| x == m).map_or(0, |i| f[i]);
                         r -= (z / self.family[2]).clamp(-1, 1);

@@ -2,7 +2,7 @@
 use crate::board::Board;
 use crate::eval::Evaluator;
 use crate::pruning::{Pruning, WEIGHTS};
-use crate::search::{is_mate, Limits, Searcher};
+use crate::search::{DIALS, is_mate, Limits, Searcher};
 use crate::syzygy::Wdl;
 use crate::types::*;
 use std::fs::OpenOptions;
@@ -85,6 +85,7 @@ struct Ply {
     best: Move,
     /// From the side to move.
     score: i32,
+    depth: i32,
 }
 
 /// Plays one game; returns the result for White and the positions visited.
@@ -96,7 +97,7 @@ fn play(mut board: Board, players: [&mut Searcher; 2], limits: &Limits) -> (f32,
             return (result, plies);
         }
         let r = players[board.stm.idx()].search(&board, &keys, limits.clone(), |_| {});
-        plies.push(Ply { board, best: r.best, score: r.score });
+        plies.push(Ply { board, best: r.best, score: r.score, depth: r.depth });
         // Both sides must agree for several moves before the game is called.
         let white = if board.stm == Color::White { r.score } else { -r.score };
         decisive = match white {
@@ -177,7 +178,7 @@ fn play_self(board: Board, s: &mut Searcher, limits: &Limits) -> (f32, Vec<Ply>)
             return (if board.stm == Color::White { stm } else { 1.0 - stm }, plies);
         }
         let r = s.search(&board, &keys, limits.clone(), |_| {});
-        plies.push(Ply { board, best: r.best, score: r.score });
+        plies.push(Ply { board, best: r.best, score: r.score, depth: r.depth });
         let white = if board.stm == Color::White { r.score } else { -r.score };
         winning = match white {
             w if w > 2500 => 99,
@@ -568,4 +569,63 @@ mod book_tests {
             assert!(!book_opening(n).legal_moves().is_empty());
         }
     }
+}
+
+/// Nudges every hand-written rule at once, up or down at random, and plays each such set
+/// against its exact opposite: one round is five openings with both colours. Adds one line
+/// a round: what the nudged side scored out of ten, both sides' average depth, the nudges.
+pub fn nudge_rules(
+    o: &DataOptions,
+    book: &[Board],
+    middle: [f32; DIALS.len()],
+    step: f32,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let next = AtomicUsize::new(0);
+    let out = Mutex::new(std::fs::OpenOptions::new().create(true).append(true).open(&o.output)?);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..o.threads)
+            .map(|_| {
+                let (next, out) = (&next, &out);
+                scope.spawn(move || -> std::io::Result<()> {
+                    let mut a = Searcher::new(16, o.evaluator.clone());
+                    let mut b = Searcher::new(16, o.evaluator.clone());
+                    let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
+                    loop {
+                        let round = next.fetch_add(1, Ordering::Relaxed);
+                        if round >= o.games / 10 {
+                            return Ok(());
+                        }
+                        let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(round as u64));
+                        let way: [f32; DIALS.len()] =
+                            std::array::from_fn(|_| if rng.below(2) == 0 { 1.0 } else { -1.0 });
+                        a.dials = std::array::from_fn(|i| middle[i] + step * way[i]);
+                        b.dials = std::array::from_fn(|i| middle[i] - step * way[i]);
+                        let (mut score, mut depth, mut moves) = (0.0, [0.0; 2], [0.0; 2]);
+                        for _ in 0..5 {
+                            let opening = book[rng.below(book.len())];
+                            for a_white in [true, false] {
+                                a.clear();
+                                b.clear();
+                                let players =
+                                    if a_white { [&mut a, &mut b] } else { [&mut b, &mut a] };
+                                let (white, plies) = play(opening, players, &limits);
+                                score += if a_white { white } else { 1.0 - white };
+                                for p in &plies {
+                                    let side = ((p.board.stm == Color::White) != a_white) as usize;
+                                    depth[side] += p.depth as f32;
+                                    moves[side] += 1.0;
+                                }
+                            }
+                        }
+                        let way: Vec<_> = way.iter().map(|w| w.to_string()).collect();
+                        let depth = [0, 1].map(|i| depth[i] / f32::max(moves[i], 1.0));
+                        let mut out = out.lock().unwrap();
+                        writeln!(out, "{score} {:.3} {:.3} {}", depth[0], depth[1], way.join(" "))?;
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().try_for_each(|w| w.join().expect("worker panicked"))
+    })
 }

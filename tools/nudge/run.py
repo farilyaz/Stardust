@@ -1,0 +1,149 @@
+"""Nudges v5's hand-written search rules in rounds of 10 games and keeps what wins.
+
+Every round moves all dials up or down at random and plays that set against its exact
+opposite, so each game counts for every rule. After STAGE rounds the dials move towards what won, and
+the new set plays CHECK pairs against the old one. It is kept unless it clearly loses.
+Everything is in this folder; run it again to go on where it stopped. A file STOP ends it.
+
+  python3 run.py NETWORK            runs
+  python3 run.py --report           prints the table
+  python3 run.py --test             checks the arithmetic on made-up games
+"""
+import json, math, os, random, re, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+NODES, STAGE, CHUNK, CHECK, LAST = 20000, 300, 10, 150, 12
+RULES = ["far above, 1-3 plies", "far above, 4+ plies", "far below", "passing, how much",
+         "passing almost held", "capture clears by far", "shallow old result", "nothing happened",
+         "move count, 1-3 plies", "move count, 4+ plies", "hopeless, 1-3 plies", "hopeless, 4+ plies",
+         "bad history", "loses material", "room for doubt", "only good move",
+         "late moves, 3-6 plies", "late moves, 7+ plies"]
+at = lambda name: os.path.join(HERE, name)
+
+
+def rounds(stage):
+    try:
+        rows = [list(map(float, l.split())) for l in open(at(f"stage{stage}.txt"))]
+    except FileNotFoundError:
+        return []
+    return [r for r in rows if len(r) == 3 + len(RULES)]
+
+
+def effects(rows):
+    """For each rule: Elo of up against down, its standard error, and the depth gained."""
+    n = len(rows)
+    if n < 10:
+        return [(0.0, 999.0, 0.0)] * len(RULES)
+    elo = 1600 / math.log(10) / 10  # near equality, per round point over 5
+    out = []
+    for i in range(len(RULES)):
+        x = [(r[0] - 5) * r[3 + i] for r in rows]
+        m = sum(x) / n
+        sd = math.sqrt(sum((v - m) ** 2 for v in x) / (n - 1))
+        out.append((elo * m, elo * sd / math.sqrt(n), sum((r[1] - r[2]) * r[3 + i] for r in rows) / n))
+    return out
+
+
+def move(middle, found):
+    """Towards the winner, further the surer it is; nothing below one standard error."""
+    new = []
+    for d, (e, s, _) in zip(middle, found):
+        z = e / s
+        step = max(-0.75, min(0.75, 0.25 * z)) if abs(z) >= 1 else 0.0
+        new.append(round(max(-2.0, min(2.0, d + step)), 3))
+    return new
+
+
+def load():
+    try:
+        return json.load(open(at("state.json")))
+    except FileNotFoundError:
+        return {"stage": 1, "middle": [0.0] * len(RULES), "history": []}
+
+
+def save(s):
+    json.dump(s, open(at("state.tmp"), "w"), indent=1)
+    os.replace(at("state.tmp"), at("state.json"))
+
+
+def report(s):
+    rows = rounds(s["stage"])
+    t = [f"Stage {s['stage']}: {len(rows)} of {STAGE} rounds, {10 * len(rows)} games\n",
+         f"{'rule':24}{'dial':>6}{'more cutting, Elo':>20}{'depth':>8}  reading"]
+    for name, d, (e, se, dep) in zip(RULES, s["middle"], effects(rows)):
+        word = "cut more" if e > 1.96 * se else "cut less" if e < -1.96 * se else "not clear yet"
+        t.append(f"{name:24}{d:6.2f}{e:+10.1f} ± {1.96 * se:5.1f}  {dep:+8.2f}  {word}")
+    t += [""] + [f"Stage {h['stage']}: new dials against old {h['elo']:+.1f} ± {h['err']:.1f}, "
+                 f"{h['score']}: {'kept' if h['kept'] else 'taken back'}" for h in s["history"]]
+    return "\n".join(t) + "\n"
+
+
+def engine(name, dials):
+    with open(at(name), "w") as f:
+        f.write(f"#!/bin/sh\nDIALS='{' '.join(map(str, dials))}' exec nice '{at('engine')}'\n")
+    os.chmod(at(name), 0o755)
+    return at(name)
+
+
+def check(s, new, net):
+    a, b = engine("new.sh", new), engine("old.sh", s["middle"])
+    o = f"EvalFile={net},Hash=32"
+    r = subprocess.run(["nice", at("engine"), "versus", "--a", a, "--b", b, "--a-options", o, "--b-options", o,
+                        "--nodes", str(NODES), "--pairs", str(CHECK), "--threads", "1", "--elo0", "-400",
+                        "--elo1", "-399.9", "--book", at("varied.txt"), "--seed", str(5000 + 400 * s["stage"])],
+                       capture_output=True, text=True)
+    open(at(f"check{s['stage']}.txt"), "w").write(r.stdout + r.stderr[-400:])
+    w = re.search(r"wins (\d+) draws (\d+) losses (\d+)", r.stdout)
+    e = re.search(r"elo (-?[\d.]+) \+/- ([\d.]+)", r.stdout)
+    return f"+{w[1]} ={w[2]} -{w[3]}", float(e[1]), float(e[2])
+
+
+def main(net):
+    s = load()
+    while s["stage"] <= LAST:
+        out = at(f"stage{s['stage']}.txt")
+        while (done := len(rounds(s["stage"]))) < STAGE:
+            if os.path.exists(at("STOP")):
+                return
+            subprocess.run(["nice", at("engine"), "nudge-rules", "--net", net, "--book", at("varied.txt"),
+                            "--nodes", str(NODES), "--threads", "1", "--games", str(10 * CHUNK),
+                            "--seed", str(s["stage"] * 10000 + done), "--dials", " ".join(map(str, s["middle"])),
+                            "--out", out], check=True)
+            open(at("REPORT.txt"), "w").write(report(s))
+        new = move(s["middle"], effects(rounds(s["stage"])))
+        if os.path.exists(at("STOP")):
+            return
+        if new != s["middle"]:
+            open(at(f"report{s['stage']}.txt"), "w").write(report(s))
+            score, elo, err = check(s, new, net)
+            kept = elo > -10
+            s["history"].append(dict(stage=s["stage"], old=s["middle"], new=new, score=score, elo=elo, err=err, kept=kept))
+            if kept:
+                s["middle"] = new
+        s["stage"] += 1
+        save(s)
+        open(at("REPORT.txt"), "w").write(report(s))
+
+
+def test():
+    """Made-up games where two rules matter: the table must find them, near their true size."""
+    random.seed(1)
+    true = [0.0] * len(RULES)
+    true[3], true[9] = 20.0, -30.0
+    rows = []
+    for _ in range(1500):
+        way = [random.choice((-1, 1)) for _ in RULES]
+        p = 1 / (1 + 10 ** (-sum(t * w for t, w in zip(true, way)) / 400))
+        rows.append([sum(random.choices((0, .5, 1), (max(0, 1 - p - .2), .4, p - .2))[0] for _ in range(10)), 10, 10] + way)
+    f = effects(rows)
+    print([(round(e, 1), round(1.96 * s, 1)) for e, s, _ in f])
+    assert abs(f[3][0] - 20) < 2.5 * f[3][1] and abs(f[9][0] + 30) < 2.5 * f[9][1]
+    assert sum(abs(e) > 2.6 * s for i, (e, s, _) in enumerate(f) if i not in (3, 9)) <= 1
+    m = move([0.0] * len(RULES), f)
+    assert m[3] > 0 and m[9] < 0
+    print("ok")
+
+
+if __name__ == "__main__":
+    a = sys.argv[1]
+    test() if a == "--test" else print(report(load())) if a == "--report" else main(a)

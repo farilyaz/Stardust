@@ -80,6 +80,11 @@ impl Pruning {
 
     /// How many plies to reduce a late move, before limiting to the depth.
     pub fn reduction(&self, c: &Context) -> i32 {
+        self.reduction_by(c, 0.0)
+    }
+
+    /// The same, with a fraction of a ply more.
+    pub fn reduction_by(&self, c: &Context, more: f32) -> i32 {
         let w = &self.0;
         let when = |b: bool, i: usize| if b { 0.2 * w[i] } else { 0.0 };
         let change = 0.15 * w[0]
@@ -95,7 +100,7 @@ impl Pruning {
             + when(c.tt_capture, 10)
             + when(!c.quiet, 11)
             + when(!c.tt_move, 12);
-        (c.baseline() + change) as i32
+        (c.baseline() + change + more) as i32
     }
 
     /// Quiet moves after this many are skipped.
@@ -137,7 +142,12 @@ impl Pruning {
 
     /// Reduction after passing the move.
     pub fn null(&self, depth: i32) -> i32 {
-        (3.0 + 0.3 * self.0[24] + depth as f32 * (0.25 + 0.04 * self.0[25])) as i32
+        self.null_by(depth, 0.0)
+    }
+
+    /// The same, with a fraction of a ply more.
+    pub fn null_by(&self, depth: i32, more: f32) -> i32 {
+        (more + 3.0 + 0.3 * self.0[24] + depth as f32 * (0.25 + 0.04 * self.0[25])) as i32
     }
 
     /// First aspiration window, and how much it widens after a miss.
