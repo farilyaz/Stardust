@@ -14,6 +14,8 @@ use std::time::Instant;
 
 const USAGE: &str = "usage: stardust [command] [--option value ...]
   uci                 talk to a chess GUI (default)
+  play                a chess board in the terminal: --theme sand|ink|midnight|forest|rose
+                      --open game.pgn --fen <fen> --look blocks|iterm|kitty
   serve               play in a browser: --port --net --threads
                       --engines path,path (extra Arena opponents)
   bench               fixed search benchmark: --net
@@ -117,6 +119,13 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         })
     };
     match cmd {
+        #[cfg(unix)]
+        "play" => stardust::tui::run(
+            &o.text("look", ""),
+            &o.text("theme", ""),
+            &o.text("open", ""),
+            &o.text("fen", ""),
+        ),
         "serve" => {
             let evaluator = o.evaluator("net")?;
             let build = move || Searcher::new(64, evaluator.clone());

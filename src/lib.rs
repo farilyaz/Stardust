@@ -19,5 +19,7 @@ pub mod server;
 pub mod syzygy;
 pub mod train;
 pub mod tt;
+#[cfg(unix)]
+pub mod tui;
 pub mod types;
 pub mod uci;
