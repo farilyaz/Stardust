@@ -2,7 +2,7 @@
 
 Every round moves all dials up or down at random and plays that set against its exact
 opposite, so each game counts for every rule. After STAGE rounds the dials move towards what won, and
-the new set plays CHECK pairs against the old one. It is kept unless it clearly loses.
+the new set plays CHECK pairs against the old one. It is kept only if it scores better.
 Everything is in this folder; run it again to go on where it stopped. A file STOP ends it.
 
   python3 run.py NETWORK            runs
@@ -17,6 +17,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 env = lambda name, default: int(os.environ.get(name, default))
 NODES, STAGE, CHUNK = env("NODES", 20000), env("STAGE", 300), env("CHUNK", 10)
 CHECK, LAST, THREADS, PROOF = env("CHECK", 150), env("LAST", 12), env("THREADS", 1), env("PROOF", 0)
+# With 18 rules, chance alone puts five or six beyond one error in every stage and about one beyond
+# two. The first rented run moved seven dials at one error, and the new set scored -8.7 +- 20.
+SURE = float(os.environ.get("SURE", 2.5))
 SEED = env("SEED", 0)  # another number on each machine, so that no two play the same games
 UNTIL = env("UNTIL", 0)  # seconds since 1970: no more learning after this, only the proof
 late = lambda: UNTIL and time.time() > UNTIL
@@ -52,11 +55,11 @@ def effects(rows):
 
 
 def move(middle, found):
-    """Towards the winner, further the surer it is; nothing below one standard error."""
+    """Towards the winner, further the surer it is; nothing below SURE standard errors."""
     new = []
     for d, (e, s, _) in zip(middle, found):
         z = e / s
-        step = max(-0.75, min(0.75, 0.25 * z)) if abs(z) >= 1 else 0.0
+        step = max(-0.75, min(0.75, 0.25 * z)) if abs(z) >= SURE else 0.0
         new.append(round(max(-2.0, min(2.0, d + step)), 3))
     return new
 
@@ -129,7 +132,7 @@ def main(net):
             open(at(f"report{s['stage']}.txt"), "w").write(report(s))
             score, elo, err = match(new, s["middle"], net, CHECK, "varied.txt", 5000 + 400 * s["stage"],
                                     f"check{s['stage']}.txt")
-            kept = elo > -10
+            kept = elo > 0
             s["history"].append(dict(stage=s["stage"], old=s["middle"], new=new, score=score, elo=elo, err=err, kept=kept))
             if kept:
                 s["middle"] = new
