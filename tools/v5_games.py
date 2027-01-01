@@ -24,10 +24,10 @@ FOES.update({os.path.basename(p): (p, None) for p in sorted(glob.glob("/workspac
 # Other v5 networks in the same engine: RIVALS="v5-10b=/path/net.nnue ..."
 FOES.update({n: (ENGINE, p) for n, p in (r.split("=", 1) for r in os.environ.get("RIVALS", "").split())})
 REFEREE = os.environ.get("REFEREE", ENGINE)  # the match program, which must know Chess960 for `two`
-KINDS = {"equal": (["--nodes", "30000"], "books/varied.txt"), "fast": (["--tc", "10+0.1"], "books/varied.txt"),
-         "slow": (["--tc", "60+0.6"], "books/varied.txt"), "ccrl": (["--tc", "40/60"], "books/natural.txt"),
-         "blitz": (["--tc", "120+1"], "books/natural.txt"),
-         "long": (["--tc", "40/900"], "books/natural.txt"),
+KINDS = {"equal": (["--nodes", "30000"], "books/level.txt"), "fast": (["--tc", "10+0.1"], "books/level.txt"),
+         "slow": (["--tc", "60+0.6"], "books/level.txt"), "ccrl": (["--tc", "40/60"], "books/level.txt"),
+         "blitz": (["--tc", "120+1"], "books/level.txt"),
+         "long": (["--tc", "40/900"], "books/level.txt"),
          "two": (["--tc", "40/120"], "books/chess960.txt")}  # CCRL 40/2, which is Chess960; and CCRL Blitz, 2 minutes and 1 second a move, and CCRL 40/15
 
 

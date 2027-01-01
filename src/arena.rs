@@ -10,7 +10,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::mpsc::{channel, Receiver};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -73,8 +73,10 @@ impl UciEngine {
         let mut seen = Vec::new();
         loop {
             let left = deadline.saturating_duration_since(Instant::now());
-            let line =
-                self.lines.recv_timeout(left).map_err(|_| format!("no {word} from engine"))?;
+            let line = self.lines.recv_timeout(left).map_err(|e| match e {
+                RecvTimeoutError::Timeout => format!("no {word} in time"),
+                RecvTimeoutError::Disconnected => "engine has stopped".to_string(),
+            })?;
             let found = line.split_whitespace().next() == Some(word);
             seen.push(line);
             if found {
@@ -249,14 +251,15 @@ impl Record {
 }
 
 /// Plays one game, white first in `players`. Returns White's result and why,
-/// or None if `on_move` stopped it. A crash or illegal move is an error.
+/// or None if `on_move` stopped it. A crash, an illegal move or no answer is an error,
+/// with the side at fault.
 fn play(
     start: Board,
     players: [&mut Player; 2],
     limit: Limit,
     adjudicate: bool,
     mut on_move: impl FnMut(Move, Option<Score>) -> bool,
-) -> Result<Option<(f32, &'static str)>, String> {
+) -> Result<Option<(f32, &'static str)>, (Color, String)> {
     let base = if let Limit::Clock(base, ..) = limit { base } else { 0 };
     let mut g =
         Record { start, board: start, keys: Vec::new(), moves: Vec::new(), clocks: [base; 2] };
@@ -273,7 +276,7 @@ fn play(
         }
         let side = g.board.stm;
         let started = Instant::now();
-        let (m, score) = players[side.idx()].best(&g, limit)?;
+        let (m, score) = players[side.idx()].best(&g, limit).map_err(|e| (side, e))?;
         if let Limit::Clock(base, inc, per) = limit {
             let refill = if g.moves_to_go(per) == Some(1) { base } else { 0 };
             let used = started.elapsed().as_millis() as u64;
@@ -399,24 +402,25 @@ fn pgn(
     out + result + "\n\n"
 }
 
+/// A program that fails this often is broken, and the match stops.
+const MAX_FAULTS: usize = 10;
+
 /// Paired games between two programs until SPRT decides or pairs run out.
 pub fn versus(a: &Spec, b: &Spec, o: &VersusOptions) -> Result<Tally, String> {
     // With fixed nodes an opening always gives the same game, so repeats would only make
     // the error margin look smaller than it is.
     let openings = o.book.as_ref().map_or(crate::selfplay::book_len(), Vec::len);
-    if matches!(o.limit, Limit::Nodes(_)) && o.pairs > openings {
-        return Err(format!(
-            "{} pairs but only {openings} openings: with fixed nodes the rest would repeat games \
-             (use --book books/varied.txt)",
-            o.pairs
-        ));
+    if matches!(o.limit, Limit::Nodes(_)) {
+        crate::selfplay::enough_openings(o.pairs, openings)?;
     }
     let (next, done) = (AtomicUsize::new(0), AtomicBool::new(false));
     let tally = Mutex::new(Tally::default());
+    // Games lost by a crash, an illegal move or no answer, for each program.
+    let faults = Mutex::new([0usize; 2]);
     std::thread::scope(|scope| {
         let workers: Vec<_> = (0..o.threads as u64)
             .map(|_| {
-                let (next, done, tally) = (&next, &done, &tally);
+                let (next, done, tally, faults) = (&next, &done, &tally, &faults);
                 scope.spawn(move || -> Result<(), String> {
                     let mut pa = Player::External(UciEngine::start(&a.path, &a.options)?);
                     let mut pb = Player::External(UciEngine::start(&b.path, &b.options)?);
@@ -437,12 +441,35 @@ pub fn versus(a: &Spec, b: &Spec, o: &VersusOptions) -> Result<Tally, String> {
                             let players =
                                 if a_white { [&mut pa, &mut pb] } else { [&mut pb, &mut pa] };
                             let mut moves = Vec::new();
-                            let (white, reason) =
-                                play(opening, players, o.limit, true, |m, score| {
-                                    moves.push((m, score));
-                                    true
-                                })?
-                                .expect("nothing stops the game");
+                            let played = play(opening, players, o.limit, true, |m, score| {
+                                moves.push((m, score));
+                                true
+                            });
+                            let (white, reason) = match played {
+                                Ok(end) => end.expect("nothing stops the game"),
+                                // The program at fault loses this game and is started afresh;
+                                // the match and its results go on, unless it keeps failing.
+                                Err((side, why)) => {
+                                    let first = (side == Color::White) == a_white;
+                                    let spec = if first { a } else { b };
+                                    let n = {
+                                        let mut f = faults.lock().unwrap();
+                                        f[!first as usize] += 1;
+                                        f[!first as usize]
+                                    };
+                                    eprintln!("\n{} loses a game: {why}", spec_name(spec));
+                                    if n >= MAX_FAULTS {
+                                        return Err(format!(
+                                            "{} failed {n} times",
+                                            spec_name(spec)
+                                        ));
+                                    }
+                                    let fresh = UciEngine::start(&spec.path, &spec.options)?;
+                                    *(if first { &mut pa } else { &mut pb }) =
+                                        Player::External(fresh);
+                                    (f32::from(side == Color::Black), "engine failed")
+                                }
+                            };
                             if let Some(path) = &o.pgn {
                                 let (na, nb) = (spec_name(a), spec_name(b));
                                 let names = if a_white { [&na, &nb] } else { [&nb, &na] };
@@ -482,9 +509,15 @@ pub fn versus(a: &Spec, b: &Spec, o: &VersusOptions) -> Result<Tally, String> {
                 })
             })
             .collect();
-        workers.into_iter().try_for_each(|w| w.join().expect("worker panicked"))
+        // Every thread finishes before one that failed ends the match, so nothing is lost.
+        let ends: Vec<_> =
+            workers.into_iter().map(|w| w.join().expect("worker panicked")).collect();
+        ends.into_iter().collect::<Result<(), String>>()
     })?;
     eprintln!();
+    for (spec, n) in [a, b].into_iter().zip(*faults.lock().unwrap()).filter(|(_, n)| *n > 0) {
+        println!("{}: {n} games lost by a crash, an illegal move or no answer", spec_name(spec));
+    }
     let t = *tally.lock().unwrap();
     Ok(t)
 }
@@ -688,7 +721,8 @@ impl Arena {
                 l.moves.push(m.uci(false));
                 l.scores.push(score);
                 !self.cancel.load(Ordering::Relaxed)
-            })?;
+            })
+            .map_err(|(_, why)| why)?;
             let Some((result, reason)) = outcome else { return Ok(()) };
             let mut l = self.live.lock().unwrap();
             let done = Finished {

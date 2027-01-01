@@ -28,7 +28,7 @@ def build(ref):
 judge_engine, cores = build("main"), os.cpu_count()
 tool = f"python3 {built['main'].split('/target')[0]}/tools/regret.py"
 out = "/kaggle/working"
-sh(f"{tool} positions {judge_engine} --book sd/books/varied.txt --count {count} --seed {seed} --threads {cores} --out {out}/pos.txt")
+sh(f"{tool} positions {judge_engine} --book sd/books/fair.txt --count {count} --seed {seed} --threads {cores} --out {out}/pos.txt")
 took, done = [], 0
 for name, ref, *options in lines[1:]:
     # Judging takes about JUDGE/PICK times 0.12 versions' worth of picking for each version.

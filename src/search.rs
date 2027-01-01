@@ -122,9 +122,13 @@ pub struct Searcher {
     line: Vec<Board>,
     ready: Vec<bool>,
     keys: Vec<u64>,
+    /// For each position before the root, whether it had been on the board before.
+    again: Vec<bool>,
     pv: Vec<Vec<Move>>,
     limits: Limits,
+    /// When our clock started, and when the search did: earlier, after pondering.
     start: Instant,
+    began: Instant,
     nodes: u64,
     /// `nodes` as other threads may see it, refreshed every 1024 nodes.
     shown_nodes: Arc<AtomicU64>,
@@ -196,9 +200,11 @@ impl Searcher {
             line: vec![Board::startpos(); MAX_PLY + 2],
             ready: vec![false; MAX_PLY + 2],
             keys: Vec::new(),
+            again: Vec::new(),
             pv: vec![Vec::new(); MAX_PLY + 2],
             limits: Limits::default(),
             start: Instant::now(),
+            began: Instant::now(),
             nodes: 0,
             shown_nodes: Arc::default(),
             helper_nodes: Vec::new(),
@@ -232,6 +238,9 @@ impl Searcher {
     }
 
     pub fn set_hash(&mut self, megabytes: usize) {
+        // The old table goes first: two big ones may not fit in memory.
+        self.tt = Arc::new(Table::new(1));
+        self.helpers.iter_mut().for_each(|h| h.tt = self.tt.clone());
         self.tt = Arc::new(Table::new(megabytes));
         self.helpers.iter_mut().for_each(|h| h.tt = self.tt.clone());
     }
@@ -333,7 +342,7 @@ impl Searcher {
             }
             report.nodes = self.all_nodes();
             report.seldepth = self.seldepth;
-            report.time = self.start.elapsed();
+            report.time = self.began.elapsed();
             report.hashfull = self.tt.fill();
             if self.aborted {
                 break;
@@ -356,7 +365,7 @@ impl Searcher {
                 (score, report.pv) = found[0].clone();
                 (report.score, report.best) = (score, report.pv[0]);
                 report.nodes = self.all_nodes();
-                report.time = self.start.elapsed();
+                report.time = self.began.elapsed();
                 for (k, (s, pv)) in found.into_iter().enumerate() {
                     line_scores[k] = s;
                     let best = pv[0];
@@ -378,6 +387,10 @@ impl Searcher {
                 scale = [1.6, 1.25, 1.0, 0.85, 0.75][stable.min(4)];
                 scale *= 1.0
                     + ((last_score - report.score) as f64 / (SCALE as f64 * 100.0)).clamp(0.0, 0.6);
+                // Nothing to decide: keep the time for moves that need it.
+                if legal.len() == 1 {
+                    scale = 0.02;
+                }
             }
             last_score = report.score;
             self.check_ponder();
@@ -412,6 +425,7 @@ impl Searcher {
     /// Sets up a search from `board`: limits, counters, repetition keys, accumulators.
     fn prepare(&mut self, board: &Board, history: &[u64], limits: Limits) {
         self.start = Instant::now();
+        self.began = self.start;
         self.pondering = self.ponder.load(Ordering::Relaxed);
         self.limits = limits;
         self.nodes = 0;
@@ -419,6 +433,8 @@ impl Searcher {
         self.aborted = false;
         self.killers = [[Move::NONE; 2]; MAX_PLY + 2];
         self.excluded = [Move::NONE; MAX_PLY + 2];
+        self.again.clear();
+        self.again.extend((0..history.len()).map(|i| history[..i].contains(&history[i])));
         self.keys = history.to_vec();
         self.keys.push(board.hash);
         let owner = self.evaluator.network().map_or(0, |n| n as *const _ as usize);
@@ -483,7 +499,10 @@ impl Searcher {
         let out_of_time = self.nodes & 1023 == 0
             && (self.stop.load(Ordering::Relaxed)
                 || !self.pondering && self.limits.hard.is_some_and(|t| self.start.elapsed() >= t));
-        self.aborted = out_of_nodes || out_of_time;
+        // The first look at every move is always finished: it takes about a millisecond, and
+        // without it the answer would be whichever legal move happens to be listed first.
+        let first_look = self.root_depth <= 1 && self.nodes < 20_000;
+        self.aborted = out_of_nodes || out_of_time && !first_look;
     }
 
     /// When the opponent plays the expected move, the clock starts now.
@@ -503,14 +522,25 @@ impl Searcher {
         }
         let last = self.keys.len() - 1;
         let span = (board.halfmove as usize).min(last);
-        (4..=span).step_by(2).any(|back| self.keys[last - back] == board.hash)
+        (4..=span)
+            .step_by(2)
+            .any(|back| self.keys[last - back] == board.hash && self.counts(last - back))
+    }
+
+    /// Whether coming back to this earlier position is a draw. Within the search once is enough:
+    /// what led back to it can be played again. Before the root it takes two earlier visits,
+    /// as the rules say: the players may still choose differently the second time.
+    fn counts(&self, at: usize) -> bool {
+        self.again.get(at).is_none_or(|&again| again)
     }
 
     /// Whether the side to move can bring back an earlier position with its next move.
     fn can_repeat(&self, board: &Board) -> bool {
         let last = self.keys.len() - 1;
         let span = (board.halfmove as usize).min(last);
-        (3..=span).step_by(2).any(|back| board.one_step_from(self.keys[last - back]))
+        (3..=span)
+            .step_by(2)
+            .any(|back| self.counts(last - back) && board.one_step_from(self.keys[last - back]))
     }
 
     /// Whether the score has stayed within a narrow band, narrower for deeper nodes, over the

@@ -5,7 +5,7 @@
 Each line starts with one of the well-known openings in books/openings.txt and is carried on to 6 to 10
 moves a side, each time picking at random among moves within 20 centipawns of the best. It is kept if a
 deeper search then calls the position level: White between -40 and +60 centipawns. CCRL allows general
-books of at most 12 moves a side. books/varied.txt is the opposite: lopsided on purpose, for fewer draws.
+books of at most 12 moves a side. Clean the result with tools/fair_book.py.
 """
 import os, random, re, subprocess, sys
 

@@ -58,6 +58,18 @@ pub fn load_book(path: &str) -> Result<Vec<Board>, String> {
     Ok(book)
 }
 
+/// One thread at fixed nodes always plays an opening the same way, so a second time round
+/// the book would only make the error margin look smaller than it is.
+pub fn enough_openings(pairs: usize, openings: usize) -> Result<(), String> {
+    if pairs <= openings {
+        return Ok(());
+    }
+    Err(format!(
+        "{pairs} pairs but only {openings} openings: with fixed nodes the rest would repeat games \
+         (use --book books/level.txt)"
+    ))
+}
+
 /// A position after a few random moves that is neither over nor lopsided.
 /// Used only for training-data variety; matches start from the book.
 pub fn random_opening(rng: &mut Rng, check: &mut Searcher, limit: i32) -> Board {
@@ -260,6 +272,8 @@ pub struct MatchOptions {
     pub limits: Limits,
     pub threads: usize,
     pub seed: u64,
+    /// Openings to play in turn instead of the built-in book.
+    pub book: Option<Vec<Board>>,
     pub elo0: f64,
     pub elo1: f64,
 }
@@ -340,7 +354,11 @@ pub fn run_match(a: &Player, b: &Player, o: &MatchOptions) -> Tally {
                     if pair >= o.pairs {
                         break;
                     }
-                    let opening = book_opening(pair + o.seed as usize);
+                    let n = pair + o.seed as usize;
+                    let opening = match &o.book {
+                        Some(book) => book[n % book.len()],
+                        None => book_opening(n),
+                    };
                     let mut results = [0.0; 2];
                     for (r, a_white) in results.iter_mut().zip([true, false]) {
                         sa.clear();
@@ -560,6 +578,21 @@ mod tests {
 #[cfg(test)]
 mod book_tests {
     use super::*;
+
+    /// Every line of every book is legal, and no two lead to the same position: with fixed
+    /// nodes that would be the same game twice.
+    #[test]
+    fn books_hold_different_legal_openings() {
+        for (name, least) in [("level", 2000), ("fair", 1000), ("natural", 800), ("chess960", 960)]
+        {
+            let path = format!("{}/books/{name}.txt", env!("CARGO_MANIFEST_DIR"));
+            let book = load_book(&path).unwrap();
+            let different: std::collections::HashSet<u64> = book.iter().map(|b| b.hash).collect();
+            assert!(book.len() >= least, "{name}: {}", book.len());
+            assert_eq!(different.len(), book.len(), "{name}");
+            assert!(book.iter().all(|b| !b.legal_moves().is_empty()), "{name}");
+        }
+    }
 
     #[test]
     fn every_book_line_is_legal() {

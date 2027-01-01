@@ -4,6 +4,20 @@ What changed in the engine, newest first. Elo is from matches at 60 s + 0.6 s ag
 
 ## After 2.0.0
 
+### 2027-01-02
+
+A search for faults, with odd input, tiny clocks and broken programs on purpose. Same benchmark (228,498).
+
+- **Fair openings only.** 80% of the openings in `books/varied.txt`, which most of our tests used, had one side more than half a pawn better. The book is gone. Matches now play `books/level.txt`: 2,685 openings that v5 and Stockfish 19 both call level. `tools/fair_book.py` makes, checks and cleans books. 92 lopsided lines were taken out of `books/natural.txt`.
+- **A clock that cannot be read no longer means thinking forever.** `go wtime 220.5` did: fractions and huge numbers are now understood, and `movestogo 0` counts as not given.
+- **No move without a look.** With next to no time left the engine could answer with the first legal move in the list. The first step of the search is now always finished; it takes about a millisecond.
+- **A forced move is played almost at once** when there is a clock, and the time is kept for other moves.
+- **Repetition as the rules have it.** A position seen once earlier in the game counted as a draw in the search; before the root it now takes two visits. +5.3 ± 9.8 Elo over 1,968 games at 10,000 positions a move: no measurable change.
+- Changing an option such as `MultiPV` or `Move Overhead` no longer empties the hash table, a new hash table no longer needs room beside the old one, unreadable text no longer ends the program, and the speed shown after pondering is right.
+- `versus`: a program that crashes, plays an illegal move or gives no answer loses that game and is started again; before, the whole match and its results were lost. The faults are counted at the end.
+- `match` takes `--book` and refuses to play the same opening twice at fixed nodes.
+- New tests: every book is legal and without repeats, and a network's quick updates equal a fresh start (`NET=file cargo test --release --test real_net` checks any network; v5 passes).
+
 ### 2026-12-31
 
 - `stardust bench` now uses the evaluator chosen with `--net classic` or `--net FILE`. Without the option it still uses the built-in network.

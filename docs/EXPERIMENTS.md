@@ -4,6 +4,30 @@ Every network shape and training idea we have tried, what came out, and why we t
 
 **How to read it.** "Error" is the held-out loss on game positions no network trained on; lower is better. Errors are only comparable within one table, because the test positions differ. Margins are 95%. Games at a fixed number of positions a move ignore speed, so a slow network does better in them than on a clock. A shape marked *paused* lost under the conditions given; it was not trained long enough to say what it could become.
 
+
+## Faults and speed, 2 January 2027
+
+**How unfair were our openings?** v5's score after 100,000 positions, for every opening:
+
+| Book | Openings | Average distance from level | Over 50 | Over 100 | Over 200 |
+|---|---:|---:|---:|---:|---:|
+| `varied.txt` (retired) | 1,000 | 75 centipawns | 80% | 16% | 1% |
+| `natural.txt`, before cleaning | 1,000 | 16 | 4% | 0% | 0% |
+| `openings.txt` (the Arena) | 50 | 11 | 0% | 0% | 0% |
+
+Every opening was played with both colours, so earlier results lean to neither engine; but pairs that one colour won twice said nothing. One judge is not enough: of 4,000 openings that v5 called level to within 40 centipawns, Stockfish 19 put 14% more than 75 away. `books/level.txt` holds the 2,685 on which both agree.
+
+**Speed ideas that change no move, v5's network, least processor time of several runs on an M2.** None is adopted.
+
+| Idea | Middlegame | Endgame |
+|---|---:|---:|
+| Four times more remembered scores (16 MB a thread) | +1.1% | |
+| Eight times more | +1.7% | |
+| Update the first layer straight to the position wanted, leaving out those in between | −31% | |
+| The same, but always through the parent position | −1.9% | −2.0% |
+
+Leaving out the parent is slow because all its other moves then start from far away. 36% of v5's time goes into these updates: about 17 rows a side for a move, and full rebuilds are only 6% of the rows.
+
 ## v5 while it trains (28 December 2026)
 
 Every match with its depth and speed, every rating, all games and the training curve are in [records/v5](records/v5).
