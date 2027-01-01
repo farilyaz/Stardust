@@ -77,3 +77,13 @@ Helper scripts for training, matches and checks. Run them from the repository ro
   `python3 tools/net_cost.py NODES FENS ENGINE[,ENGINE] NAME=FILE [NAME=FILE ...]`
 - [`speed-cpu.py`](speed-cpu.py): positions searched per second of processor time against Stockfish, one thread each, first alone and then with a copy on every core. It reads its positions from `tools/visited-sample.txt`, which is not in the repository, and uses `/proc`, so it runs on Linux.
   `python3 tools/speed-cpu.py ENGINE STOCKFISH NET.nnue...`
+
+## Attacks on the engine
+
+`checks/` tries to break the program; run them all before a release. They found most of the faults mended on 2 January 2027. Each prints only what is wrong. Two need another engine as referee (`REFEREE=stockfish`).
+
+- `python3 tools/checks/fuzz.py ENGINE`: odd input, tiny clocks, `stop` and new options in the middle of a search.
+- `python3 tools/checks/truth.py ENGINE NET 9 1`: are the lines it prints legal, and the mates it announces real? Chess960 included.
+- `python3 tools/checks/tables.py ENGINE NET SYZYGY_FOLDER`: no answer before `stop` or `ponderhit`; won endings are won in every mode.
+- `python3 tools/checks/perft.py ENGINE 60 1`: the same legal moves as the referee in random positions, for 60 seconds.
+- `python3 tools/checks/pgn.py GAMES.pgn`: is every saved move legal, and does each result fit the last position?

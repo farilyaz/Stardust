@@ -28,6 +28,20 @@ Every opening was played with both colours, so earlier results lean to neither e
 
 Leaving out the parent is slow because all its other moves then start from far away. 36% of v5's time goes into these updates: about 17 rows a side for a move, and full rebuilds are only 6% of the rows.
 
+**Attacks that found nothing.** 248,654 random positions from ordinary and Chess960 games: the same legal moves and the same counts as Stockfish, 368 million moves in all. 3,620 printed lines of v5 with 1 and 3 threads: every move legal, every announced mate real. 8,850 moves of 64 saved games: all legal, all results right.
+
+## Do the old search settings suit v5? (2 January 2027)
+
+The 41 numbers in `nets/stardust.prune` bend the hand-written pruning rules. They were learned in December with version 3's network, and nobody had checked them with v5. v5 with them against v5 with the plain rules, 10,000 positions a move, `books/level.txt`:
+
+| Games | Score for the 41 settings | Elo |
+|---:|---|---:|
+| 358 (still running) | +133 =184 −41 | +91 ± 24 |
+
+They carry over well and stay. They are also worth a lot, so measuring them again for v5 is worthwhile; that is running.
+
+**The nudging had a fault of its own.** After 4,000 games the largest effect among 18 dials was 1.3 standard errors, which chance alone gives. The script still moved seven dials, as anything beyond one error counted, and kept the new set although it scored −8.7 ± 20. Now a dial moves only beyond 2.5 errors, and the new set stays only if it scores better. The 4,000 games are kept: held still, the rounds add up.
+
 ## v5 while it trains (28 December 2026)
 
 Every match with its depth and speed, every rating, all games and the training curve are in [records/v5](records/v5).
