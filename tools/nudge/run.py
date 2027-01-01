@@ -12,7 +12,11 @@ Everything is in this folder; run it again to go on where it stopped. A file STO
 import json, math, os, random, re, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-NODES, STAGE, CHUNK, CHECK, LAST = 20000, 300, 10, 150, 12
+# One core at home by default; more on a rented machine, for example
+# THREADS=32 STAGE=1000 CHUNK=250 CHECK=500 LAST=6 PROOF=1000
+env = lambda name, default: int(os.environ.get(name, default))
+NODES, STAGE, CHUNK = env("NODES", 20000), env("STAGE", 300), env("CHUNK", 10)
+CHECK, LAST, THREADS, PROOF = env("CHECK", 150), env("LAST", 12), env("THREADS", 1), env("PROOF", 0)
 RULES = ["far above, 1-3 plies", "far above, 4+ plies", "far below", "passing, how much",
          "passing almost held", "capture clears by far", "shallow old result", "nothing happened",
          "move count, 1-3 plies", "move count, 4+ plies", "hopeless, 1-3 plies", "hopeless, 4+ plies",
@@ -85,14 +89,14 @@ def engine(name, dials):
     return at(name)
 
 
-def check(s, new, net):
-    a, b = engine("new.sh", new), engine("old.sh", s["middle"])
+def match(new, old, net, pairs, book, seed, log):
+    a, b = engine("new.sh", new), engine("old.sh", old)
     o = f"EvalFile={net},Hash=32"
     r = subprocess.run(["nice", at("engine"), "versus", "--a", a, "--b", b, "--a-options", o, "--b-options", o,
-                        "--nodes", str(NODES), "--pairs", str(CHECK), "--threads", "1", "--elo0", "-400",
-                        "--elo1", "-399.9", "--book", at("varied.txt"), "--seed", str(5000 + 400 * s["stage"])],
+                        "--nodes", str(NODES), "--pairs", str(pairs), "--threads", str(THREADS), "--elo0", "-400",
+                        "--elo1", "-399.9", "--book", at(book), "--seed", str(seed)],
                        capture_output=True, text=True)
-    open(at(f"check{s['stage']}.txt"), "w").write(r.stdout + r.stderr[-400:])
+    open(at(log), "w").write(r.stdout + r.stderr[-400:])
     w = re.search(r"wins (\d+) draws (\d+) losses (\d+)", r.stdout)
     e = re.search(r"elo (-?[\d.]+) \+/- ([\d.]+)", r.stdout)
     return f"+{w[1]} ={w[2]} -{w[3]}", float(e[1]), float(e[2])
@@ -106,7 +110,8 @@ def main(net):
             if os.path.exists(at("STOP")):
                 return
             subprocess.run(["nice", at("engine"), "nudge-rules", "--net", net, "--book", at("varied.txt"),
-                            "--nodes", str(NODES), "--threads", "1", "--games", str(10 * CHUNK),
+                            "--nodes", str(NODES), "--threads", str(THREADS),
+                            "--games", str(10 * min(CHUNK, STAGE - done)),
                             "--seed", str(s["stage"] * 10000 + done), "--dials", " ".join(map(str, s["middle"])),
                             "--out", out], check=True)
             open(at("REPORT.txt"), "w").write(report(s))
@@ -115,7 +120,8 @@ def main(net):
             return
         if new != s["middle"]:
             open(at(f"report{s['stage']}.txt"), "w").write(report(s))
-            score, elo, err = check(s, new, net)
+            score, elo, err = match(new, s["middle"], net, CHECK, "varied.txt", 5000 + 400 * s["stage"],
+                                    f"check{s['stage']}.txt")
             kept = elo > -10
             s["history"].append(dict(stage=s["stage"], old=s["middle"], new=new, score=score, elo=elo, err=err, kept=kept))
             if kept:
@@ -123,6 +129,11 @@ def main(net):
         s["stage"] += 1
         save(s)
         open(at("REPORT.txt"), "w").write(report(s))
+
+    if PROOF and "proof" not in s and any(s["middle"]):
+        # The pass mark: the final dials against the untouched search, on openings nothing was tuned on.
+        s["proof"] = match(s["middle"], [0.0] * len(RULES), net, PROOF, "fresh.txt", 1, "proof.txt")
+        save(s)
 
 
 def test():
