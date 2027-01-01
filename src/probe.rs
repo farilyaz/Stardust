@@ -18,6 +18,7 @@ pub fn run(
 ) -> Result<(), String> {
     let book = crate::selfplay::load_book("books/natural.txt")?;
     let mut file = std::io::BufWriter::new(std::fs::File::create(out).map_err(|e| e.to_string())?);
+    let mut wide = std::io::BufWriter::new(std::fs::File::create(format!("{out}.wide")).map_err(|e| e.to_string())?);
     let mut player = Searcher::new(16, net.clone());
     let mut judge = Searcher::new(4, net.clone());
     let nodes = |n| Limits { nodes: Some(n), ..Default::default() };
@@ -60,6 +61,7 @@ pub fn run(
                 continue;
             }
             let quiet = m.board.kind_at(end.best.to()).is_none();
+            WIDE.with(|w| wide.write_all(&w.borrow()).unwrap());
             NOTE.with(|n| {
                 let (b, f) = &*n.borrow();
                 let head = [
@@ -360,6 +362,77 @@ pub fn harvest(net: Evaluator, roots: usize) -> Result<(), String> {
     for (n, c) in ["depth 2-3", "depth 4-5", "depth 6-7", "depth 8+"].iter().zip(c) {
         println!("{n}: {:.2}% of evaluated nodes ({:.0} a second); confirmed by a 20,000-position search {:.1}% of {}; the network disagrees with {} of them, and is then wrong {:.1}%",
             100.0 * c[0] as f64 / total, c[0] as f64 / total * seen as f64 / time, 100.0 * c[2] as f64 / c[1].max(1) as f64, c[1], c[3], 100.0 * c[4] as f64 / c[3].max(1) as f64);
+    }
+    Ok(())
+}
+
+/// How often each rule that skips work is wrong, judged by a full search of a sample.
+pub fn risks(net: Evaluator, roots: usize, budget: u64, rate: u64) -> Result<(), String> {
+    let book = crate::selfplay::load_book("books/natural.txt")?;
+    let mut s = Searcher::new(64, net);
+    let nodes = |n| Limits { nodes: Some(n), ..Default::default() };
+    println!("rule,depth,doubt,wrong,r,improving,index,gap,root");
+    for i in 0..roots {
+        s.clear();
+        s.keep = 0;
+        s.risk = 0;
+        let mut b = book[(i * 53 + 11) % book.len()];
+        for _ in 0..4 + (i * 29) % 60 {
+            if b.legal_moves().len() < 2 {
+                break;
+            }
+            let m = s.search(&b, &[], nodes(2000), |_| {}).best;
+            b.make_move(m);
+        }
+        s.clear();
+        s.risk = rate;
+        s.search(&b, &[], nodes(budget), |_| {});
+        for r in std::mem::take(&mut s.risks) {
+            println!("{},{i}", r.map(|x| x.to_string()).join(","));
+        }
+    }
+    Ok(())
+}
+
+/// Every position of the games in a PGN with starting positions, one line each.
+pub fn games(path: &str) -> Result<(), String> {
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let (mut white, mut black, mut result, mut fen) =
+        (String::new(), String::new(), String::new(), String::new());
+    let mut game = 0;
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix('[') {
+            let v = rest.split('"').nth(1).unwrap_or("").to_string();
+            match rest.split(' ').next() {
+                Some("White") => white = v,
+                Some("Black") => black = v,
+                Some("Result") => result = v,
+                Some("FEN") => fen = v,
+                _ => {}
+            }
+            continue;
+        }
+        if line.trim().is_empty() {
+            continue;
+        }
+        game += 1;
+        let mut b = crate::board::Board::from_fen(&fen)?;
+        let short = |n: &str| n.split(' ').next().unwrap_or("").to_string();
+        let mut words = line.split_whitespace().peekable();
+        while let Some(w) = words.next() {
+            if w.ends_with('.') || w.starts_with('{') || w.contains("1-0") || w.contains("0-1") || w.contains("1/2") || w == "*" {
+                continue;
+            }
+            let clean = |x: &str| x.trim_end_matches(['+', '#']).to_string();
+            let Some(&m) = b.legal_moves().iter().find(|&&m| clean(&crate::game::san(&b, m)) == clean(w)) else {
+                eprintln!("game {game}: {w} not found");
+                break;
+            };
+            let score = words.peek().filter(|x| x.starts_with('{')).map_or("", |x| x.trim_matches(['{', '}']));
+            println!("{game}\t{}\t{}\t{result}\t{}\t{score}\t{w}", short(&white), short(&black), b.fen());
+            b.make_move(m);
+        }
+        println!("{game}\t{}\t{}\t{result}\t{}\t\tend", short(&white), short(&black), b.fen());
     }
     Ok(())
 }

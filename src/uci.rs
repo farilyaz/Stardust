@@ -286,6 +286,8 @@ impl Uci {
         };
         limits.depth = get("depth").map(|d| d.min(100) as i32);
         limits.nodes = get("nodes");
+        let times = std::env::var("NX").ok().and_then(|v| v.parse::<f64>().ok()).unwrap_or(1.0);
+        limits.nodes = limits.nodes.map(|n| (n as f64 * times) as u64);
         limits.mate = get("mate").filter(|&n| n > 0).map(|n| n.min(500) as i32);
         limits.searchmoves = search_moves(&self.board, words);
         let infinite = words.contains(&"infinite");

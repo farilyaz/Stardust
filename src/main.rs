@@ -286,6 +286,13 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             o.get("games", 100)?,
             o.get("skip", 0)?,
         ),
+        "risks" => stardust::probe::risks(
+            o.evaluator("net")?,
+            o.get("roots", 20)?,
+            o.get("nodes", 300_000)?,
+            o.get("rate", 64)?,
+        ),
+        "games" => stardust::probe::games(&o.text("pgn", "")),
         "harvest" => stardust::probe::harvest(o.evaluator("net")?, o.get("roots", 40)?),
         "probe-moves" => stardust::probe::moves(
             o.evaluator("net")?,

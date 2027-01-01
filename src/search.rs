@@ -100,6 +100,13 @@ pub struct Searcher {
     pub keep: usize,
     pub met: Vec<Met>,
     pub met_seen: u64,
+    /// Check one cut in this many (0: none), and what the checks found.
+    pub risk: u64,
+    pub risks: Vec<[i32; 8]>,
+    bare: usize,
+    /// Trial rules of 1 January 2027, one bit each: count, far-above-beta, late reductions.
+    pub trial: u32,
+    checking: bool,
     met_at: (i32, i32),
     /// The family look: from this depth on, how much it orders, how much it reduces.
     pub family: [i32; 3],
@@ -191,6 +198,11 @@ impl Searcher {
             keep: 0,
             met: Vec::new(),
             met_seen: 0,
+            risk: 0,
+            risks: vec![],
+            bare: usize::MAX,
+            trial: std::env::var("PR").ok().and_then(|v| v.parse().ok()).unwrap_or(0),
+            checking: false,
             met_at: (0, 0),
             family: ["FAM", "FAMW", "FAMR"]
                 .map(|k| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(0)),
@@ -745,6 +757,40 @@ impl Searcher {
         QuietTables { plain: &self.history[board.stm.idx()], follow: [follow(1), follow(2)] }
     }
 
+    fn sampled(&self) -> bool {
+        self.risk > 0
+            && !self.checking
+            && (self.nodes.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 20) % self.risk == 0
+    }
+
+    /// Searches what a rule was about to cut, outside the budget.
+    fn check_node(&mut self, b: &Board, w: (i32, i32), d: i32, ply: usize, cut: bool) -> i32 {
+        let nodes = std::mem::replace(&mut self.nodes, 0);
+        self.checking = true;
+        self.bare = ply;
+        let s = self.negamax(b, w.0, w.1, d, ply, cut);
+        self.bare = usize::MAX;
+        self.checking = false;
+        self.nodes = nodes;
+        s
+    }
+
+    fn check_move(&mut self, b: &Board, m: Move, alpha: i32, d: i32, ply: usize, cut: bool) -> i32 {
+        let mut next = *b;
+        next.make_move(m);
+        let saved = self.places[ply];
+        self.places[ply] = Self::place(b, m);
+        self.enter(&next, ply);
+        let nodes = std::mem::replace(&mut self.nodes, 0);
+        self.checking = true;
+        let s = -self.negamax(&next, -alpha - 1, -alpha, d - 1, ply + 1, !cut);
+        self.checking = false;
+        self.nodes = nodes;
+        self.keys.pop();
+        self.places[ply] = saved;
+        s
+    }
+
     fn negamax(
         &mut self,
         board: &Board,
@@ -756,6 +802,10 @@ impl Searcher {
     ) -> i32 {
         self.pv[ply].clear();
         self.met_at = (depth, beta);
+        let bare = self.bare == ply;
+        if bare {
+            self.bare = usize::MAX;
+        }
         let in_check = board.in_check();
         let careful = self.careful;
         if in_check && careful {
@@ -842,7 +892,7 @@ impl Searcher {
         let improving = !in_check && ply >= 2 && eval.score > self.evals[ply - 2];
         // Hindsight: the parent reduced this node, and the static scores now say
         // whether that move turned out better or worse for it than expected.
-        let reduced = self.reductions[ply];
+        let reduced = if bare { 0 } else { self.reductions[ply] };
         if reduced > 0 && !in_check && self.evals[ply - 1] != -INF {
             let delta = eval.score + self.evals[ply - 1];
             if reduced >= 2 && delta < 0 {
@@ -853,6 +903,7 @@ impl Searcher {
         }
         // Nothing has happened for a while: this line needs less attention.
         if !careful
+            && !bare
             && !pv_node
             && !in_check
             && excluded.is_none()
@@ -881,6 +932,7 @@ impl Searcher {
         // Expected to fail high, and what is stored comes from a much shallower search: one ply
         // less now. The result is stored, so a later visit starts from something better.
         if !careful
+            && !bare
             && cut_node
             && depth >= 8
             && excluded.is_none()
@@ -890,10 +942,16 @@ impl Searcher {
         }
         // The shallow rules' margins, cut to 0.6 of what they were.
         let bold = |margin: i32| if careful { margin } else { (margin as f32 * 0.6) as i32 };
-        if !pv_node && !in_check && !is_mate(beta) && excluded.is_none() {
+        if !bare && !pv_node && !in_check && !is_mate(beta) && excluded.is_none() {
             // Margins widen with uncertainty: prune only when the score is trustworthy.
-            let margin = bold(self.pruning.winning(depth - improving as i32, eval.uncertainty));
+            let floor = if self.trial & 2 != 0 { 110 } else { 0 };
+            let doubt = eval.uncertainty.max(floor);
+            let margin = bold(self.pruning.winning(depth - improving as i32, doubt));
             if self.pruning.reaches(depth, 0) && eval.score - margin >= beta {
+                if self.sampled() {
+                    let s = self.check_node(board, (alpha, beta), depth, ply, cut_node);
+                    self.risks.push([0, depth, eval.uncertainty, (s < beta) as i32, 0, improving as i32, 0, eval.score - beta]);
+                }
                 return eval.score;
             }
             if self.pruning.reaches(depth, 1)
@@ -901,6 +959,10 @@ impl Searcher {
             {
                 let s = self.quiesce(board, alpha, beta, ply);
                 if s <= alpha {
+                    if self.sampled() {
+                        let s = self.check_node(board, (alpha, beta), depth, ply, cut_node);
+                        self.risks.push([1, depth, eval.uncertainty, (s > alpha) as i32, 0, improving as i32, 0, alpha - eval.score]);
+                    }
                     return s;
                 }
             }
@@ -926,6 +988,10 @@ impl Searcher {
                     return 0;
                 }
                 if s >= beta {
+                    if self.sampled() {
+                        let t = self.check_node(board, (alpha, beta), depth, ply, cut_node);
+                        self.risks.push([2, depth, eval.uncertainty, (t < beta) as i32, r, improving as i32, 0, eval.score - beta]);
+                    }
                     return if is_mate(s) { beta } else { s };
                 }
                 // Passing almost held beta, so a real move probably does: one ply less.
@@ -1033,6 +1099,8 @@ impl Searcher {
                 continue;
             }
             let quiet = m.is_quiet();
+            // Near the limit one good quiet move is enough to change the result: try them all.
+            let count = if self.trial & 1 != 0 && eval.score + 5 >= alpha { 5 } else { count };
             let mut history = None;
             if ply > 0
                 && best > -MATE_BOUND
@@ -1049,6 +1117,11 @@ impl Searcher {
                             && eval.score + bold(self.pruning.futility(depth, eval.uncertainty))
                                 <= alpha)
                 {
+                    if !pv_node && self.sampled() {
+                        let fut = eval.score + bold(self.pruning.futility(depth, eval.uncertainty)) <= alpha;
+                        let s = self.check_move(board, m, alpha, depth, ply, cut_node);
+                        self.risks.push([if fut { 4 } else { 3 }, depth, eval.uncertainty, (s > alpha) as i32, 0, improving as i32, index as i32, alpha - eval.score]);
+                    }
                     // Neither reason goes away, so every quiet move left goes at once,
                     // except those that give check.
                     skipped = true;
@@ -1060,6 +1133,10 @@ impl Searcher {
                 if quiet && holds && self.pruning.reaches(depth, 3) {
                     let h = self.quiet_history(board, m, ply);
                     if h < self.pruning.history(depth) {
+                        if !pv_node && self.sampled() {
+                            let s = self.check_move(board, m, alpha, depth, ply, cut_node);
+                            self.risks.push([5, depth, eval.uncertainty, (s > alpha) as i32, 0, improving as i32, index as i32, alpha - eval.score]);
+                        }
                         skipped = true;
                         continue;
                     }
@@ -1067,6 +1144,10 @@ impl Searcher {
                 }
                 let limit = self.pruning.exchange(depth, quiet);
                 if depth <= 6 && !board.see_ge(m, limit) {
+                    if !pv_node && self.sampled() {
+                        let s = self.check_move(board, m, alpha, depth, ply, cut_node);
+                        self.risks.push([6, depth, eval.uncertainty, (s > alpha) as i32, 0, improving as i32, index as i32, alpha - eval.score]);
+                    }
                     continue;
                 }
             }
@@ -1144,11 +1225,22 @@ impl Searcher {
                         let z = moves.iter().position(|&x| x == m).map_or(0, |i| f[i]);
                         r -= (z / self.family[2]).clamp(-1, 1);
                     }
+                    if self.trial & 4 != 0 && quiet && depth >= 7 && index >= 7 {
+                        r += 1;
+                    }
                     r = r.clamp(0, (new_depth - 1).max(0));
                 }
                 self.reductions[ply + 1] = r.max(0);
                 s = -self.negamax(&next, -alpha - 1, -alpha, new_depth - r, ply + 1, true);
                 self.reductions[ply + 1] = 0;
+                if s <= alpha && r > 0 && !pv_node && !self.aborted && self.sampled() {
+                    let nodes = std::mem::replace(&mut self.nodes, 0);
+                    self.checking = true;
+                    let t = -self.negamax(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
+                    self.checking = false;
+                    self.nodes = nodes;
+                    self.risks.push([7, depth, eval.uncertainty, (t > alpha) as i32, r, improving as i32, index as i32, alpha - eval.score]);
+                }
                 if s > alpha && r > 0 {
                     s = -self.negamax(&next, -alpha - 1, -alpha, new_depth, ply + 1, !cut_node);
                 }

@@ -10,3 +10,10 @@ Experimental code; it is not meant to be merged.
 - `FAM=8 FAMW=40 FAMR=0 stardust depths --net N --depth 15 --n 60`: evaluating every reply at deep nodes
 
 Run the scripts in the folder with the data.
+
+Evening of 1 January 2027, results under "Headroom, second part":
+
+- `stardust risks --net N --roots 60 --nodes 600000 --rate 48 > risks.csv`, then `rule_errors.py`: how often each pruning rule is wrong
+- `stardust games --pgn FILE`: every position of recorded games; `surprises.py`, `seven_pieces.py` (asks the public tablebase) and `seven_pieces_result.py`
+- `stardust probe ... --out w0.bin` and `w1.bin`, then `router.py` and `what_it_knows.py`
+- `PR=1|2|4` tries a pruning change, `NX=2.6` multiplies the positions a move
