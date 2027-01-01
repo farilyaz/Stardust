@@ -42,6 +42,12 @@ They carry over well and stay. They are also worth a lot, so measuring them agai
 
 **The nudging had a fault of its own.** After 4,000 games the largest effect among 18 dials was 1.3 standard errors, which chance alone gives. The script still moved seven dials, as anything beyond one error counted, and kept the new set although it scored −8.7 ± 20. Now a dial moves only beyond 2.5 errors, and the new set stays only if it scores better. The 4,000 games are kept: held still, the rounds add up.
 
+## Is v5's file what was trained? (2 January 2027)
+
+Saving faults once cost the compact networks 40.7 ± 19.5 Elo and version 3 22.4 ± 10.1, so v5's file was compared with its training state, number by number (`tools/checks/state.py`). All 154,939,104 numbers are equal after the intended rounding. There is no such fault in v5.
+
+One thing stands out: **5.9% of the second layer's weights sit at their limit**, ±1.98, which is all a byte in steps of 1/64 can hold. Training wanted them larger. Whether a wider range helps (coarser steps, or a scale for each neuron) is open, and cheap to try in a small training.
+
 ## v5 while it trains (28 December 2026)
 
 Every match with its depth and speed, every rating, all games and the training curve are in [records/v5](records/v5).

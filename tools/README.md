@@ -87,3 +87,4 @@ Helper scripts for training, matches and checks. Run them from the repository ro
 - `python3 tools/checks/tables.py ENGINE NET SYZYGY_FOLDER`: no answer before `stop` or `ponderhit`; won endings are won in every mode.
 - `python3 tools/checks/perft.py ENGINE 60 1`: the same legal moves as the referee in random positions, for 60 seconds.
 - `python3 tools/checks/pgn.py GAMES.pgn`: is every saved move legal, and does each result fit the last position?
+- `python3 tools/checks/state.py STATE.pt NET.nnue`: is every number in a network's file the one in its training state?
