@@ -50,7 +50,12 @@
     <div id="evalBar" class="evalBar" role="img" aria-label="Evaluation"><div id="evalFill" class="evalFill"></div><span id="evalText" class="evalText"></span></div>
     <section>
       <div class="player" id="topPlayer"></div>
-      <div id="board" class="board" aria-label="Chess board"><svg id="marks" viewBox="0 0 8 8" aria-hidden="true"></svg><svg id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg><div id="badges"></div></div>
+      <div id="board" class="board">
+        <div id="grid" role="grid" aria-label="Chess board"></div>
+        <svg id="marks" viewBox="0 0 8 8" aria-hidden="true"></svg><svg id="arrows" viewBox="0 0 8 8" aria-hidden="true"></svg><div id="badges"></div>
+      </div>
+      <span id="keys" hidden>Use arrows to explore. Enter or Space to pick up or move a piece. Escape to cancel.</span>
+      <span id="position" class="unseen" role="status" aria-atomic="true"></span>
       <div class="player" id="bottomPlayer"></div>
     </section>
     <aside>
