@@ -1,6 +1,6 @@
 [package]
 name = "stardust"
-version = "2.0.0"
+version = "3.0.0"
 edition = "2021"
 description = "A chess engine built from first principles"
 repository = "https://github.com/farilyaz/Stardust"
@@ -18,6 +18,13 @@ cc = { version = "1", optional = true }
 lto = "fat"
 codegen-units = 1
 panic = "abort"
+
+# For trying changes: builds in a few seconds. Measure strength with release builds only.
+[profile.quick]
+inherits = "release"
+lto = false
+codegen-units = 16
+incremental = true
 
 [profile.dev]
 opt-level = 2

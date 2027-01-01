@@ -68,19 +68,6 @@ const fn four(v: [u32; 4]) -> [Rgb; 4] {
 }
 
 pub const THEMES: [Theme; 17] = [
-    Theme {
-        name: "slate",
-        squares: [rgb(0xe9ecef), rgb(0x8b93a3)],
-        low: [rgb(0xe9ecef), rgb(0x8b93a3)],
-        sides: [
-            four([0x1f2433, 0x9aa7ba, 0xd3dbe6, 0xffffff]),
-            four([0x0c0f18, 0x2b3242, 0x4a5467, 0x8d9ab0]),
-        ],
-        hot: rgb(0xe8c468),
-        ground: Ground::Flat,
-        fleck: rgb(0xffffff),
-        frame: None,
-    },
     // Only the light squares are painted. Each side is the other's negative, so that both show
     // on paint and on any terminal's own ground.
     Theme {
@@ -92,6 +79,19 @@ pub const THEMES: [Theme; 17] = [
             four([0xffffff, 0x000000, 0x000000, 0x000000]),
         ],
         hot: rgb(0xffc400),
+        ground: Ground::Flat,
+        fleck: rgb(0xffffff),
+        frame: None,
+    },
+    Theme {
+        name: "slate",
+        squares: [rgb(0xe9ecef), rgb(0x8b93a3)],
+        low: [rgb(0xe9ecef), rgb(0x8b93a3)],
+        sides: [
+            four([0x1f2433, 0x9aa7ba, 0xd3dbe6, 0xffffff]),
+            four([0x0c0f18, 0x2b3242, 0x4a5467, 0x8d9ab0]),
+        ],
+        hot: rgb(0xe8c468),
         ground: Ground::Flat,
         fleck: rgb(0xffffff),
         frame: None,

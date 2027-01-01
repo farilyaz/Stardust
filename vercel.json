@@ -4,7 +4,17 @@
   "installCommand": "",
   "buildCommand": "",
   "outputDirectory": "web",
-  "rewrites": [{ "source": "/about", "destination": "/about/index.html" }],
+  "rewrites": [
+    { "source": "/about", "destination": "/about/index.html" },
+    { "source": "/cli", "destination": "/cli/index.html" }
+  ],
+  "redirects": [
+    {
+      "source": "/install.sh",
+      "destination": "https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh",
+      "permanent": false
+    }
+  ],
   "headers": [
     {
       "source": "/(.*)",

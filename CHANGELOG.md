@@ -6,6 +6,15 @@ What changed in the engine, newest first. Elo is from matches at 60 s + 0.6 s ag
 
 ### 2027-01-02
 
+**Stardust in the terminal.** Typing `stardust` now opens a board; a chess program that starts it gets UCI as before. Same benchmark (228,498). The version is now 3.0.0, after the network a plain build has inside.
+
+- **A board to play on**, against Stardust at eight levels or between two people: pixel-art pieces, an evaluation bar, the engine's lines, hints, clocks, game review, puzzles, famous games and 17 boards. macOS and Linux.
+- **Commands for testing:** `analyze`, `eval`, `show`, `moves`, `review`, `check`, `doctor`, `engines`, `completions`, and `versus stockfish --games 10` without the long options. `stardust help` lists them; `--json` is there for programs. The old options still work.
+- **Mistyped options are refused** in these commands instead of silently ignored.
+- **`cargo build --profile quick`** rebuilds in seconds after a change. Use release builds to measure.
+- **The install script works again.** It looked at GitHub's latest release, which became `starbreaker-5.0`, and stopped; now it takes the newest `v...` release.
+
+
 A search for faults, with odd input, tiny clocks and broken programs on purpose. Same benchmark (228,498).
 
 - **Fair openings only.** 80% of the openings in `books/varied.txt`, which most of our tests used, had one side more than half a pawn better. The book is gone. Matches now play `books/level.txt`: 2,685 openings that v5 and Stockfish 19 both call level. `tools/fair_book.py` makes, checks and cleans books. 92 lopsided lines were taken out of `books/natural.txt`.

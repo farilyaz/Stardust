@@ -1,12 +1,20 @@
-//! `stardust play`: a chess board in the terminal. Interface only: it knows the rules, and two
-//! people can play on it, or one can solve puzzles and watch games; the engine joins later.
+//! `stardust play`: a chess board in the terminal, to play against Stardust or each other, solve
+//! puzzles, and watch and review games.
+#[cfg(unix)]
 mod app;
+pub mod brain;
+#[cfg(unix)]
 mod canvas;
+#[cfg(unix)]
 mod png;
-mod record;
+pub mod record;
+#[cfg(unix)]
 mod sound;
+#[cfg(unix)]
 mod term;
+#[cfg(unix)]
 mod theme;
-mod train;
+pub mod train;
 
-pub use app::run;
+#[cfg(unix)]
+pub use app::{run, Setup};

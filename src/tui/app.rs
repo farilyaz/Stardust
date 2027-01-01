@@ -1,4 +1,5 @@
 //! The board, a line with the moves, and a prompt.
+use super::brain::{chance, score_text, Brain, Job, View, Word, LEVELS};
 use super::canvas::{Bit, Canvas, Look, Piece, Scene};
 use super::png;
 use super::record::{find, Record, LIBRARY};
@@ -7,7 +8,9 @@ use super::term::{Cell, Key, Pictures, Style, Term};
 use super::theme::{mix, Rgb, CLEAR, THEMES};
 use super::train::{self, Task};
 use crate::board::Board;
+use crate::eval::Evaluator;
 use crate::types::*;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 
 /// Seconds between moves when a game plays itself.
@@ -15,16 +18,19 @@ const SPEEDS: [f64; 8] = [2.5, 1.6, 1.0, 0.65, 0.4, 0.25, 0.15, 0.09];
 
 /// Each command, what it takes, and what it does, under the headings of the help page.
 type Command = (&'static str, &'static str, &'static str);
-const COMMANDS: [(&str, &[Command]); 4] = [
+const COMMANDS: [(&str, &[Command]); 5] = [
     (
         "play",
         &[
             ("new", "[5+3]", "new game, with clocks if given"),
+            ("level", "[1-8]", "how strong Stardust plays"),
+            ("side", "<white|both>", "yours; both: two people"),
             ("960", "[0-959]", "new game, shuffled pieces"),
             ("continue", "", "the game you left last time"),
             ("undo", "", "take a move back"),
             ("resign", "", "give up"),
             ("draw", "", "call it even"),
+            ("hint", "", "show a good move"),
             ("info", "", "players, opening, material"),
         ],
     ),
@@ -32,12 +38,23 @@ const COMMANDS: [(&str, &[Command]); 4] = [
         "train",
         &[
             ("puzzle", "[n]", "mate in two"),
+            ("daily", "", "today's puzzle"),
             ("guess", "<n>", "find the winner's moves"),
             ("find", "", "click the named squares, 30 s"),
-            ("hint", "", "which piece to move"),
             ("stop", "", "leave a puzzle or guess"),
             ("blind", "", "hide the pieces"),
             ("threats", "", "show pieces that can be won"),
+        ],
+    ),
+    (
+        "engine",
+        &[
+            ("analyze", "", "let it think on, with lines"),
+            ("bar", "", "who is winning: show or hide"),
+            ("review", "", "find the mistakes in a game"),
+            ("share", "", "copy your result, to post"),
+            ("demo", "", "watch it play itself"),
+            ("talk", "", "its remarks: on or off"),
         ],
     ),
     (
@@ -56,7 +73,7 @@ const COMMANDS: [(&str, &[Command]); 4] = [
     (
         "board",
         &[
-            ("theme", "[name]", "choose the colours"),
+            ("theme", "[name]", "choose the board"),
             ("pieces", "", "shaded or flat"),
             ("flip", "[auto]", "turn it; auto: each move"),
             ("mark", "<e4|e2e4>", "a square or an arrow"),
@@ -69,18 +86,38 @@ const COMMANDS: [(&str, &[Command]); 4] = [
 ];
 
 /// The keys, for the help page.
-const KEYS: [(&str, &str); 6] = [
+const KEYS: [(&str, &str); 7] = [
     ("e4 Nf3 O-O g1f3", "a move, or use the mouse"),
     ("← →", "step through the game"),
     ("space", "play it, or stop"),
     ("↑ ↓", "what you typed before"),
     ("tab", "complete, or move by arrow keys"),
+    ("ctrl-t", "next theme"),
     ("right drag", "draw an arrow"),
 ];
 
 fn every_command() -> impl Iterator<Item = &'static Command> {
     COMMANDS.iter().flat_map(|group| group.1)
 }
+
+/// What can be clicked under the prompt.
+const MENU: [&str; 8] = ["new", "level", "theme", "hint", "undo", "analyze", "puzzle", "help"];
+
+/// The engine's name here.
+const ENGINE: &str = env!("ENGINE_NAME");
+
+/// What Stardust says: when it takes a queen, sees a blunder, is mated, and wins.
+const REMARKS: [[&str; 4]; 4] = [
+    ["thanks for the queen", "i'll look after her", "was that on purpose?", "yoink"],
+    ["hm. are you sure?", "interesting. bold, even", "i saw that", "undo is free, you know"],
+    [
+        "ok. well played",
+        "i blame my training data",
+        "again. now.",
+        "my evaluation was fine until it wasn't",
+    ],
+    ["good game", "same time tomorrow?", "type review, it helps", "the knights send their regards"],
+];
 
 /// How long one board fades into the next, and how long the pieces take to arrive.
 const FADE: f64 = 0.4;
@@ -107,10 +144,13 @@ struct Layout {
     line: usize,
     /// Where the column beside the board starts, if there is room for one.
     side: Option<usize>,
+    /// Whether there is room for the bar that shows who is winning, and for the menu.
+    bar: bool,
+    menu: bool,
 }
 
 /// How wide the column beside the board is, and the gap before it.
-const SIDE: usize = 22;
+const SIDE: usize = 26;
 const GAP: usize = 4;
 
 /// Words on a line, each from its own column.
@@ -123,6 +163,12 @@ struct Page {
     chosen: Option<usize>,
     /// The first line shown.
     top: usize,
+}
+
+#[derive(Clone, Copy)]
+enum Pick {
+    Theme(usize),
+    Level(usize),
 }
 
 struct App {
@@ -152,8 +198,30 @@ struct App {
     ending: Option<f64>,
     fell: bool,
     clock: Option<([f64; 2], f64)>,
-    /// While a theme is being chosen: the one to go back to.
-    choosing: Option<usize>,
+    /// While a theme or a level is being chosen: what it was before.
+    choosing: Option<Pick>,
+    brain: Option<Brain>,
+    /// What it is thinking about: a move or not, and the position.
+    busy: Option<(bool, u64)>,
+    /// What it thinks of each position, and which ones it is done with.
+    views: HashMap<u64, View>,
+    judged: std::collections::HashSet<u64>,
+    /// The side Stardust plays in this game, and the one you chose for new games.
+    rival: Option<Color>,
+    you: Option<Color>,
+    /// Stardust plays both sides.
+    demo: bool,
+    level: usize,
+    /// Its move, and when it is played.
+    reply: Option<(u64, Move, f64)>,
+    asked: f64,
+    analyzing: bool,
+    reviewing: bool,
+    reviewed: bool,
+    bar: bool,
+    talk: bool,
+    /// How high the bar stands, from 0 for Black to 1 for White.
+    level_of_bar: f32,
     sound: Sound,
     place: Layout,
     /// Columns of the window.
@@ -197,13 +265,13 @@ fn layout(cols: usize, rows: usize, cell: Option<(f32, f32)>, pictures: bool) ->
         // The board, its letters, the moves and the prompt.
         let need = 8 * h + 3;
         (8 * w + 4 <= cols && need <= rows).then(|| {
-            let gap = (rows > need) as usize;
-            let y = (rows - need - gap).div_ceil(2);
-            let beside = h > 1 && 8 * w + 4 + GAP + SIDE <= cols;
-            let wide = 8 * w + 4 + if beside { GAP + SIDE - 2 } else { 0 };
-            let x = (cols - wide) / 2 + 2;
-            let side = beside.then_some(x + 8 * w + GAP);
-            Layout { x, y, w, h, line: y + 8 * h + 1 + gap, side }
+            let spare = rows - need;
+            let (menu, y, gap) = (spare >= 1, (spare >= 2) as usize, (spare >= 3) as usize);
+            let bar = 8 * w + 7 <= cols;
+            let x = if bar { 6 } else { 3 };
+            let side = x + 8 * w + GAP;
+            let side = (h > 1 && side + SIDE <= cols).then_some(side);
+            Layout { x, y, w, h, line: y + 8 * h + 1 + gap, side, bar, menu }
         })
     })
 }
@@ -267,6 +335,22 @@ impl App {
             fell: false,
             clock: None,
             choosing: None,
+            brain: None,
+            busy: None,
+            views: HashMap::new(),
+            judged: Default::default(),
+            rival: Some(Color::Black),
+            you: Some(Color::White),
+            demo: false,
+            level: 3,
+            reply: None,
+            asked: 0.0,
+            analyzing: false,
+            reviewing: false,
+            reviewed: false,
+            bar: true,
+            talk: true,
+            level_of_bar: 0.5,
             sound: Sound::new(),
             place: Layout::default(),
             wide: 0,
@@ -295,11 +379,14 @@ impl App {
         let text = folder().and_then(|d| std::fs::read_to_string(d.join("settings")).ok());
         for line in text.iter().flat_map(|t| t.lines()) {
             match line.split_once(' ') {
-                Some(("theme", name)) => {
+                Some(("board", name)) => {
                     self.theme = THEMES.iter().position(|t| t.name == name).unwrap_or(self.theme)
                 }
                 Some(("pieces", "flat")) => self.look = Look::Flat,
                 Some(("puzzle", n)) => self.puzzle = n.parse().unwrap_or(0),
+                Some(("level", n)) => self.level = n.parse().unwrap_or(4usize).clamp(1, 8) - 1,
+                Some(("bar", on)) => self.bar = on == "on",
+                Some(("talk", on)) => self.talk = on == "on",
                 _ => {}
             }
         }
@@ -310,7 +397,14 @@ impl App {
         std::fs::create_dir_all(&dir)?;
         let look = if self.look == Look::Flat { "flat" } else { "shaded" };
         let theme = THEMES[self.theme].name;
-        let text = format!("theme {theme}\npieces {look}\npuzzle {}\n", self.puzzle);
+        let on = |b: bool| if b { "on" } else { "off" };
+        let text = format!(
+            "board {theme}\npieces {look}\npuzzle {}\nlevel {}\nbar {}\ntalk {}\n",
+            self.puzzle,
+            self.level + 1,
+            on(self.bar),
+            on(self.talk)
+        );
         std::fs::write(dir.join("settings"), text)?;
         if self.own && !self.game.plies.is_empty() {
             std::fs::write(dir.join("last.pgn"), self.game.to_pgn())?;
@@ -427,6 +521,9 @@ impl App {
         if self.task.is_some() {
             return self.attempt(mv, glide, now);
         }
+        if self.rival == Some(self.board().stm) || self.demo {
+            return self.say("that is Stardust's move");
+        }
         self.make(mv, glide, now);
     }
 
@@ -505,6 +602,7 @@ impl App {
         }
         self.auto = false;
         self.fell = false;
+        (self.reviewed, self.reviewing) = (false, false);
         self.game.play(mv, None);
         self.game.judge();
         self.glide(self.at, mv, false, if glide { 0.14 } else { 0.0 }, now);
@@ -543,6 +641,8 @@ impl App {
         self.fell = false;
         self.flip = false;
         (self.task, self.answer, self.own) = (None, None, !auto);
+        (self.rival, self.demo, self.reply) = (None, false, None);
+        (self.analyzing, self.reviewing, self.reviewed) = (false, false, false);
         self.marks.clear();
         self.arrived = now;
         self.bits.clear();
@@ -563,11 +663,180 @@ impl App {
         if self.at == 0 {
             return;
         }
-        let at = self.at - 1;
+        // Against Stardust, back to your own move.
+        let yours = |at: usize| self.rival.is_none_or(|r| self.game.boards[at].stm != r);
+        let at = (0..self.at).rev().find(|&at| yours(at));
+        let Some(at) = at else { return };
         self.auto = false;
+        self.demo = false;
+        self.reply = None;
         self.go(at, now);
         self.game.cut(at);
         self.ending = None;
+        (self.reviewed, self.reviewing) = (false, false);
+    }
+
+    // ---- The engine
+
+    /// Seats the players of a new game: you on the side you chose, Stardust on the other.
+    fn seat(&mut self) {
+        self.rival = self.you.map(|c| !c);
+        self.name_players();
+        self.flip = self.rival == Some(Color::White);
+    }
+
+    fn name_players(&mut self) {
+        let Some(rival) = self.rival else { return };
+        let engine = format!("{ENGINE}, level {}", self.level + 1);
+        let (white, black) =
+            if rival == Color::White { (engine, "You".into()) } else { ("You".into(), engine) };
+        (self.game.white, self.game.black) = (white, black);
+    }
+
+    /// Whether Stardust has to move in the position shown.
+    fn to_reply(&self) -> bool {
+        let last = self.at == self.game.plies.len() && self.game.result.is_empty();
+        last && self.task.is_none() && (self.demo || self.rival == Some(self.board().stm))
+    }
+
+    /// Hears what the engine has found, and gives it what comes next.
+    fn think(&mut self, now: f64) {
+        let Some(brain) = self.brain.take() else { return };
+        while let Ok(word) = brain.words.try_recv() {
+            match word {
+                Word::View(hash, view) => drop(self.views.insert(hash, view)),
+                Word::Played(hash, m) => {
+                    let after = if self.demo { 0.9 } else { 0.5 };
+                    self.reply = Some((hash, m, now.max(self.asked + after)));
+                }
+                Word::Done(hash) => {
+                    self.judged.insert(hash);
+                    self.busy = self.busy.filter(|b| b.1 != hash);
+                }
+            }
+        }
+        let here = self.board().hash;
+        if let Some((hash, m, at)) = self.reply {
+            if hash != here || !self.to_reply() {
+                self.reply = None;
+            } else if now >= at && self.motion.is_none() && self.drag.is_none() {
+                self.reply = None;
+                self.remark(m);
+                self.make(m, true, now);
+            }
+        }
+        // What to think about now: the position, and whether to move in it.
+        let keys = |at: usize| self.game.boards[..at].iter().map(|b| b.hash).collect();
+        let over = |at: usize| self.game.boards[at].legal_moves().is_empty();
+        let unseen = |at: &usize| !self.judged.contains(&self.game.boards[*at].hash) && !over(*at);
+        let hidden = self.task.is_some();
+        let (at, job) = if self.reply.is_some() || (hidden && !self.reviewing) {
+            (self.at, None)
+        } else if self.to_reply() {
+            let us = self.board().stm.idx();
+            let ms = |s: f64| (s * 1000.0) as u64;
+            let clock = self.clock.map(|(time, step)| (ms(time[us]), ms(step)));
+            (self.at, Some(Job::Move { level: self.level, clock }))
+        } else if self.reviewing {
+            let next = (0..self.game.boards.len()).find(unseen);
+            (next.unwrap_or(0), next.map(|_| Job::Judge(200)))
+        } else if self.analyzing && !over(self.at) {
+            (self.at, Some(Job::Analyze))
+        } else if self.bar && unseen(&self.at) {
+            (self.at, Some(Job::Judge(500)))
+        } else {
+            (self.at, None)
+        };
+        let want = job.as_ref().map(|j| (matches!(j, Job::Move { .. }), self.game.boards[at].hash));
+        if let (Some(job), true) = (job, want != self.busy) {
+            brain.ask(&self.game.boards[at], keys(at), job);
+            self.asked = now;
+        } else if want.is_none() && self.busy.is_some() {
+            brain.rest();
+        }
+        self.busy = want;
+        self.brain = Some(brain);
+        if self.reviewing {
+            let all = self.game.boards.len();
+            let left = (0..all)
+                .filter(|at| want.is_some() && !self.judged.contains(&self.game.boards[*at].hash))
+                .count();
+            if want.is_none() {
+                (self.reviewing, self.reviewed) = (false, true);
+                self.say(self.verdict());
+            } else {
+                self.say(format!("reviewing {}/{all}", all - left));
+            }
+        }
+        let goal = self.chance_at(self.at).unwrap_or(self.level_of_bar);
+        let way = goal - self.level_of_bar;
+        self.level_of_bar = if way.abs() < 0.004 { goal } else { self.level_of_bar + way * 0.2 };
+    }
+
+    /// White's chance at a place in the game, where it is known.
+    fn chance_at(&self, at: usize) -> Option<f32> {
+        let board = &self.game.boards[at];
+        if board.legal_moves().is_empty() {
+            let lost = if board.stm == Color::White { 0.0 } else { 1.0 };
+            return Some(if board.in_check() { lost } else { 0.5 });
+        }
+        self.views.get(&board.hash).map(|v| chance(v.score))
+    }
+
+    /// How much of its chances a move gave away: 0 fine, 1 careless, 2 a mistake, 3 a blunder.
+    fn grade(&self, ply: usize) -> usize {
+        let (Some(a), Some(z)) = (self.chance_at(ply), self.chance_at(ply + 1)) else { return 0 };
+        let white = self.game.boards[ply].stm == Color::White;
+        let lost = if white { a - z } else { z - a };
+        [0.08, 0.15, 0.25].iter().filter(|&&much| lost >= much).count()
+    }
+
+    fn verdict(&self) -> String {
+        let count = |side: Color, grade: usize| {
+            let plies = 0..self.game.plies.len();
+            plies.filter(|&i| self.game.boards[i].stm == side && self.grade(i) == grade).count()
+        };
+        let text = |side: Color, name: &str| {
+            format!("{name} {} mistakes, {} blunders", count(side, 2), count(side, 3))
+        };
+        format!("{}; {}", text(Color::White, "white"), text(Color::Black, "black"))
+    }
+
+    /// The result in a few lines to post, a square for each of your moves.
+    fn result_to_share(&self) -> String {
+        let you = self.rival.map_or(Color::White, |r| !r);
+        let mine: Vec<usize> =
+            (0..self.game.plies.len()).filter(|&i| self.game.boards[i].stm == you).collect();
+        let squares: Vec<&str> =
+            mine.iter().map(|&i| ["🟩", "🟨", "🟧", "🟥"][self.grade(i)]).collect();
+        let rows: Vec<String> = squares.chunks(10).map(|row| row.concat()).collect();
+        let how = match (self.game.result.as_str(), you) {
+            ("1-0", Color::White) | ("0-1", Color::Black) => "beat",
+            ("1/2-1/2", _) => "drew with",
+            ("", _) => "am playing",
+            _ => "lost to",
+        };
+        let (name, moves) = (LEVELS[self.level].0, mine.len());
+        format!(
+            "i {how} stardust level {} ({name}) in {moves} moves, in my terminal\n{}\nstardustchess.online",
+            self.level + 1,
+            rows.join("\n")
+        )
+    }
+
+    /// Now and then, Stardust has something to say about its move `m`.
+    fn remark(&mut self, m: Move) {
+        if !self.talk || self.demo {
+            return;
+        }
+        let queen = self.board().piece_at(m.to()).is_some_and(|p| p.1 == Kind::Queen);
+        let blunder = self.at > 0 && self.grade(self.at - 1) == 3;
+        let kind = match () {
+            _ if queen && m.is_capture() => 0,
+            _ if blunder => 1,
+            _ => return,
+        };
+        self.say(REMARKS[kind][train::chance(4)]);
     }
 
     // ---- The prompt
@@ -601,7 +870,7 @@ impl App {
     fn hint(&self) -> String {
         if self.input.is_empty() {
             let new = self.game.plies.is_empty() && self.past.is_empty() && self.page.is_none();
-            return if new { "e4, or help".into() } else { String::new() };
+            return if new { "type a move like e4, or click".into() } else { String::new() };
         }
         if let Some(name) = self.input.strip_prefix("theme ").filter(|t| !t.is_empty()) {
             let full = THEMES.iter().map(|t| t.name).find(|n| n.starts_with(name));
@@ -674,6 +943,7 @@ impl App {
                     _ => return self.say("new 5+3: five minutes, three seconds a move"),
                 };
                 self.start(Record::new(Board::startpos()), false, now);
+                self.seat();
                 self.clock = clock;
             }
             "960" => {
@@ -683,6 +953,7 @@ impl App {
                 }
                 let number = number.unwrap_or_else(|| train::chance(960));
                 self.start(Record::new(train::start_position(number)), false, now);
+                self.seat();
                 self.say(format!("position {number}"));
             }
             "continue" => {
@@ -691,6 +962,15 @@ impl App {
                     Some(g) => {
                         self.start(g, false, now);
                         self.at = self.game.plies.len();
+                        // Against Stardust it goes on against Stardust.
+                        for (name, side) in [(0, Color::White), (1, Color::Black)] {
+                            let name = [&self.game.white, &self.game.black][name];
+                            if let Some((_, level)) = name.rsplit_once(", level ") {
+                                self.level = level.parse().unwrap_or(4usize).clamp(1, 8) - 1;
+                                self.rival = Some(side);
+                                self.flip = side == Color::White;
+                            }
+                        }
                     }
                     None => self.say("no game left from last time"),
                 }
@@ -726,6 +1006,64 @@ impl App {
                 let want = Square::new(train::chance(8) as u8, train::chance(64) as u8 / 8);
                 self.task = Some(Task::Find { want, hits: 0, until: now + 30.0 });
             }
+            "level" => match rest.parse::<usize>() {
+                Ok(n) if (1..=LEVELS.len()).contains(&n) => self.set_level(n - 1),
+                _ => self.choosing = Some(Pick::Level(self.level)),
+            },
+            "side" => {
+                self.you = match rest {
+                    "white" | "w" => Some(Color::White),
+                    "black" | "b" => Some(Color::Black),
+                    "both" => None,
+                    _ => return self.say("side white, side black, or side both for two people"),
+                };
+                if self.game.plies.is_empty() {
+                    (self.game.white, self.game.black) = ("White".into(), "Black".into());
+                    self.seat();
+                } else {
+                    self.say("from the next game on: type new");
+                }
+            }
+            "daily" => {
+                let now_ = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+                let day = now_.map_or(0, |d| d.as_secs() / 86_400) as usize;
+                let (mine, number) = (self.puzzle, day % train::puzzles().len() + 1);
+                self.run("puzzle", &number.to_string(), now);
+                self.puzzle = mine;
+                self.say("today's puzzle: mate in two");
+            }
+            "analyze" => {
+                self.analyzing = !self.analyzing;
+                // Having thought about a position for a moment is not enough then.
+                self.judged.clear();
+            }
+            "bar" => self.bar = !self.bar,
+            "talk" => {
+                self.talk = !self.talk;
+                self.say(if self.talk { "ok, i'll talk" } else { "..." });
+            }
+            "review" if self.game.plies.is_empty() => self.say("play a game first, or watch one"),
+            "review" if self.task.is_some() => self.say("stop first"),
+            "review" => (self.reviewing, self.demo, self.auto) = (true, false, false),
+            "share" if !self.reviewed => self.say("review first, then share"),
+            "share" => {
+                self.copied = Some(self.result_to_share());
+                self.say("copied: paste it anywhere");
+            }
+            "demo" => {
+                self.start(Record::new(Board::startpos()), false, now);
+                (self.demo, self.own) = (true, false);
+                let name = format!("{ENGINE}, level {}", self.level + 1);
+                (self.game.white, self.game.black) = (name.clone(), name);
+            }
+            "hint" if self.task.is_none() => match self.views.get(&self.board().hash) {
+                _ if self.to_reply() => self.say("it is not your move"),
+                Some(v) if !v.best.is_none() => {
+                    let m = v.best;
+                    self.marks = vec![(m.from(), m.to())];
+                }
+                _ => self.say("thinking, ask again in a moment"),
+            },
             "hint" => {
                 let board = self.board();
                 let right = match &self.task {
@@ -735,13 +1073,14 @@ impl App {
                         moves.iter().copied().find(|&m| train::solves(board, m, *left))
                     }
                     Some(Task::Guess { .. }) => Some(self.game.plies[self.at].mv),
-                    _ => return self.say("hint works in puzzle and guess"),
+                    _ => return,
                 };
                 self.marks.extend(right.map(|m| (m.from(), m.from())));
             }
             "stop" => {
                 (self.task, self.answer) = (None, None);
-                self.auto = false;
+                (self.auto, self.demo, self.reviewing) = (false, false, false);
+                self.analyzing = false;
             }
             "threats" => self.threats = !self.threats,
             "blind" => self.blind = !self.blind,
@@ -844,7 +1183,10 @@ impl App {
                 self.copied = Some(fen);
             }
             "fen" => match Board::from_fen(rest) {
-                Ok(b) => self.start(Record::new(b), false, now),
+                Ok(b) => {
+                    self.start(Record::new(b), false, now);
+                    self.seat();
+                }
                 Err(e) => self.say(format!("not a position: {e}")),
             },
             "info" => {
@@ -867,7 +1209,7 @@ impl App {
                     self.say(format!("theme {rest}"));
                 }
                 None => {
-                    self.choosing = Some(self.theme);
+                    self.choosing = Some(Pick::Theme(self.theme));
                     if !rest.is_empty() {
                         self.say(format!("no theme {rest}, but these"));
                     }
@@ -903,10 +1245,10 @@ impl App {
             lines
         };
         let keys = part("keys", KEYS.iter().map(|k| (k.0.to_string(), k.1)).collect());
-        let [play, train, games, board] = COMMANDS.map(|(title, list)| {
+        let [play, train, engine, games, board] = COMMANDS.map(|(title, list)| {
             part(title, list.iter().map(|c| (format!("{} {}", c.0, c.1), c.2)).collect())
         });
-        let (left, right) = ([keys, play, train].concat(), [games, board].concat());
+        let (left, right) = ([keys, play, train].concat(), [engine, games, board].concat());
         if self.wide < 2 * WIDE {
             return [left, right].concat();
         }
@@ -923,6 +1265,12 @@ impl App {
         let free = self.wide.saturating_sub(ends.max().unwrap_or(0));
         // Above the prompt, or further left when that leaves too little room.
         (self.place.x.min(free).max(1), self.place.line - self.place.y - 1)
+    }
+
+    fn set_level(&mut self, level: usize) {
+        self.level = level;
+        self.name_players();
+        self.say(format!("level {} {}", level + 1, LEVELS[level].0));
     }
 
     /// Opens the chosen game.
@@ -997,25 +1345,33 @@ impl App {
         }
         let empty = self.input.is_empty();
         if let Some(old) = self.choosing {
-            let last = THEMES.len() - 1;
-            match key {
-                Key::Up | Key::Left | Key::Wheel(-1) => self.theme = self.theme.max(1) - 1,
-                Key::Down | Key::Right | Key::Wheel(_) => self.theme = (self.theme + 1).min(last),
-                Key::Home => self.theme = 0,
-                Key::End => self.theme = last,
-                Key::Enter => self.choosing = None,
-                Key::Esc => (self.theme, self.choosing) = (old, None),
-                Key::Press(x, y) => match self.theme_at(x, y) {
-                    Some(i) => self.theme = i,
-                    None => self.choosing = None,
+            let (now_at, count) = self.choice();
+            let to = match key {
+                Key::Up | Key::Left | Key::Wheel(-1) => now_at.max(1) - 1,
+                Key::Down | Key::Right | Key::Wheel(_) => (now_at + 1).min(count - 1),
+                Key::Home => 0,
+                Key::End => count - 1,
+                Key::Press(x, y) if self.choice_at(x, y).is_some() => self.choice_at(x, y).unwrap(),
+                Key::Esc => match old {
+                    Pick::Theme(i) | Pick::Level(i) => i,
                 },
-                Key::Char(' ') | Key::Release(..) | Key::Drag(..) => {}
-                // Somebody who types goes on with the theme shown.
-                _ => {
-                    self.choosing = None;
-                    return self.key(key, now);
-                }
+                _ => now_at,
+            };
+            match old {
+                Pick::Theme(_) => self.theme = to,
+                Pick::Level(_) => self.level = to,
             }
+            match key {
+                Key::Enter | Key::Esc | Key::Char(' ') => self.choosing = None,
+                Key::Press(x, y) if self.choice_at(x, y).is_none() => self.choosing = None,
+                // Somebody who types goes on with what is shown.
+                Key::Char(_) | Key::Tab | Key::Theme => {
+                    self.choosing = None;
+                    self.key(key, now);
+                }
+                _ => {}
+            }
+            self.name_players();
             return;
         }
         if let Some(mut page) = self.page.take() {
@@ -1097,6 +1453,10 @@ impl App {
                 self.input.pop();
             }
             Key::Wipe => self.input.clear(),
+            Key::Theme => {
+                self.theme = (self.theme + 1) % THEMES.len();
+                self.say(format!("theme {}", THEMES[self.theme].name));
+            }
             Key::Enter => self.enter(now),
             Key::Tab => {
                 let names: Vec<&str> = Self::commands(&self.input).iter().map(|c| c.0).collect();
@@ -1143,6 +1503,10 @@ impl App {
                 if let Some(i) = row.filter(|&i| page.chosen.is_some() && i < page.lines.len()) {
                     self.watch(i, now);
                 }
+            }
+            Key::Press(x, y) if self.menu_at(x, y).is_some() => {
+                self.input.clear();
+                self.run(self.menu_at(x, y).unwrap(), "", now);
             }
             Key::Press(x, y) if self.task.is_none() && self.ply_at(x, y).is_some() => {
                 self.auto = false;
@@ -1205,6 +1569,7 @@ impl App {
         if self.turning && self.motion.is_none() && self.task.is_none() {
             self.flip = self.board().stm == Color::Black;
         }
+        self.think(now);
         let (n, theme) = (canvas.n as i32, &THEMES[self.wears]);
         for (piece, sq, from) in std::mem::take(&mut self.fresh) {
             let ((x, y), (fx, fy)) = (self.spot(sq), self.spot(from));
@@ -1228,7 +1593,12 @@ impl App {
                 let piece = (self.loser().unwrap(), Kind::King);
                 self.bits.extend(canvas.smash(theme, piece, (x * n, y * n), [0.0; 2], now));
             }
-            self.say(format!("{} {}", self.game.result, self.game.reason).trim());
+            let mut text = format!("{} {}", self.game.result, self.game.reason).trim().to_string();
+            if let (Some(rival), Some(loser), true) = (self.rival, self.loser(), self.talk) {
+                let kind = if rival == loser { 2 } else { 3 };
+                text += &format!(". {}", REMARKS[kind][train::chance(4)]);
+            }
+            self.say(text);
         }
         let running = self.game.result.is_empty() && !self.game.plies.is_empty();
         if let (Some((time, _)), true) = (&mut self.clock, running) {
@@ -1274,6 +1644,16 @@ impl App {
         let mut wait: f64 = 0.25;
         if self.auto {
             wait = wait.min(self.next - now);
+        }
+        if self.busy.is_some() {
+            wait = wait.min(0.08);
+        }
+        if let Some((_, _, t)) = self.reply {
+            wait = wait.min(t - now);
+        }
+        let goal = self.chance_at(self.at).unwrap_or(self.level_of_bar);
+        if self.bar && goal != self.level_of_bar {
+            wait = wait.min(0.04);
         }
         if let Some((_, t)) = self.answer {
             wait = wait.min(t - now);
@@ -1419,9 +1799,19 @@ impl App {
 
     // ---- The column beside the board
 
+    /// How many rows of the column the engine has.
+    fn engine_rows(&self) -> usize {
+        match () {
+            _ if self.task.is_some() => 0,
+            _ if self.analyzing => 4,
+            _ => self.bar as usize,
+        }
+    }
+
     /// Rows of the column for the moves: the first one, and how many.
     fn rows(&self) -> (usize, usize) {
-        (self.place.y + 3, 8 * self.place.h - 6)
+        let engine = self.engine_rows();
+        (self.place.y + 3, 8 * self.place.h - 6 - engine - (engine > 0) as usize)
     }
 
     /// The moves in the column: column, row, text, and the ply after it.
@@ -1440,8 +1830,11 @@ impl App {
         for i in 0..known {
             let (row, black) = ((i + odd) / 2, (i + odd) % 2);
             if (from..from + room).contains(&row) {
-                let san = self.game.plies[i].san.clone();
-                out.push((x + 5 + 9 * black, top + row - from, san, i + 1));
+                let mut san = self.game.plies[i].san.clone();
+                if self.reviewed {
+                    san += ["", "?!", "?", "??"][self.grade(i)];
+                }
+                out.push((x + 5 + 10 * black, top + row - from, san, i + 1));
             }
         }
         if odd == 1 && from == 0 && known > 0 {
@@ -1457,21 +1850,43 @@ impl App {
     /// The ply whose move is under a character.
     fn ply_at(&self, x: usize, y: usize) -> Option<usize> {
         let on = |w: &&(usize, usize, String, usize)| {
-            w.1 == y && (w.0..w.0 + 8).contains(&x) && w.3 != usize::MAX
+            w.1 == y && (w.0..w.0 + 9).contains(&x) && w.3 != usize::MAX
         };
         self.column().iter().find(on).map(|w| w.3)
     }
 
-    /// The themes that the column shows while one is chosen: the first, and how many.
-    fn themes(&self) -> (usize, usize) {
-        let room = (8 * self.place.h).min(THEMES.len());
-        ((self.theme + 1).saturating_sub(room / 2 + 1).min(THEMES.len() - room), room)
+    /// The line that is chosen now, and how many there are.
+    fn choice(&self) -> (usize, usize) {
+        match self.choosing {
+            Some(Pick::Level(_)) => (self.level, LEVELS.len()),
+            _ => (self.theme, THEMES.len()),
+        }
     }
 
-    fn theme_at(&self, x: usize, y: usize) -> Option<usize> {
-        let (from, room) = self.themes();
+    /// The lines that the column shows while something is chosen: the first, and how many.
+    fn choices(&self) -> (usize, usize) {
+        let (at, count) = self.choice();
+        let room = (8 * self.place.h).min(count);
+        ((at + 1).saturating_sub(room / 2 + 1).min(count - room), room)
+    }
+
+    fn choice_at(&self, x: usize, y: usize) -> Option<usize> {
+        let (from, room) = self.choices();
         let row = y.checked_sub(self.place.y).filter(|&r| r < room)?;
         self.place.side.filter(|&s| x >= s).map(|_| from + row)
+    }
+
+    /// The word of the menu under a character.
+    fn menu_at(&self, x: usize, y: usize) -> Option<&'static str> {
+        if !self.place.menu || y != self.place.line + 2 || self.page.is_some() {
+            return None;
+        }
+        let mut at = self.place.x;
+        MENU.into_iter().find(|word| {
+            let on = (at..at + word.len()).contains(&x);
+            at += word.len() + 2;
+            on
+        })
     }
 
     /// What a side has more of than the other, and by how much it leads.
@@ -1495,20 +1910,23 @@ impl App {
     /// The players, their clocks, and the moves between them.
     fn beside(&self, t: &mut Term, x: usize) {
         let p = self.place;
-        if self.choosing.is_some() {
-            let (from, room) = self.themes();
-            for (row, theme) in THEMES[from..from + room].iter().enumerate() {
-                let y = p.y + row;
-                for (i, &c) in theme.squares.iter().enumerate() {
-                    let c = Some(c).filter(|&c| c != CLEAR);
-                    for k in 0..2 {
-                        t.grid[y * t.cols + x + 2 + 2 * i + k].bg = c;
-                    }
-                }
-                let on = from + row == self.theme;
+        if let Some(pick) = self.choosing {
+            let ((from, room), (chosen, _)) = (self.choices(), self.choice());
+            for i in from..from + room {
+                let y = p.y + i - from;
+                let on = i == chosen;
                 t.put(x, y, if on { ">" } else { " " }, None, Style::Bold);
                 let style = if on { Style::Bold } else { Style::Dim };
-                t.put(x + 8, y, theme.name, None, style);
+                if let Pick::Level(_) = pick {
+                    t.put(x + 2, y, &format!("{} {}", i + 1, LEVELS[i].0), None, style);
+                    continue;
+                }
+                for (k, &c) in THEMES[i].squares.iter().enumerate() {
+                    for d in 0..2 {
+                        t.grid[y * t.cols + x + 2 + 2 * k + d].bg = Some(c).filter(|&c| c != CLEAR);
+                    }
+                }
+                t.put(x + 8, y, THEMES[i].name, None, style);
             }
             return;
         }
@@ -1520,8 +1938,8 @@ impl App {
             let style = if on { Style::Bold } else { Style::Dim };
             let name = if side == Color::White { &g.white } else { &g.black };
             let name = match name.as_str() {
-                "White" | "Black" => name.to_lowercase(),
-                _ => name.clone(),
+                "White" | "Black" | "You" => name.to_lowercase(),
+                _ => name.replace("Stardust", "stardust"),
             };
             let time = self.clock.map_or(String::new(), |c| clock_text(c.0[side.idx()]));
             let name: String = name.chars().take(SIDE - time.len() - 1).collect();
@@ -1531,6 +1949,43 @@ impl App {
         }
         for (x, y, text, ply) in self.column() {
             t.put(x, y, &text, None, if ply == self.at { Style::Bold } else { Style::Dim });
+        }
+        let rows = self.engine_rows();
+        let y = p.y + 8 * p.h - 3 - rows;
+        let Some(view) = self.views.get(&self.board().hash).filter(|_| rows > 0) else {
+            if rows > 0 && self.busy.is_some() {
+                t.put(x, y, "thinking", None, Style::Dim);
+            }
+            return;
+        };
+        let speed = match view.speed {
+            0..10_000 => String::new(),
+            n => format!("  {:.1}M/s", n as f32 / 1e6),
+        };
+        let at = t.put(x, y, &score_text(view.score), None, Style::Plain);
+        t.put(at + 2, y, &format!("depth {}{speed}", view.depth), None, Style::Dim);
+        for (i, (score, line)) in view.lines.iter().take(rows - 1).enumerate() {
+            let text: String = format!("{:<6} {line}", score_text(*score));
+            let text: String = text.chars().take(SIDE).collect();
+            t.put(x, y + 1 + i, &text, None, Style::Dim);
+        }
+    }
+
+    /// The bar that shows who is winning: White's part grows from White's side.
+    fn winning(&self, t: &mut Term) {
+        const LIGHT: Rgb = [236; 3];
+        const DARK: Rgb = [74; 3];
+        let p = self.place;
+        let share = if self.flip { 1.0 - self.level_of_bar } else { self.level_of_bar };
+        let (low, high) = if self.flip { (DARK, LIGHT) } else { (LIGHT, DARK) };
+        let full = (share * (64 * p.h) as f32).round() as usize;
+        for row in 0..8 * p.h {
+            let part = full.saturating_sub(8 * (8 * p.h - 1 - row)).min(8);
+            let ch = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'][part];
+            for x in p.x - 5..p.x - 3 {
+                t.grid[(p.y + row) * t.cols + x] =
+                    Cell { ch, fg: Some(low), bg: Some(high), style: Style::Plain };
+            }
         }
     }
 
@@ -1643,6 +2098,9 @@ impl App {
             if let Some(x) = p.side {
                 self.beside(t, x);
             }
+            if p.bar && self.bar && self.task.is_none() {
+                self.winning(t);
+            }
         }
         // The moves, or what the last command said.
         let mut room = (8 * p.w).max(40).min(t.cols - p.x - 1);
@@ -1674,7 +2132,11 @@ impl App {
             let x = p.x.min(t.cols - 1 - note.chars().count().min(t.cols - 2));
             t.put(x, p.line, &note, None, Style::Plain);
         } else if self.choosing.is_some() && !beside {
-            t.put(p.x, p.line, &format!("< {} >", THEMES[self.theme].name), None, Style::Bold);
+            let name = match self.choosing {
+                Some(Pick::Level(_)) => format!("{} {}", self.level + 1, LEVELS[self.level].0),
+                _ => THEMES[self.theme].name.into(),
+            };
+            t.put(p.x, p.line, &format!("< {name} >"), None, Style::Bold);
         } else if more {
             t.put(p.x, p.line, "↓ more", None, Style::Dim);
         } else if self.page.is_some() {
@@ -1690,8 +2152,9 @@ impl App {
         }
         let number;
         let prompt = match self.board().stm {
-            _ if self.choosing.is_some() => "theme, enter or esc> ",
-            _ if self.page.as_ref().is_some_and(|p| p.chosen.is_some()) => "watch, or esc> ",
+            _ if matches!(self.choosing, Some(Pick::Level(_))) => "level> ",
+            _ if self.choosing.is_some() => "theme> ",
+            _ if self.page.as_ref().is_some_and(|p| p.chosen.is_some()) => "watch> ",
             _ if !self.promote.is_empty() => "promote to q r b n> ",
             _ if self.fell => "over> ",
             _ if self.task.is_some() => {
@@ -1715,14 +2178,42 @@ impl App {
         let tail: String = self.input.chars().skip(count.saturating_sub(room)).collect();
         let x = t.put(x, p.line + 1, &tail, None, Style::Plain);
         t.cursor = (x.min(t.cols - 1), p.line + 1);
-        if self.promote.is_empty() && self.choosing.is_none() {
+        let pick = self.choosing.is_some()
+            || self.page.as_ref().is_some_and(|p| p.chosen.is_some()) && self.input.is_empty();
+        if pick {
+            t.put(x, p.line + 1, "↑ ↓ to look, enter to take, esc to go back", None, Style::Dim);
+        } else if self.promote.is_empty() {
             t.put(x, p.line + 1, &self.hint(), None, Style::Dim);
+        }
+        if p.menu && self.page.is_none() {
+            let mut x = p.x;
+            for word in MENU {
+                let on = word == "analyze" && self.analyzing;
+                x = t.put(x, p.line + 2, word, None, if on { Style::Bold } else { Style::Dim }) + 2;
+            }
         }
     }
 }
 
-pub fn run(look: &str, chosen: &str, file: &str, fen: &str) -> Result<(), String> {
-    let pictures = match look {
+/// How a game in the terminal starts.
+#[derive(Default)]
+pub struct Setup {
+    /// How to draw: "blocks", "iterm", "kitty", or empty to ask the terminal.
+    pub look: String,
+    pub theme: String,
+    pub open: String,
+    pub fen: String,
+    /// "white", "black" or "both".
+    pub side: String,
+    pub level: Option<usize>,
+    /// A command to begin with.
+    pub first: String,
+    pub threads: usize,
+}
+
+pub fn run(setup: Setup, evaluator: Evaluator) -> Result<(), String> {
+    let (chosen, file, fen) = (&setup.theme, &setup.open, &setup.fen);
+    let pictures = match setup.look.as_str() {
         "" => None,
         "blocks" => Some(Pictures::None),
         "iterm" => Some(Pictures::Iterm),
@@ -1730,7 +2221,7 @@ pub fn run(look: &str, chosen: &str, file: &str, fen: &str) -> Result<(), String
         _ => return Err("--look is blocks, iterm or kitty".into()),
     };
     let names = THEMES.map(|t| t.name);
-    let theme = match names.iter().position(|n| *n == chosen) {
+    let theme = match names.iter().position(|n| n == chosen) {
         None if !chosen.is_empty() => {
             return Err(format!("--theme is one of {}", names.join(", ")))
         }
@@ -1738,17 +2229,36 @@ pub fn run(look: &str, chosen: &str, file: &str, fen: &str) -> Result<(), String
     };
     let mut app = App::new(theme);
     app.remember();
-    if let Some(i) = names.iter().position(|n| *n == chosen) {
+    if let Some(i) = names.iter().position(|n| n == chosen) {
         app.theme = i;
     }
     app.wears = app.theme;
+    if let Some(level) = setup.level {
+        if !(1..=LEVELS.len()).contains(&level) {
+            return Err(format!("--level is 1 to {}", LEVELS.len()));
+        }
+        app.level = level - 1;
+    }
+    app.you = match setup.side.as_str() {
+        "" | "white" => Some(Color::White),
+        "black" => Some(Color::Black),
+        "both" => None,
+        _ => return Err("--side is white, black or both".into()),
+    };
+    app.seat();
     if !file.is_empty() {
         let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
         app.start(Record::from_pgn(&String::from_utf8_lossy(&bytes))?, true, 0.0);
     } else if !fen.is_empty() {
         app.start(Record::new(Board::from_fen(fen)?), false, 0.0);
+        app.seat();
     }
     let mut t = Term::open(pictures)?;
+    app.brain = Some(Brain::new(evaluator, setup.threads.max(1)));
+    if !setup.first.is_empty() {
+        let (name, rest) = setup.first.split_once(' ').unwrap_or((&setup.first, ""));
+        app.run(name, rest, 0.0);
+    }
     let clock = Instant::now();
     let mut canvas = Canvas::new(18);
     let mut before = 0.0;

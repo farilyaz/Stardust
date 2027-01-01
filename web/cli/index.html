@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Stardust in the Terminal: Chess for the Command Line</title>
+  <meta name="description" content="Play chess against the Stardust engine in your terminal, with a pixel art board, live evaluation, game review and puzzles. And commands to analyze, test and compare chess engines.">
+  <link rel="canonical" href="https://www.stardustchess.online/cli">
+  <meta name="robots" content="index, follow, max-image-preview:large">
+  <meta name="theme-color" content="#1c1c1a">
+  <meta name="color-scheme" content="dark">
+  <meta property="og:type" content="article">
+  <meta property="og:site_name" content="Stardust Chess">
+  <meta property="og:title" content="Stardust in the Terminal">
+  <meta property="og:description" content="Chess for the command line: a pixel art board against a neural network engine, and the tools to test it.">
+  <meta property="og:url" content="https://www.stardustchess.online/cli">
+  <meta property="og:image" content="https://www.stardustchess.online/cli/board.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://www.stardustchess.online/cli/board.png">
+  <link rel="icon" type="image/png" href="/favicon.png">
+  <link rel="apple-touch-icon" href="/avatar.png">
+  <link rel="stylesheet" href="/style.css">
+  <script data-goatcounter="https://farilyaz.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
+  <style>
+    html, body { height: auto; overflow: auto; user-select: text; -webkit-user-select: text; }
+    .doc { max-width: 760px; margin: 0 auto; padding: 32px 24px 80px; font-size: 15px; line-height: 1.7; color: var(--soft); }
+    .doc nav { display: flex; justify-content: flex-end; width: 100%; margin: 0 0 32px; }
+    .doc nav a { color: var(--text); font-weight: 800; }
+    .doc h1 { color: var(--text); font-size: 28px; line-height: 1.25; margin: 0 0 12px; letter-spacing: -.01em; }
+    .doc h2 { color: var(--text); font-size: 13px; letter-spacing: .16em; text-transform: uppercase; margin: 40px 0 12px; padding-bottom: 8px; border-bottom: 2px solid var(--line); }
+    .doc p { margin: 0 0 12px; } .doc a { color: var(--text); }
+    .doc img { display: block; width: 100%; height: auto; margin: 24px 0; border: 2px solid var(--line); border-radius: 4px; }
+    .doc pre, .doc code { font: 13px/1.7 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: var(--text); }
+    .doc pre { margin: 0 0 12px; padding: 12px 16px; overflow-x: auto; background: #16161a; border: 2px solid var(--line); border-radius: 4px; }
+    .doc pre i { color: var(--soft); font-style: normal; }
+    .copy { display: flex; align-items: stretch; gap: 8px; margin: 0 0 12px; } .copy pre { flex: 1; min-width: 0; margin: 0; }
+    .copy button { flex: none; width: 84px; color: var(--text); background: none; border: 2px solid var(--line); border-radius: 4px; font: 700 12px/1 inherit; cursor: pointer; }
+    .copy button:hover { background: var(--hover); }
+  </style>
+</head>
+<body>
+  <article class="doc">
+    <nav><a href="/">Play</a><a href="/about">About</a><a href="https://github.com/farilyaz/Stardust" target="_blank" rel="noopener">GitHub</a></nav>
+    <h1>Stardust in the terminal</h1>
+    <p>A chess board for the command line, the engine behind it, and the tools to test it. One program, no account, works offline.</p>
+
+    <h2>Install</h2>
+    <!-- install -->
+    <div class="copy"><pre id="install">cargo install --locked --git https://github.com/farilyaz/Stardust</pre><button type="button" data-copy="install">Copy</button></div>
+    <p>For macOS and Linux, with <a href="https://rustup.rs">Rust</a> 1.95 or newer. It builds the engine on your computer, which takes a minute or two.</p>
+    <!-- /install -->
+    <p>Then type <code>stardust</code>.</p>
+
+    <img src="/cli/board.png" width="1400" height="1052" alt="The Stardust board in a terminal: pixel art pieces on black and white squares, an evaluation bar on the left, and the moves and the engine's best lines on the right">
+
+    <h2>Play</h2>
+    <p>Type moves like <code>e4</code> or use the mouse. Eight levels, clocks, an evaluation bar, hints, take-backs, game review, mate-in-two puzzles, famous games and 17 boards.</p>
+<pre>stardust                            <i>play</i>
+stardust play --level 3 --side black
+stardust daily                      <i>today's puzzle</i>
+stardust watch 4                    <i>a famous game</i>
+stardust demo                       <i>Stardust against itself</i></pre>
+
+    <h2>Look at positions</h2>
+<pre>stardust analyze --moves "e4 e5 Nf3" --lines 3
+stardust analyze "&lt;fen&gt;" --depth 20 --json
+stardust review game.pgn            <i>find the mistakes</i>
+stardust eval "&lt;fen&gt;"               <i>the network alone</i></pre>
+
+    <h2>Test the engine</h2>
+<pre>stardust check                      <i>is this build right?</i>
+stardust bench                      <i>speed</i>
+stardust perft 5                    <i>move generator</i>
+stardust epd positions.epd          <i>test suites</i>
+stardust engines                    <i>other engines found here</i>
+stardust versus stockfish --games 10 --tc 10+0.1</pre>
+    <p><code>stardust help</code> lists everything, and <code>stardust help versus</code> explains one command.</p>
+
+    <h2>Use it in a chess program</h2>
+    <p>Stardust speaks UCI. Add the <code>stardust</code> program as an engine in Cute Chess, Banksia, En Croissant or any other chess program; nothing else to set.</p>
+    <p>The terminal version uses version 3's network. Version 5, the strongest, is <a href="https://github.com/farilyaz/Stardust/releases/tag/starbreaker-5.0">a separate download</a> without the board.</p>
+  </article>
+  <script>
+    for (const button of document.querySelectorAll('[data-copy]')) button.onclick = async () => {
+      try { await navigator.clipboard.writeText(document.getElementById(button.dataset.copy).textContent); button.textContent = 'Copied'; }
+      catch { button.textContent = 'Select it'; }
+      setTimeout(() => button.textContent = 'Copy', 1500);
+    };
+  </script>
+</body>
+</html>

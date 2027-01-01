@@ -32,6 +32,8 @@ pub enum Key {
     Quit,
     /// Ctrl-U or Ctrl-W.
     Wipe,
+    /// Ctrl-T.
+    Theme,
     Press(usize, usize),
     Drag(usize, usize),
     Release(usize, usize),
@@ -466,6 +468,7 @@ fn parse(b: &[u8]) -> Option<(usize, Option<Key>)> {
     Some(match *b.first()? {
         3 | 4 => (1, Some(Key::Quit)),
         21 | 23 => (1, Some(Key::Wipe)),
+        20 => (1, Some(Key::Theme)),
         13 | 10 => (1, Some(Key::Enter)),
         9 => (1, Some(Key::Tab)),
         127 | 8 => (1, Some(Key::Back)),

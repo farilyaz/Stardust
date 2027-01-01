@@ -1,10 +1,10 @@
 #!/bin/sh
 # Installs the Stardust chess engine from its GitHub releases.
 #
-#   curl -fsSL https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh | sh
+#   curl -fsSL https://stardustchess.online/install.sh | sh
 #
 # Settings, as environment variables (for `curl ... | sh`, put them before `sh`):
-#   STARDUST_VERSION       a release tag such as v1.0.0 (default: the latest release)
+#   STARDUST_VERSION       a release tag such as v2.0.0 (default: the newest v... release)
 #   STARDUST_INSTALL_DIR   where the binary goes (default: ~/.local/bin)
 #   STARDUST_TARGET        a build name such as linux-x86-64 (default: detected)
 #   STARDUST_DRY_RUN=1     print what would be downloaded and installed, change nothing
@@ -26,11 +26,11 @@ die() { say "error: $*"; exit 1; }
 if command -v curl >/dev/null 2>&1; then
   get() { curl -fsSL --retry 3 -o "$2" "$1"; }
   exists() { curl -fsIL -o /dev/null "$1"; }
-  latest() { curl -fsSIL -o /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest"; }
+  feed() { curl -fsSL --retry 3 "https://github.com/$REPO/releases.atom"; }
 elif command -v wget >/dev/null 2>&1; then
   get() { wget -q -O "$2" "$1"; }
   exists() { wget -q --spider "$1"; }
-  latest() { wget -q -S --spider "https://github.com/$REPO/releases/latest" 2>&1 | sed -n 's/^ *[Ll]ocation: *//p' | tail -1 | tr -d '\r'; }
+  feed() { wget -q -O - "https://github.com/$REPO/releases.atom"; }
 else
   die "need curl or wget"
 fi
@@ -63,9 +63,10 @@ if [ -z "$TARGET" ]; then
 fi
 
 if [ "$VERSION" = latest ]; then
-  url=$(latest) || die "could not reach github.com"
-  VERSION=${url##*/}
-  case "$VERSION" in v*) ;; *) die "could not find the latest release of $REPO" ;; esac
+  # Not GitHub's own "latest": a release with another kind of name, like starbreaker-5.0, can be that.
+  list=$(feed) || die "could not reach github.com"
+  VERSION=$(printf '%s\n' "$list" | sed -n 's|.*/releases/tag/\(v[0-9][0-9.]*\)".*|\1|p' | sort -t. -k1.2,1n -k2,2n -k3,3n | tail -1)
+  [ -n "$VERSION" ] || die "could not find a release of $REPO"
 fi
 
 base=${STARDUST_DOWNLOAD_URL:-https://github.com/$REPO/releases/download/$VERSION}
@@ -123,8 +124,14 @@ mv -f "$src/$NAME" "$DIR/$NAME"
 [ "$(uname -s)" = Darwin ] && xattr -d com.apple.quarantine "$DIR/$NAME" 2>/dev/null || true
 say "Installed $DIR/$NAME"
 
+run=$NAME
 case ":$PATH:" in
   *":$DIR:"*) ;;
-  *) say "Note: $DIR is not on your PATH. Add it, or run the engine from there directly." ;;
+  *)
+    run=$DIR/$NAME
+    say "$DIR is not on your PATH yet. To type just $NAME, add this line to your shell's settings:"
+    say "  export PATH=\"$DIR:\$PATH\"" ;;
 esac
-say "Add it to a chess GUI as a UCI engine, or try: $NAME bench"
+say ""
+say "Play:            $run"
+say "Everything else: $run help"

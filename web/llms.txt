@@ -29,6 +29,7 @@ Full AI facts: https://www.stardustchess.online/llms-full.txt
 ## Pages
 
 - `/` — Play Stardust free in the browser, with game review and hints
+- `/cli` — Stardust in the terminal: the board, the commands for testing, and how to install it
 - `/about` — How Stardust (Starbreaker) works, the NNUE evaluator, strength evidence, install info, Stockfish comparison, UCI GUI setup and FAQ
 
 ## Links
