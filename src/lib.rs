@@ -22,5 +22,6 @@ pub mod server;
 pub mod syzygy;
 pub mod train;
 pub mod tt;
+pub mod tui;
 pub mod types;
 pub mod uci;

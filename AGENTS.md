@@ -35,6 +35,8 @@ Stardust is a UCI chess engine written from scratch in Rust, released under the 
 | `src/train.rs` | A CPU NNUE trainer with hand-written gradients (the real training is `kaggle/train_gpu.py`), plus `convert` for text → binary data. |
 | `src/arena.rs` | UCI client and referee for matches against outside engines (the `versus` command and the website's Arena tab). `STARDUST_SEARCH_LOG=file` keeps each engine's last search report (depth, nodes) per move. |
 | `src/server.rs`, `play.rs`, `game.rs`, `clock.rs` | The local web server, and engine calls shared by the server and the browser build. |
+| `src/cli.rs` | The command line: one table, `COMMANDS`, that help, the option checks and shell completion read, and the small commands (`analyze`, `review`, `check`, `doctor`, ...). The research commands are in `src/main.rs`. |
+| `src/tui/` | `stardust` or `stardust play`: a pixel-art board and a prompt in the terminal (macOS and Linux). `app.rs` has the game and the commands, `brain.rs` the engine on its own thread and its eight levels, `canvas.rs` draws the board, `pieces.txt` holds the pieces, drawn by hand (`slim` ones for block characters), `term.rs` talks to the terminal (pictures for iTerm2, WezTerm, kitty and Ghostty; block characters elsewhere), `record.rs` holds games and PGN, `theme.rs` the boards, `train.rs` the puzzles. Settings and the last game are in `~/.local/state/stardust`. |
 | `src/main.rs` | CLI subcommands. Any unknown command prints the full list. |
 | `nets/` | Built-in models, compiled into the binary with `include_bytes!` and `include_str!`: `stardust.nnue`, `stardust.prune`. |
 | `web/` | The static website (plain JS modules, no bundler). `web/stardust.wasm` is the browser engine (the rules and search, ~200 KB) and `web/stardust.nnue.gz` its network, loaded separately so the board works while it downloads; both **are committed**. |
@@ -51,6 +53,7 @@ Stardust is a UCI chess engine written from scratch in Rust, released under the 
 
 ```bash
 cargo build --release                 # target/release/stardust, a UCI engine
+cargo build --profile quick           # seconds after a change; not for measuring
 cargo test --release                  # unit, perft and search tests
 cargo fmt                             # rustfmt.toml sets use_small_heuristics = "Max"
 cargo run --release -- serve          # website with Arena at http://localhost:8080

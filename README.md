@@ -65,14 +65,23 @@ curl -fsSL https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh |
 **From source** (with version 3's network; [NOTES.md](docs/NOTES.md) says where version 5's is), with [Rust](https://rustup.rs) 1.95 or newer:
 
 ```bash
-cargo install --locked --git https://github.com/farilyaz/Stardust
+cargo install --locked --git https://github.com/farilyaz/Stardust stardust
 ```
-
-A shorter install link and more command-line tools are coming soon.
 
 ## Use it
 
-Stardust speaks [UCI](https://backscattering.de/chess/uci/) and has no board of its own. Add the `stardust` program as a new engine in a chess GUI such as Cute Chess, Arena, Banksia, En Croissant, Nibbler or Fritz.
+On macOS and Linux, a build from source has a board in the terminal:
+
+```bash
+stardust                                       # play; type help there
+stardust analyze --moves "e4 e5 Nf3" --lines 3 # think about a position
+stardust review game.pgn                       # find the mistakes in a game
+stardust check                                 # is this build right?
+stardust versus stockfish --games 10           # a match against another engine
+stardust help                                  # everything else
+```
+
+In a chess program, Stardust speaks [UCI](https://backscattering.de/chess/uci/). Add the `stardust` program as a new engine in a chess GUI such as Cute Chess, Arena, Banksia, En Croissant, Nibbler or Fritz.
 
 | Option | Default | Meaning |
 |:---|---:|:---|

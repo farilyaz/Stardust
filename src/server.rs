@@ -104,6 +104,10 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         ("GET", "/about" | "/about/" | "/about/index.html") => {
             ok("text/html; charset=utf-8", include_str!("../web/about/index.html"))
         }
+        ("GET", "/cli" | "/cli/" | "/cli/index.html") => {
+            ok("text/html; charset=utf-8", include_str!("../web/cli/index.html"))
+        }
+        ("GET", "/cli/board.png") => ok("image/png", &include_bytes!("../web/cli/board.png")[..]),
         ("GET", "/robots.txt") => ok("text/plain", include_str!("../web/robots.txt")),
         ("GET", "/sitemap.xml") => ok("application/xml", include_str!("../web/sitemap.xml")),
         ("GET", "/llms.txt") => ok("text/plain; charset=utf-8", include_str!("../web/llms.txt")),
@@ -206,6 +210,7 @@ mod tests {
         let engine = test_engine();
         for (path, expected_type, expected_body) in [
             ("/about", "text/html; charset=utf-8", include_str!("../web/about/index.html")),
+            ("/cli", "text/html; charset=utf-8", include_str!("../web/cli/index.html")),
             ("/robots.txt", "text/plain", include_str!("../web/robots.txt")),
             ("/sitemap.xml", "application/xml", include_str!("../web/sitemap.xml")),
         ] {

@@ -8,16 +8,15 @@ use stardust::search::{Limits, Searcher};
 use stardust::selfplay::{self, DataOptions, MatchOptions, Player, Tally};
 use stardust::train;
 use std::collections::HashMap;
+#[cfg(unix)]
+use std::io::IsTerminal;
 use std::sync::Arc;
 use std::time::Instant;
 
-const USAGE: &str = "usage: stardust [command] [--option value ...]
-  uci                 talk to a chess GUI (default)
-  serve               play in a browser: --port --net --threads
-                      --engines path,path (extra Arena opponents)
-  bench               fixed search benchmark: --net
-  perft <depth> [fen] count legal move sequences
-  epd                 solve positions from --file <path> with --movetime (ms) --threads --net
+mod cli;
+
+/// The commands for training and measuring Stardust.
+const RESEARCH: &str = "stardust <command> [--option value ...]
   gen-positions       NNUE data: --out (.bin for binary) --games --nodes --threads --seed --net
                       --syzygy (tablebase folder: ends games early)
   score-games         score fen|result lines from standard input with Stardust's search:
@@ -36,25 +35,41 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   inputs-list         list network inputs for both sides: --positions --wide yes|no
   pruning-slopes      measure pruning weights: --book --nudge --hours --out
                       --nodes --threads --seed --net --syzygy
-  match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
-                      --a-net --b-net
-  versus              two UCI programs: --a --a-options --b --b-options, rest as above;
-                      --tc 10+0.1 plays with clocks instead, --tc 40/900 as CCRL does;
-                      --pgn FILE saves the games; --book FILE plays other openings
-                      (books/level.txt)
-                      (options look like Threads=1,UCI_Elo=2000)";
+  match               Stardust against itself: --pairs --movetime (ms) or --nodes --threads
+                      --seed --elo0 --elo1 --a-net --b-net";
 
 type CliResult = Result<(), String>;
 
 pub fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
-    let result = match args.first().map(String::as_str) {
-        None | Some("uci") => {
+    let first = args.first().map(String::as_str);
+    let result = match first {
+        // A person in a terminal gets the board, a chess program gets the engine.
+        #[cfg(unix)]
+        None if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() => {
+            board(&Options::default(), String::new())
+        }
+        None => {
+            stardust::uci::run();
+            Ok(())
+        }
+        Some("help" | "--help" | "-h") => cli::help(args.get(1).map(String::as_str)),
+        Some("version" | "--version" | "-V") => {
+            println!("{}", cli::version());
+            Ok(())
+        }
+        Some(name) if rest.iter().any(|a| a == "--help" || a == "-h") => cli::help(Some(name)),
+        Some("uci") => {
             stardust::uci::run();
             Ok(())
         }
         Some("perft") => run_perft(rest),
+        // The board's own options work without the word play.
+        #[cfg(unix)]
+        Some(option) if option.starts_with("--") => {
+            Options::parse(&args).and_then(|o| run("play", &o))
+        }
         Some(cmd) => Options::parse(rest).and_then(|o| run(cmd, &o)),
     };
     if let Err(e) = result {
@@ -63,30 +78,48 @@ pub fn main() {
     }
 }
 
-struct Options(HashMap<String, String>);
+#[derive(Default)]
+struct Options {
+    map: HashMap<String, String>,
+    /// What stands there without a `--name`.
+    words: Vec<String>,
+}
 
 impl Options {
+    /// Reads `--name value`, `--name=value` and the switches that take no value.
     fn parse(args: &[String]) -> Result<Self, String> {
-        let mut map = HashMap::new();
-        for pair in args.chunks(2) {
-            match pair {
-                [k, v] if k.starts_with("--") => map.insert(k[2..].to_string(), v.clone()),
-                _ => return Err(format!("expected --option value, found {}", pair.join(" "))),
+        let mut o = Options::default();
+        let mut args = args.iter();
+        while let Some(arg) = args.next() {
+            let Some(name) = arg.strip_prefix("--") else {
+                o.words.push(arg.clone());
+                continue;
             };
+            let (name, value) = match name.split_once('=') {
+                Some((name, value)) => (name, value.to_string()),
+                None if name == "json" => (name, "yes".into()),
+                None => {
+                    (name, args.next().ok_or_else(|| format!("--{name} needs a value"))?.clone())
+                }
+            };
+            o.map.insert(name.into(), value);
         }
-        Ok(Options(map))
+        Ok(o)
+    }
+    fn has(&self, key: &str) -> bool {
+        self.map.contains_key(key)
     }
     fn get<T: std::str::FromStr>(&self, key: &str, default: T) -> Result<T, String> {
-        match self.0.get(key) {
+        match self.map.get(key) {
             None => Ok(default),
             Some(v) => v.parse().map_err(|_| format!("bad value for --{key}")),
         }
     }
     fn text(&self, key: &str, default: &str) -> String {
-        self.0.get(key).cloned().unwrap_or(default.into())
+        self.map.get(key).cloned().unwrap_or(default.into())
     }
     fn evaluator(&self, key: &str) -> Result<Evaluator, String> {
-        match self.0.get(key) {
+        match self.map.get(key) {
             None => Ok(Evaluator::builtin()),
             Some(name) if name == "classic" => Ok(Evaluator::Classic),
             Some(path) => Network::load(path).map(|n| Evaluator::Nnue(Arc::new(n))),
@@ -97,11 +130,36 @@ impl Options {
     }
 }
 
+/// The board in the terminal, with a command to begin with.
+#[cfg(unix)]
+fn board(o: &Options, first: String) -> CliResult {
+    stardust::tui::run(
+        stardust::tui::Setup {
+            look: o.text("look", ""),
+            theme: o.text("theme", ""),
+            open: o.text("open", ""),
+            fen: o.text("fen", ""),
+            side: o.text("side", ""),
+            level: o.map.get("level").map(|_| o.get("level", 0)).transpose()?,
+            first,
+            threads: o.get("threads", 1)?,
+        },
+        o.evaluator("net")?,
+    )
+}
+
 fn run(cmd: &str, o: &Options) -> CliResult {
+    match cli::command(cmd) {
+        Some(c) => cli::check_options(c, o)?,
+        None if !o.words.is_empty() && RESEARCH.contains(&format!("\n  {cmd} ")) => {
+            return Err(format!("expected --option value, found {}", o.words.join(" ")));
+        }
+        None => {}
+    }
     let threads = o.get("threads", 4usize)?.max(1);
     let data = |out: &str| -> Result<DataOptions, String> {
         // Tablebases end self-play games early once few pieces are left.
-        if let Some(path) = o.0.get("syzygy") {
+        if let Some(path) = o.map.get("syzygy") {
             stardust::syzygy::init(path)?;
         }
         Ok(DataOptions {
@@ -114,6 +172,27 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         })
     };
     match cmd {
+        #[cfg(unix)]
+        "play" => board(o, String::new()),
+        #[cfg(unix)]
+        "watch" if o.words.is_empty() => board(o, "games".into()),
+        #[cfg(unix)]
+        "puzzle" | "daily" | "watch" | "demo" => {
+            board(o, format!("{cmd} {}", o.words.join(" ")).trim().into())
+        }
+        #[cfg(not(unix))]
+        "play" | "puzzle" | "daily" | "watch" | "demo" => {
+            Err("the board does not work on Windows yet: use stardust serve".into())
+        }
+        "analyze" => cli::analyze(o),
+        "eval" => cli::eval(o),
+        "show" => cli::show(o),
+        "moves" => cli::moves(o),
+        "review" => cli::review(o),
+        "check" => cli::check(o),
+        "doctor" => cli::doctor(),
+        "engines" => cli::engines(o),
+        "completions" => cli::completions(&o.words.concat()),
         "serve" => {
             let evaluator = o.evaluator("net")?;
             let build = move || Searcher::new(64, evaluator.clone());
@@ -226,26 +305,58 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             Ok(())
         }
         "versus" => {
-            let spec = |name: &str| {
-                let options = o.text(&format!("{name}-options"), "");
-                Spec::parse(&o.text(name, "stardust"), &options)
+            let found = arena::find_opponents(&[]);
+            let own =
+                || std::env::current_exe().map_or("stardust".into(), |p| p.display().to_string());
+            // A name from `stardust engines`, this program, or a path.
+            let spec = |name: &str, options: &str| -> Result<Spec, String> {
+                if let Some(s) = found.iter().find(|e| e.id == name).and_then(|e| e.spec.as_ref()) {
+                    let mut options = Spec::parse(name, options).options;
+                    options.splice(0..0, s.options.iter().cloned());
+                    return Ok(Spec { path: s.path.clone(), options });
+                }
+                let path = if name == "stardust" { own() } else { name.to_string() };
+                let known = path.contains(['/', '\\']) && !std::path::Path::new(&path).is_file();
+                if known {
+                    return Err(format!("there is no program {path}"));
+                }
+                Ok(Spec::parse(&path, options))
             };
-            let limit = match (o.get("nodes", 0u64)?, o.0.get("tc")) {
+            let (a, b) = match &o.words[..] {
+                [] if o.has("a") || o.has("b") => {
+                    (o.text("a", "stardust"), o.text("b", "stardust"))
+                }
+                [] => return Err("against which engine? stardust engines lists them".into()),
+                [b] => (o.text("a", "stardust"), b.clone()),
+                [a, b] => (a.clone(), b.clone()),
+                _ => return Err("a match has two engines".into()),
+            };
+            let a = spec(&a, &o.text("a-options", ""))?;
+            let b = spec(&b, &o.text("b-options", &o.text("options", "")))?;
+            let limit = match (o.get("nodes", 0u64)?, o.map.get("tc")) {
                 (n, _) if n > 0 => Limit::Nodes(n),
                 (_, Some(tc)) => Limit::parse_clock(tc)?,
-                _ => Limit::Time(o.get("movetime", 50)?),
+                _ if o.has("time") => {
+                    Limit::Time((o.get("time", 0.1f64)? * 1000.0).max(1.0) as u64)
+                }
+                _ if o.words.is_empty() => Limit::Time(o.get("movetime", 50)?),
+                _ => Limit::Time(o.get("movetime", 100)?),
+            };
+            let (pairs, threads) = match o.words.is_empty() {
+                true => (100, threads),
+                false => (o.get("games", 10usize)?.div_ceil(2), o.get("threads", 1)?),
             };
             let options = VersusOptions {
-                pairs: o.get("pairs", 100)?,
+                pairs: o.get("pairs", pairs)?,
                 limit,
                 threads,
                 seed: o.get("seed", 1)?,
-                book: o.0.get("book").map(|p| selfplay::load_book(p)).transpose()?,
+                book: o.map.get("book").map(|p| selfplay::load_book(p)).transpose()?,
                 elo0: o.get("elo0", 0.0)?,
                 elo1: o.get("elo1", 10.0)?,
-                pgn: o.0.get("pgn").cloned(),
+                pgn: o.map.get("pgn").cloned(),
             };
-            let t = arena::versus(&spec("a"), &spec("b"), &options)?;
+            let t = arena::versus(&a, &b, &options)?;
             report(&t, options.elo0, options.elo1);
             Ok(())
         }
@@ -255,7 +366,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 n => Limits { nodes: Some(n), ..Default::default() },
             };
             let pairs = o.get("pairs", 100)?;
-            let book = o.0.get("book").map(|p| selfplay::load_book(p)).transpose()?;
+            let book = o.map.get("book").map(|p| selfplay::load_book(p)).transpose()?;
             if limits.nodes.is_some() {
                 let openings = book.as_ref().map_or(selfplay::book_len(), Vec::len);
                 selfplay::enough_openings(pairs, openings)?;
@@ -276,7 +387,7 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         "bench" => bench(o),
         "epd" => run_epd(cmd, o),
         "compare-nets" => compare_nets(o),
-        _ => Err(format!("unknown command {cmd}\n{USAGE}")),
+        _ => Err(cli::unknown(cmd)),
     }
 }
 
@@ -318,7 +429,7 @@ fn run_perft(args: &[String]) -> CliResult {
 }
 
 fn run_epd(_cmd: &str, o: &Options) -> CliResult {
-    let file = o.text("file", "");
+    let file = o.text("file", &o.words.join(" "));
     if file.is_empty() {
         return Err("file is required".into());
     }
@@ -414,7 +525,11 @@ fn bench(o: &Options) -> CliResult {
         nodes += s.search(&board, &[], limits, |_| {}).nodes;
     }
     let secs = start.elapsed().as_secs_f64();
-    println!("{nodes} nodes {:.0} nps", nodes as f64 / secs);
+    let nps = nodes as f64 / secs;
+    match o.has("json") {
+        true => println!("{{\"nodes\":{nodes},\"nps\":{nps:.0}}}"),
+        false => println!("{nodes} nodes {nps:.0} nps"),
+    }
     Ok(())
 }
 
@@ -428,7 +543,7 @@ fn compare_nets(o: &Options) -> Result<(), String> {
     let depth = o.get("depth", 10i32)?;
     let count = o.get("count", 1000usize)?;
     let mut rng = stardust::types::Rng(o.get("seed", 1u64)?.wrapping_mul(0x9E37_79B9) | 1);
-    let mut csv = match o.0.get("csv") {
+    let mut csv = match o.map.get("csv") {
         Some(path) => {
             Some(std::io::BufWriter::new(std::fs::File::create(path).map_err(|e| e.to_string())?))
         }

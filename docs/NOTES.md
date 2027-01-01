@@ -113,6 +113,9 @@ On 30 December at 09:00 IST: **$80.00 paid in; about $36.10 spent on Stardust**,
 
 ## Diary
 
+### 2 January 2027
+- **Stardust in the terminal:** `stardust` opens a board against the engine (version 3's network, eight untested levels), and there are simple commands for testing; [changelog](../CHANGELOG.md). Website page `/cli`. The install script was broken since the Starbreaker 5.0 release and works again.
+
 ### 1 January 2027
 
 - **Decision: a new kind of engine, aimed at 4000 in blitz.** The network shall learn from the engine's own search trees and judge all replies in one look. $20 is set aside for experiments; nothing paid has started. The measurements behind it are under "Headroom" in [EXPERIMENTS.md](EXPERIMENTS.md).
