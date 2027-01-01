@@ -33,13 +33,20 @@ fn tap(pitch: f32, loud: f32) -> Vec<u8> {
 
 impl Sound {
     pub fn new() -> Self {
-        let dir = std::env::temp_dir();
-        let files = ["move", "take"].map(|n| dir.join(format!("stardust-{n}.wav")));
-        let made = files
-            .iter()
-            .zip([tap(235.0, 0.35), tap(165.0, 0.5)])
-            .all(|(f, wav)| std::fs::write(f, wav).is_ok());
-        Sound { on: true, files: made.then_some(files), last: 0.0 }
+        Sound { on: false, files: None, last: 0.0 }
+    }
+
+    pub fn switch(&mut self) {
+        self.on = !self.on;
+        if self.files.is_none() {
+            let dir = std::env::temp_dir();
+            let files = ["move", "take"].map(|n| dir.join(format!("stardust-{n}.wav")));
+            let made = files
+                .iter()
+                .zip([tap(235.0, 0.35), tap(165.0, 0.5)])
+                .all(|(f, wav)| std::fs::write(f, wav).is_ok());
+            self.files = made.then_some(files);
+        }
     }
 
     pub fn play(&mut self, takes: bool, now: f64) {

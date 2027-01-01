@@ -94,7 +94,7 @@ impl Record {
             "playing" => return,
             "checkmate" => "by checkmate",
             "stalemate" => "by stalemate",
-            "material" => "too few pieces to win",
+            "material" => "too few pieces to mate",
             "fifty" => "fifty quiet moves",
             _ => "the same position three times",
         };

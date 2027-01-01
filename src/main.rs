@@ -14,7 +14,7 @@ use std::time::Instant;
 
 const USAGE: &str = "usage: stardust [command] [--option value ...]
   uci                 talk to a chess GUI (default)
-  play                a chess board in the terminal: --theme sand|ink|midnight|forest|rose
+  play                a chess board in the terminal: --theme slate|green|wood|night|mono
                       --open game.pgn --fen <fen> --look blocks|iterm|kitty
   serve               play in a browser: --port --net --threads
                       --engines path,path (extra Arena opponents)

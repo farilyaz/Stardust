@@ -2,7 +2,7 @@
 //! (iTerm2's or kitty's way) or as block characters.
 use super::canvas::Canvas;
 use super::png;
-use super::theme::Rgb;
+use super::theme::{nearest, Rgb};
 use std::fmt::Write as _;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -30,6 +30,8 @@ pub enum Key {
     Home,
     End,
     Quit,
+    /// Ctrl-U or Ctrl-W.
+    Wipe,
     Press(usize, usize),
     Drag(usize, usize),
     Release(usize, usize),
@@ -41,14 +43,24 @@ pub enum Key {
     Answered,
 }
 
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Style {
+    #[default]
+    Plain,
+    Bold,
+    Dim,
+}
+
+/// Without a colour, the terminal's own shows.
 #[derive(Clone, Copy, PartialEq)]
 pub struct Cell {
     pub ch: char,
-    pub fg: Rgb,
-    pub bg: Rgb,
-    pub bold: bool,
-    pub italic: bool,
+    pub fg: Option<Rgb>,
+    pub bg: Option<Rgb>,
+    pub style: Style,
 }
+
+const EMPTY: Cell = Cell { ch: ' ', fg: None, bg: None, style: Style::Plain };
 
 /// A cell that a picture covers.
 const PICTURE: char = '\0';
@@ -65,8 +77,11 @@ pub struct Term {
     pub grid: Vec<Cell>,
     shown: Vec<Cell>,
     tiles: Vec<Vec<Rgb>>,
-    /// Squares shown with less detail while much was moving.
-    rough: [bool; 64],
+    /// Whether it knows all colours, or only 256.
+    deep: bool,
+    /// Where the text cursor stands.
+    pub cursor: (usize, usize),
+    stood: (usize, usize),
     out: String,
 }
 
@@ -149,13 +164,17 @@ impl Term {
             grid: Vec::new(),
             shown: Vec::new(),
             tiles: Vec::new(),
-            rough: [false; 64],
+            deep: true,
+            cursor: (0, 0),
+            stood: (0, 0),
             out: ENTER.into(),
         };
         // Its name; whether it shows kitty's pictures; and a question every terminal answers.
         t.out += "\x1b[>q\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[c";
         t.send();
         t.pictures = pictures.unwrap_or_else(|| t.ask());
+        t.deep = t.pictures != Pictures::None
+            || std::env::var("COLORTERM").is_ok_and(|v| v == "truecolor" || v == "24bit");
         t.measure();
         Ok(t)
     }
@@ -192,15 +211,23 @@ impl Term {
     }
 
     /// Forgets what is on the screen, so that all of it is drawn again.
-    pub fn clear(&mut self, bg: Rgb) {
-        let cell = Cell { ch: ' ', fg: bg, bg, bold: false, italic: false };
-        self.grid = vec![cell; self.cols * self.rows];
+    pub fn clear(&mut self) {
+        self.grid = vec![EMPTY; self.cols * self.rows];
         self.shown.clear();
-        self.tiles.clear();
-        self.rough = [false; 64];
-        if self.pictures == Pictures::Kitty {
+        self.hide();
+    }
+
+    /// Takes the pictures away.
+    pub fn hide(&mut self) {
+        if self.pictures == Pictures::Kitty && !self.tiles.is_empty() {
             self.out += "\x1b_Ga=d,d=A,q=2\x1b\\";
         }
+        self.tiles.clear();
+    }
+
+    /// Empties the grid for the next frame.
+    pub fn wipe(&mut self) {
+        self.grid.fill(EMPTY);
     }
 
     /// Keys pressed within `wait`.
@@ -230,70 +257,50 @@ impl Term {
         keys
     }
 
-    pub fn put(&mut self, x: usize, y: usize, text: &str, fg: Rgb, bold: bool, italic: bool) {
-        for (x, ch) in (x..self.cols).zip(text.chars()) {
-            if let Some(c) = self.grid.get_mut(y * self.cols + x) {
-                *c = Cell { ch, fg, bg: c.bg, bold, italic };
+    /// Writes over what is there, on the same ground. Gives the column after it.
+    pub fn put(&mut self, x: usize, y: usize, text: &str, fg: Option<Rgb>, style: Style) -> usize {
+        let mut at = x;
+        for ch in text.chars().filter(|c| !c.is_control()) {
+            if at < self.cols && y < self.rows {
+                let c = &mut self.grid[y * self.cols + at];
+                *c = Cell { ch, fg, bg: c.bg, style };
             }
+            at += 1;
         }
-    }
-
-    pub fn fill(&mut self, x: usize, y: usize, w: usize, h: usize, bg: Rgb) {
-        for y in y..(y + h).min(self.rows) {
-            for x in x..(x + w).min(self.cols) {
-                self.grid[y * self.cols + x] =
-                    Cell { ch: ' ', fg: bg, bg, bold: false, italic: false };
-            }
-        }
+        at
     }
 
     /// Shows the board with its top left corner at (x, y), each square `w` by `h` characters.
-    pub fn board(&mut self, c: &Canvas, x: usize, y: usize, w: usize, h: usize, busy: bool) {
+    pub fn board(&mut self, c: &Canvas, x: usize, y: usize, w: usize, h: usize) {
+        let (n, wide) = (c.n, 8 * c.n);
         if self.pictures == Pictures::None {
-            return self.blocks(c, x, y, w, h);
+            // Each character shows two dots, one above the other.
+            for cy in 0..4 * n {
+                for cx in 0..wide {
+                    let (top, low) = (c.px[2 * cy * wide + cx], c.px[(2 * cy + 1) * wide + cx]);
+                    let (ch, fg) = if top == low { (' ', None) } else { ('▀', Some(top)) };
+                    self.grid[(y + cy) * self.cols + x + cx] =
+                        Cell { ch, fg, bg: Some(low), style: Style::Plain };
+                }
+            }
+            return;
         }
         for y in y..y + 8 * h {
             self.grid[y * self.cols + x..][..8 * w].iter_mut().for_each(|c| c.ch = PICTURE);
         }
-        let (s, n) = (c.s, 8 * c.s);
-        let fresh = self.tiles.len() != 64;
-        if fresh {
-            self.tiles = vec![Vec::new(); 64];
-        }
-        let mut changed = Vec::new();
+        self.tiles.resize(64, Vec::new());
         for t in 0..64 {
-            let row = |j: usize| &c.px[(t / 8 * s + j) * n + t % 8 * s..][..s];
-            let old = &self.tiles[t];
-            if old.len() != s * s || (0..s).any(|j| row(j) != &old[j * s..(j + 1) * s]) {
-                self.tiles[t] = (0..s).flat_map(row).copied().collect();
-                changed.push(t);
+            let row = |j: usize| &c.px[(t / 8 * n + j) * wide + t % 8 * n..][..n];
+            let tile: Vec<Rgb> = (0..n).flat_map(row).copied().collect();
+            if self.tiles[t] == tile {
+                continue;
             }
-        }
-        // While most of the board changes, half the detail keeps it smooth; once it rests, the
-        // whole detail follows.
-        let rough = busy && changed.len() > 20;
-        if !busy {
-            changed.extend((0..64).filter(|&t| self.rough[t]));
-            changed.sort();
-            changed.dedup();
-        }
-        for t in changed {
-            let tile = &self.tiles[t];
-            self.rough[t] = rough;
-            let png = if rough {
-                let half: Vec<Rgb> = (0..s * s / 4)
-                    .map(|i| {
-                        let at = i / (s / 2) * 2 * s + i % (s / 2) * 2;
-                        let four = [tile[at], tile[at + 1], tile[at + s], tile[at + s + 1]];
-                        std::array::from_fn(|c| {
-                            (four.iter().map(|p| p[c] as u32).sum::<u32>() / 4) as u8
-                        })
-                    })
-                    .collect();
-                png::encode(s / 2, s / 2, half.chunks(s / 2))
-            } else {
-                png::encode(s, s, tile.chunks(s))
-            };
+            // Large dots stay sharp however the terminal scales the picture.
+            const K: usize = 8;
+            let big: Vec<Rgb> =
+                (0..n * n * K * K).map(|i| tile[i / (n * K) / K * n + i % (n * K) / K]).collect();
+            self.tiles[t] = tile;
+            let png = png::encode(n * K, n * K, big.chunks(n * K));
             let (cx, cy) = (x + t % 8 * w + 1, y + t / 8 * h + 1);
             let _ = write!(self.out, "\x1b[{cy};{cx}H");
             let data = png::base64(&png);
@@ -324,66 +331,28 @@ impl Term {
         }
     }
 
-    /// Whether some squares still wait for their full detail.
-    pub fn rough(&self) -> bool {
-        self.rough.contains(&true)
-    }
-
-    /// Each character shows four dots in two colours: the split that loses least.
-    fn blocks(&mut self, c: &Canvas, x: usize, y: usize, w: usize, h: usize) {
-        const SHAPES: [char; 8] = [' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛'];
-        let n = 8 * c.s;
-        let (dw, dh) = (c.s / (2 * w), c.s / (2 * h));
-        for cy in 0..8 * h {
-            for cx in 0..8 * w {
-                let dots: [[f32; 3]; 4] = std::array::from_fn(|k| {
-                    let (px, py) = ((cx * 2 + k % 2) * dw, (cy * 2 + k / 2) * dh);
-                    let mut sum = [0u32; 3];
-                    for row in c.px[py * n..].chunks(n).take(dh) {
-                        for p in &row[px..px + dw] {
-                            (0..3).for_each(|i| sum[i] += p[i] as u32);
-                        }
-                    }
-                    sum.map(|v| v as f32 / (dw * dh) as f32)
-                });
-                let mut best = (f32::MAX, 0, [[0.0; 3]; 2]);
-                for shape in 0..8usize {
-                    let (mut mean, mut count) = ([[0.0f32; 3]; 2], [0.0f32; 2]);
-                    for (k, d) in dots.iter().enumerate() {
-                        let side = shape >> k & 1;
-                        count[side] += 1.0;
-                        (0..3).for_each(|i| mean[side][i] += d[i]);
-                    }
-                    for (m, c) in mean.iter_mut().zip(count) {
-                        m.iter_mut().for_each(|v| *v /= c.max(1.0));
-                    }
-                    let loss: f32 = dots
-                        .iter()
-                        .enumerate()
-                        .map(|(k, d)| {
-                            let m = mean[shape >> k & 1];
-                            (0..3).map(|i| (d[i] - m[i]).powi(2)).sum::<f32>()
-                        })
-                        .sum();
-                    if loss + 0.5 < best.0 {
-                        best = (loss, shape, mean);
-                    }
-                }
-                let [bg, fg] = best.2.map(|m| m.map(|v| (v + 0.5) as u8));
-                let fg = if best.1 == 0 { bg } else { fg };
-                self.grid[(y + cy) * self.cols + x + cx] =
-                    Cell { ch: SHAPES[best.1], fg, bg, bold: false, italic: false };
-            }
-        }
+    fn paint(&mut self, layer: u8, c: Option<Rgb>) {
+        let _ = match c {
+            None => write!(self.out, "\x1b[{layer}9m"),
+            Some(c) if !self.deep => write!(self.out, "\x1b[{layer}8;5;{}m", nearest(c)),
+            Some([r, g, b]) => write!(self.out, "\x1b[{layer}8;2;{r};{g};{b}m"),
+        };
     }
 
     /// Sends what changed since the last time.
     pub fn flush(&mut self) {
+        let fresh = self.shown.len() != self.grid.len();
+        if self.out.is_empty() && !fresh && self.shown == self.grid && self.stood == self.cursor {
+            return;
+        }
         let pictures = std::mem::take(&mut self.out);
         // Everything between these two marks appears at once.
-        self.out += "\x1b[?2026h";
+        self.out += "\x1b[?2026h\x1b[?25l";
+        if fresh {
+            // What clears the screen comes before the text.
+            self.out += "\x1b[0m\x1b[2J";
+        }
         let mut pen: Option<Cell> = None;
-        let fresh = self.shown.len() != self.grid.len();
         for y in 0..self.rows {
             let mut at = usize::MAX;
             for x in 0..self.cols {
@@ -395,18 +364,19 @@ impl Term {
                 if at != x {
                     let _ = write!(self.out, "\x1b[{};{}H", y + 1, x + 1);
                 }
-                let style = |c: &Cell| (c.bold, c.italic);
-                if pen.as_ref().map(style) != Some(style(&c)) {
-                    self.out += "\x1b[0";
-                    self.out += if c.bold { ";1" } else { "" };
-                    self.out += if c.italic { ";3m" } else { "m" };
-                    pen = None;
+                if pen.map(|p| p.style) != Some(c.style) {
+                    self.out += match c.style {
+                        Style::Plain => "\x1b[0m",
+                        Style::Bold => "\x1b[0;1m",
+                        Style::Dim => "\x1b[0;2m",
+                    };
+                    pen = Some(Cell { style: c.style, ..EMPTY });
                 }
                 if pen.map(|p| p.fg) != Some(c.fg) {
-                    let _ = write!(self.out, "\x1b[38;2;{};{};{}m", c.fg[0], c.fg[1], c.fg[2]);
+                    self.paint(3, c.fg);
                 }
                 if pen.map(|p| p.bg) != Some(c.bg) {
-                    let _ = write!(self.out, "\x1b[48;2;{};{};{}m", c.bg[0], c.bg[1], c.bg[2]);
+                    self.paint(4, c.bg);
                 }
                 self.out.push(c.ch);
                 pen = Some(c);
@@ -415,7 +385,9 @@ impl Term {
         }
         self.shown.clone_from(&self.grid);
         self.out += &pictures;
-        self.out += "\x1b[?2026l";
+        self.stood = self.cursor;
+        let _ = write!(self.out, "\x1b[0m\x1b[{};{}H", self.cursor.1 + 1, self.cursor.0 + 1);
+        self.out += "\x1b[?25h\x1b[?2026l";
         self.send();
     }
 
@@ -437,7 +409,8 @@ fn parse(b: &[u8]) -> Option<(usize, Option<Key>)> {
     let until =
         |end: &[u8]| b.windows(end.len()).skip(2).position(|w| w == end).map(|i| i + 2 + end.len());
     Some(match *b.first()? {
-        3 => (1, Some(Key::Quit)),
+        3 | 4 => (1, Some(Key::Quit)),
+        21 | 23 => (1, Some(Key::Wipe)),
         13 | 10 => (1, Some(Key::Enter)),
         9 => (1, Some(Key::Tab)),
         127 | 8 => (1, Some(Key::Back)),
