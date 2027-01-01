@@ -675,7 +675,10 @@ pub fn check(o: &Options) -> CliResult {
     }
     say("a game with itself", legal, format!("{} legal moves", keys.len()));
     match wrong {
-        0 => Ok(println!("\nthis build is fine")),
+        0 => {
+            println!("\nthis build is fine");
+            Ok(())
+        }
         n => {
             Err(format!("{n} checks failed; please report it with the output of: stardust doctor"))
         }

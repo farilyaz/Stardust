@@ -8,6 +8,7 @@ use stardust::search::{Limits, Searcher};
 use stardust::selfplay::{self, DataOptions, MatchOptions, Player, Tally};
 use stardust::train;
 use std::collections::HashMap;
+#[cfg(unix)]
 use std::io::IsTerminal;
 use std::sync::Arc;
 use std::time::Instant;
@@ -58,11 +59,11 @@ pub fn main() {
             println!("{}", cli::version());
             Ok(())
         }
+        Some(name) if rest.iter().any(|a| a == "--help" || a == "-h") => cli::help(Some(name)),
         Some("uci") => {
             stardust::uci::run();
             Ok(())
         }
-        Some(name) if rest.iter().any(|a| a == "--help" || a == "-h") => cli::help(Some(name)),
         Some("perft") => run_perft(rest),
         // The board's own options work without the word play.
         #[cfg(unix)]
