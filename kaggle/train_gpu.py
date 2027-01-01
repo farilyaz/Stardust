@@ -71,6 +71,7 @@ def material_class(queens, rooks, minors):
     """0 to 3 from one side's pieces, as in src/inputs.rs."""
     return 2 * (queens > 0).long() + (2 * rooks + minors >= 5).long()
 MID = 64  # neurons in the middle stage of a narrowing head
+ROOM = 1  # --room 2 lets the second layer's weights reach twice as far, in steps twice as coarse
 NOVA_QP = 127  # the pairwise product's int8 scale in the engine
 PACKED = True  # feature lists of 32 pieces, not 64 squares; the sums are the same
 STREAM_CHUNK, STREAM_MIX = 4096, 2048  # --stream: positions per chunk, chunks mixed (8M a block)
@@ -409,9 +410,10 @@ class Nova(torch.nn.Module):
 
     def clamp_weights(self):
         with torch.no_grad():
-            for t in (self.ft, self.factor, self.fb, self.w2, *((self.wu, self.wv) if self.blocks else ()),
+            for t in (self.ft, self.factor, self.fb, *((self.wu, self.wv) if self.blocks else ()),
                       *((self.wa, self.w3) if self.mid >= 0 else ()), *((self.mu, self.mv) if self.mid > 0 else ())):
                 t.clamp_(-LIMIT, LIMIT)
+            self.w2.clamp_(-LIMIT * ROOM, LIMIT * ROOM)
             if hasattr(self, "pairs"):
                 self.pairs.clamp_(-127 / QA, 127 / QA)  # one byte in the engine
             if BIG:  # the pieces' sums of two weights of at most LIMIT fit 127 steps of 8/255
@@ -457,7 +459,8 @@ class Nova(torch.nn.Module):
         act = act + (torch.floor(act * NOVA_QP + 1e-3) / NOVA_QP - act).detach()
         n = len(bucket)
         # [panel][position][bucket x neurons], then back to all the neurons of a bucket
-        w2 = self.stored(self.w2).unflatten(1, (self.panels, -1)).transpose(0, 1).flatten(1, 2)
+        w2 = self.w2 + (torch.round(self.w2 * QB / ROOM) / QB * ROOM - self.w2).detach() if ROOM > 1 else self.stored(self.w2)
+        w2 = w2.unflatten(1, (self.panels, -1)).transpose(0, 1).flatten(1, 2)
         y = torch.bmm(act.transpose(0, 1), w2.transpose(1, 2)).unflatten(2, (NOVA_BUCKETS, -1)).permute(1, 2, 0, 3).flatten(2)
         y = y[torch.arange(n, device=y.device), bucket] + self.b2[bucket]
         if self.watch is not None:
@@ -537,7 +540,7 @@ def save_big(net, path):
     byte = lambda t, scale: (rounded(r, scale).astype("<i1").tobytes() for r in t.split(8192))
     parts = [b"SDNNUE20", struct.pack("<II", net.h, len(pieces) + len(rest)), bytes([net.w2.shape[1], NOVA_L3, NOVA_BUCKETS, PIECE_SHIFT]),
              rounded(net.fb.clamp(-LIMIT, LIMIT), QA).astype("<i2").tobytes(), *byte(pieces, QA / (1 << PIECE_SHIFT)), *byte(rest, QA),
-             rounded(banked(net.w2.detach()).clamp(-LIMIT, LIMIT), QB).astype("<i1").tobytes(), *map(f32, head_floats(net))]
+             rounded((banked(net.w2.detach()) / ROOM).clamp(-LIMIT, LIMIT), QB).astype("<i1").tobytes(), *map(f32, head_floats(net))]
     with open(path + ".tmp", "wb") as f:
         f.writelines(parts)
     os.replace(path + ".tmp", path)
@@ -1388,7 +1391,10 @@ def main():
                     help="decay of the weight average kept beside the weights (0: none)")
     ap.add_argument("--muon", action="store_true", help="nova: train the hidden layers' weights with Muon, the rest with Adam as always")
     ap.add_argument("--threads", type=int, default=0, help="CPU threads for PyTorch (0: its default)")
+    ap.add_argument("--room", type=int, default=1, help="big network: how many times further the second layer's weights may reach (a file with more than 1 needs an engine that knows it)")
     args = ap.parse_args()
+    global ROOM
+    ROOM = args.room
     if args.threads:
         torch.set_num_threads(args.threads)
     if args.watch:
