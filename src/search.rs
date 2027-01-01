@@ -255,12 +255,14 @@ impl Searcher {
         mut info: impl FnMut(&Report),
     ) -> Report {
         self.tt.new_search();
-        // In a timed search with tablebases, the tables pick the move outright,
-        // unless the root moves are restricted.
-        if limits.hard.is_some()
-            && limits.searchmoves.is_empty()
-            && !self.ponder.load(Ordering::Relaxed)
-        {
+        // With tablebases, the tables pick the move outright: a search sees that every move keeps
+        // the win, but not which one gets on with it. Only endless analysis goes on thinking, and
+        // a search of chosen root moves. While pondering, the answer waits for `ponderhit`.
+        let endless = limits.hard.is_none()
+            && limits.nodes.is_none()
+            && limits.depth.is_none()
+            && limits.mate.is_none();
+        if !endless && limits.searchmoves.is_empty() {
             if let Some((m, wdl, _)) = crate::syzygy::probe_root(board) {
                 use crate::syzygy::Wdl;
                 let score = match wdl {

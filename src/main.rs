@@ -255,9 +255,9 @@ fn report(t: &Tally, elo0: f64, elo1: f64) {
     let (elo, err) = t.elo();
     let llr = t.llr(elo0, elo1);
     let verdict = match llr {
-        l if l >= 2.944 => "stronger (SPRT passed)",
-        l if l <= -2.944 => "not stronger (SPRT failed)",
-        _ => "inconclusive",
+        l if l >= 2.944 => format!("passed, {elo1:+} Elo fits far better than {elo0:+}"),
+        l if l <= -2.944 => format!("failed, {elo0:+} Elo fits far better than {elo1:+}"),
+        _ => "undecided".to_string(),
     };
     println!("wins {} draws {} losses {}", t.wins, t.draws, t.losses);
     let [p0, p1, p2, p3, p4] = t.pairs;
