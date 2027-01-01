@@ -17,6 +17,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 env = lambda name, default: int(os.environ.get(name, default))
 NODES, STAGE, CHUNK = env("NODES", 20000), env("STAGE", 300), env("CHUNK", 10)
 CHECK, LAST, THREADS, PROOF = env("CHECK", 150), env("LAST", 12), env("THREADS", 1), env("PROOF", 0)
+SEED = env("SEED", 0)  # another number on each machine, so that no two play the same games
 UNTIL = env("UNTIL", 0)  # seconds since 1970: no more learning after this, only the proof
 late = lambda: UNTIL and time.time() > UNTIL
 RULES = ["far above, 1-3 plies", "far above, 4+ plies", "far below", "passing, how much",
@@ -116,7 +117,7 @@ def main(net):
             subprocess.run(["nice", at("engine"), "nudge-rules", "--net", net, "--book", at("varied.txt"),
                             "--nodes", str(NODES), "--threads", str(THREADS),
                             "--games", str(10 * min(CHUNK, STAGE - done)),
-                            "--seed", str(s["stage"] * 10000 + done), "--dials", " ".join(map(str, s["middle"])),
+                            "--seed", str(SEED + s["stage"] * 10000 + done), "--dials", " ".join(map(str, s["middle"])),
                             "--out", out], check=True)
             open(at("REPORT.txt"), "w").write(report(s))
         if late():
