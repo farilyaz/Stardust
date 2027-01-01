@@ -110,7 +110,16 @@ cutechess-cli -engine cmd=stardust name=Stardust -engine cmd=stockfish \
 
 </details>
 
-To run the website on your own computer, use `cargo run --release -- serve` and open <http://localhost:8080>.
+To run the website on your own computer, use `cargo run --release -- serve` and open http://localhost:8080. Pass options after `serve` to customize the local server:
+
+```sh
+cargo run --release -- serve --port 3000 --net nets/stardust.nnue --threads 4 --engines path/to/engine1,path/to/engine2
+```
+
+- `--port` (default `8080`): listen on a different port.
+- `--net` (default built-in): path to an NNUE weights file, or `classic` for the hand-written evaluation.
+- `--threads` (default `4`): number of search threads.
+- `--engines path,path`: comma-separated UCI engines to add as Arena opponents.
 
 ## Contributing
 
