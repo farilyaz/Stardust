@@ -136,27 +136,43 @@ fn grain(ground: Ground, dark: bool, sq: usize, i: usize, j: usize) -> f32 {
     }
 }
 
-/// The pieces for squares of `n` dots, in the middle of them where they are drawn smaller.
+/// Whether squares of `n` dots have the slim pieces, drawn for block characters.
+fn slim(n: usize) -> bool {
+    matches!(n, 8 | 12 | 16 | 20)
+}
+
+/// The pieces for squares of `n` dots.
 fn sprites(n: usize) -> Vec<Vec<u8>> {
-    let size = match n {
-        18 => 16,
-        14 => 12,
-        _ => n,
-    };
-    let pad = (n - size) / 2;
+    if n < 8 {
+        return Vec::new();
+    }
     let names = ["pawn", "knight", "bishop", "rook", "queen", "king"];
     let text = include_str!("pieces.txt");
-    let find = |name: &&str| {
-        let lines = text.lines().skip_while(|l| *l != format!("{size} {name}")).skip(1);
-        let mut sprite = vec![b'.'; n * n];
-        let mut any = false;
-        for (y, line) in lines.take(size).enumerate() {
-            sprite[(y + pad) * n + pad..][..size].copy_from_slice(line.as_bytes());
-            any = true;
-        }
-        any.then_some(sprite)
+    let rows = |title: String, count: usize| -> Vec<&[u8]> {
+        text.lines().skip_while(|l| *l != title).skip(1).take(count).map(str::as_bytes).collect()
     };
-    names.iter().filter_map(find).collect()
+    let find = |name: &&str| {
+        let mut sprite = vec![b'.'; n * n];
+        if slim(n) {
+            let art = rows(format!("slim {n} {name}"), n / 2);
+            for (i, dot) in sprite.iter_mut().enumerate() {
+                *dot = art[i / n / 2][i % n];
+            }
+            return sprite;
+        }
+        // The others have square dots, and lie in the middle of their square.
+        let size = if (24..32).contains(&n) { 12 } else { 16 };
+        let scale = n / size;
+        let pad = (n - size * scale) / 2;
+        let art = rows(format!("{size} {name}"), size);
+        for y in 0..size * scale {
+            for x in 0..size * scale {
+                sprite[(y + pad) * n + pad + x] = art[y / scale][x / scale];
+            }
+        }
+        sprite
+    };
+    names.iter().map(find).collect()
 }
 
 impl Canvas {
@@ -170,9 +186,9 @@ impl Canvas {
         }
     }
 
-    /// Whether there is room for drawn pieces. Open boards need the lines of the larger ones.
-    pub fn drawn(&self, t: &Theme) -> bool {
-        !self.sprites.is_empty() && (self.n >= 8 || !t.open())
+    /// Whether there is room for drawn pieces.
+    pub fn drawn(&self) -> bool {
+        !self.sprites.is_empty()
     }
 
     fn color(&self, t: &Theme, (side, kind): Piece, i: usize) -> Option<Rgb> {
@@ -180,8 +196,8 @@ impl Canvas {
         let black = (side == Color::Black) as usize;
         Some(match self.sprites[kind as usize][i] {
             b'.' => return None,
-            // The smallest pieces are all one colour.
-            _ if self.n < 8 => t.ink(side),
+            b'x' if slim(self.n) => return None,
+            _ if slim(self.n) => t.ink(side),
             b'#' => shades[0],
             _ if self.look == Look::Flat => shades[3 - black],
             b'd' => shades[1],
@@ -207,7 +223,18 @@ impl Canvas {
             // Too small for anything but the colour.
             return base;
         }
-        mix(base, t.fleck, grain(t.ground, dark == 1, sq, i * 16 / n, j * 16 / n).min(1.0))
+        mix(
+            base,
+            t.fleck,
+            grain(
+                t.ground,
+                dark == 1,
+                sq,
+                i * 16 / n,
+                if slim(n) { j / 2 * 2 } else { j } * 16 / n,
+            )
+            .min(1.0),
+        )
     }
 
     pub fn draw(&mut self, t: &Theme, scene: &Scene, bits: &[Bit], now: f64) {
@@ -223,7 +250,7 @@ impl Canvas {
         let ground = &self.floor[t.name];
         for sq in 0..64 {
             let mut tint: Vec<(Rgb, f32)> = Vec::new();
-            if n < 8 && !t.open() {
+            if n < 8 {
                 // Without lines around them, both sides must stand out from the square.
                 tint.push(([20; 3], 0.25));
             }
@@ -262,8 +289,8 @@ impl Canvas {
                     };
                     let mut c = match () {
                         _ if t.ground == Ground::Grid || t.frame.is_none() => base,
-                        _ if n >= 12 && a == 0 => mix(base, [255; 3], 0.16),
-                        _ if n >= 12 && z == n - 1 => mix(base, [0; 3], 0.08),
+                        _ if !slim(n) && a == 0 => mix(base, [255; 3], 0.16),
+                        _ if !slim(n) && z == n - 1 => mix(base, [0; 3], 0.08),
                         _ => base,
                     };
                     // How far from the middle, and from the nearest corner.
@@ -297,8 +324,8 @@ impl Canvas {
                 }
             }
         }
-        if self.drawn(t) {
-            if n >= 10 && t.frame.is_some() {
+        if self.drawn() {
+            if !slim(n) && t.frame.is_some() {
                 // A short shadow to the right.
                 for &((_, kind), x, y) in &scene.pieces {
                     for i in 0..n * n {
@@ -312,14 +339,11 @@ impl Canvas {
             for &(piece, x, y) in &scene.pieces {
                 for i in 0..n * n {
                     let (x, y) = (x + (i % n) as i32, y + (i / n) as i32);
-                    if let Some(c) = self.color(t, piece, i) {
-                        // On an open board the outline is whatever shows on the ground there.
-                        let outline = t.open() && self.outer(piece.1, i);
-                        let c = match self.at(x, y) {
-                            Some(CLEAR) if outline => [255; 3],
-                            Some(_) if outline => [0; 3],
-                            _ => c,
-                        };
+                    let c = match t.open() {
+                        true => self.printed(piece, i, self.at(x, y)),
+                        false => self.color(t, piece, i),
+                    };
+                    if let Some(c) = c {
                         self.dot(x, y, c);
                     }
                 }
@@ -336,12 +360,46 @@ impl Canvas {
         }
     }
 
+    /// A dot of a piece on an open board, as in a printed book: each side is solid on one kind
+    /// of square and drawn in lines on the other.
+    fn printed(&self, (side, kind): Piece, i: usize, under: Option<Rgb>) -> Option<Rgb> {
+        let dot = self.sprites[kind as usize][i];
+        let white = side == Color::White;
+        let ground = under? == CLEAR;
+        // What stands out here.
+        let ink = if ground { [255; 3] } else { [0; 3] };
+        if slim(self.n) {
+            let solid = white == ground;
+            return match dot {
+                b'.' => None,
+                b'x' if solid => None,
+                _ if solid => Some(ink),
+                // Too small for lines: grey, on its own colour.
+                b'#' if self.n < 16 && under != Some([255; 3]) && !ground => Some([255; 3]),
+                b'#' if self.n < 16 => Some(if white { [168; 3] } else { [112; 3] }),
+                b'#' | b'x' => Some(ink).filter(|_| self.n >= 16),
+                _ if white => Some([255; 3]),
+                _ => None,
+            };
+        }
+        match dot {
+            b'.' => None,
+            _ if self.outer(kind, i) => Some(ink),
+            b'#' => Some(if white { [0; 3] } else { [255; 3] }),
+            _ => Some(if white { [255; 3] } else { [0; 3] }),
+        }
+    }
+
     /// Whether a dot of a piece lies on its rim.
     fn outer(&self, kind: Kind, i: usize) -> bool {
-        let (n, sprite) = (self.n, &self.sprites[kind as usize]);
-        let (x, y) = (i % n, i / n);
-        let rim = x == 0 || y == 0 || x == n - 1 || y == n - 1;
-        rim || [i - 1, i + 1, i - n, i + n].iter().any(|&k| sprite[k] == b'.')
+        let (n, sprite) = (self.n as i32, &self.sprites[kind as usize]);
+        let thick = if n < 24 { 1 } else { 2 };
+        let (x, y) = (i as i32 % n, i as i32 / n);
+        let out = |x: i32, y: i32| {
+            let inside = (0..n).contains(&x) && (0..n).contains(&y);
+            !inside || sprite[(y * n + x) as usize] == b'.'
+        };
+        [(-thick, 0), (thick, 0), (0, -thick), (0, thick)].iter().any(|d| out(x + d.0, y + d.1))
     }
 
     fn at(&self, x: i32, y: i32) -> Option<Rgb> {
@@ -396,7 +454,7 @@ impl Canvas {
         push: [f32; 2],
         now: f64,
     ) -> Vec<Bit> {
-        if !self.drawn(t) {
+        if !self.drawn() {
             return Vec::new();
         }
         let n = self.n;
@@ -429,10 +487,10 @@ mod tests {
 
     #[test]
     fn every_size_has_every_piece() {
-        for n in [6, 8, 10, 12, 14, 16, 18] {
+        for n in [8, 12, 16, 18, 20, 24, 28, 32, 36] {
             let c = Canvas::new(n);
             assert!(c.sprites.len() == 6 && c.sprites.iter().all(|s| s.len() == n * n), "{n}");
         }
-        assert!(!Canvas::new(4).drawn(&crate::tui::theme::THEMES[0]));
+        assert!(!Canvas::new(4).drawn());
     }
 }

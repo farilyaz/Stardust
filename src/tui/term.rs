@@ -277,19 +277,11 @@ impl Term {
     pub fn board(&mut self, c: &Canvas, x: usize, y: usize, w: usize, h: usize) {
         let (n, wide) = (c.n, 8 * c.n);
         if self.pictures == Pictures::None {
-            // Each character shows two dots, one above the other.
-            for cy in 0..4 * n {
-                for cx in 0..wide {
-                    let (top, low) = (c.px[2 * cy * wide + cx], c.px[(2 * cy + 1) * wide + cx]);
-                    let (ch, fg, bg) = match (top, low) {
-                        (CLEAR, CLEAR) => (' ', None, None),
-                        (CLEAR, _) => ('▄', Some(low), None),
-                        (_, CLEAR) => ('▀', Some(top), None),
-                        _ if top == low => (' ', None, Some(low)),
-                        _ => ('▀', Some(top), Some(low)),
-                    };
-                    self.grid[(y + cy) * self.cols + x + cx] =
-                        Cell { ch, fg, bg, style: Style::Plain };
+            // Each character covers two dots by four.
+            for cy in 0..8 * h {
+                for cx in 0..8 * w {
+                    let at = |i: usize| c.px[(4 * cy + i / 2) * wide + 2 * cx + i % 2];
+                    self.grid[(y + cy) * self.cols + x + cx] = block(std::array::from_fn(at));
                 }
             }
             return;
@@ -415,6 +407,56 @@ impl Term {
         let _ = out.flush();
         self.out.clear();
     }
+}
+
+/// Block characters, and which of two by four dots they fill: the top left dot is the lowest bit.
+const BLOCKS: [(char, u8); 16] = [
+    ('▀', 0x0f),
+    ('▄', 0xf0),
+    ('▌', 0x55),
+    ('▐', 0xaa),
+    ('▂', 0xc0),
+    ('▆', 0xfc),
+    ('▘', 0x05),
+    ('▝', 0x0a),
+    ('▖', 0x50),
+    ('▗', 0xa0),
+    ('▚', 0xa5),
+    ('▞', 0x5a),
+    ('▛', 0x5f),
+    ('▜', 0xaf),
+    ('▙', 0xf5),
+    ('▟', 0xfa),
+];
+
+/// The character and its two colours that come nearest to these dots.
+fn block(dots: [Rgb; 8]) -> Cell {
+    let apart = |a: Rgb, b: Rgb| match (a, b) {
+        _ if a == b => 0,
+        (CLEAR, _) | (_, CLEAR) => 600,
+        _ => (0..3).map(|i| a[i].abs_diff(b[i]) as u32).sum(),
+    };
+    // Of the dots in `mask`, the colour that is nearest to all of them, and how far off it is.
+    let pick = |mask: u8| {
+        let those = || (0..8).filter(move |i| mask >> i & 1 == 1).map(|i| dots[i]);
+        let off = |c: Rgb| those().map(|d| apart(c, d)).sum::<u32>();
+        those().map(|c| (off(c), c)).min_by_key(|p| p.0).unwrap()
+    };
+    let some = |c: Rgb| Some(c).filter(|&c| c != CLEAR);
+    let (mut best, plain) = pick(0xff);
+    let mut cell = Cell { bg: some(plain), ..EMPTY };
+    for (ch, mask) in BLOCKS {
+        if best == 0 {
+            break;
+        }
+        let ((a, fg), (b, bg)) = (pick(mask), pick(!mask));
+        // Only the ground can be left to the terminal; another character has it the other way.
+        if fg != CLEAR && a + b < best {
+            best = a + b;
+            cell = Cell { ch, fg: Some(fg), bg: some(bg), style: Style::Plain };
+        }
+    }
+    cell
 }
 
 /// The first key in `b` and its length; None if it is not complete.

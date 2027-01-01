@@ -1606,7 +1606,7 @@ impl App {
                 }
             }
             t.board(canvas, p.x, p.y, p.w, p.h);
-            if !canvas.drawn(theme) {
+            if !canvas.drawn() {
                 for &((side, kind), x, y) in &scene.pieces {
                     let n = canvas.n as i32;
                     let (x, y) = ((x + n / 2).div_euclid(n), (y + n / 2).div_euclid(n));
@@ -1761,7 +1761,7 @@ pub fn run(look: &str, chosen: &str, file: &str, fen: &str) -> Result<(), String
             let pictures = t.pictures != Pictures::None;
             app.wide = t.cols;
             app.place = layout(t.cols, t.rows, t.cell, pictures).unwrap_or_default();
-            let n = if pictures { 18 } else { 2 * app.place.h };
+            let n = if pictures { 18 } else { 4 * app.place.h };
             if n != canvas.n && n > 0 {
                 canvas = Canvas::new(n);
                 app.bits.clear();
