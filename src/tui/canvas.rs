@@ -36,6 +36,8 @@ pub struct Scene {
     pub loose: Vec<usize>,
     /// The square chosen with the keys.
     pub cursor: Option<usize>,
+    /// Squares that show what a pawn may become.
+    pub offers: Vec<usize>,
 }
 
 /// How the pieces are drawn.
@@ -134,14 +136,27 @@ fn grain(ground: Ground, dark: bool, sq: usize, i: usize, j: usize) -> f32 {
     }
 }
 
+/// The pieces for squares of `n` dots, in the middle of them where they are drawn smaller.
 fn sprites(n: usize) -> Vec<Vec<u8>> {
+    let size = match n {
+        18 => 16,
+        14 => 12,
+        _ => n,
+    };
+    let pad = (n - size) / 2;
     let names = ["pawn", "knight", "bishop", "rook", "queen", "king"];
     let text = include_str!("pieces.txt");
     let find = |name: &&str| {
-        let mut lines = text.lines().skip_while(|l| *l != format!("{n} {name}")).skip(1);
-        lines.by_ref().take(n).flat_map(str::bytes).collect::<Vec<u8>>()
+        let lines = text.lines().skip_while(|l| *l != format!("{size} {name}")).skip(1);
+        let mut sprite = vec![b'.'; n * n];
+        let mut any = false;
+        for (y, line) in lines.take(size).enumerate() {
+            sprite[(y + pad) * n + pad..][..size].copy_from_slice(line.as_bytes());
+            any = true;
+        }
+        any.then_some(sprite)
     };
-    names.iter().map(find).filter(|s| !s.is_empty()).collect()
+    names.iter().filter_map(find).collect()
 }
 
 impl Canvas {
@@ -224,6 +239,9 @@ impl Canvas {
             if scene.check == Some(sq) {
                 tint.push((ALARM, 0.7));
             }
+            if scene.offers.contains(&sq) {
+                tint = vec![(t.hot, 0.9)];
+            }
             let dot = scene.dots.iter().find(|d| d.0 == sq);
             if n < 8 && dot.is_some_and(|d| d.1) {
                 tint.push((ALARM, 0.45));
@@ -253,7 +271,11 @@ impl Canvas {
                     let edge = |v: usize| v.min(n - 1 - v);
                     let marked = match dot {
                         Some((_, true)) => n >= 8 && edge(i) + edge(j) < n / 4,
-                        Some(_) => off(i).max(off(j)) < (n / 4).max(2),
+                        Some(_) => {
+                            // Round, where there are enough dots for it.
+                            let near = off(i).max(off(j)) < (n / 3).max(2);
+                            near && (n < 12 || off(i) + off(j) < n / 2)
+                        }
                         None => false,
                     };
                     if marked {
@@ -407,7 +429,7 @@ mod tests {
 
     #[test]
     fn every_size_has_every_piece() {
-        for n in [6, 8, 10, 12, 16] {
+        for n in [6, 8, 10, 12, 14, 16, 18] {
             let c = Canvas::new(n);
             assert!(c.sprites.len() == 6 && c.sprites.iter().all(|s| s.len() == n * n), "{n}");
         }

@@ -4,7 +4,7 @@ use super::png;
 use super::record::{find, Record, LIBRARY};
 use super::sound::Sound;
 use super::term::{Cell, Key, Pictures, Style, Term};
-use super::theme::{mix, Rgb, THEMES};
+use super::theme::{mix, Rgb, CLEAR, THEMES};
 use super::train::{self, Task};
 use crate::board::Board;
 use crate::types::*;
@@ -13,39 +13,74 @@ use std::time::{Duration, Instant};
 /// Seconds between moves when a game plays itself.
 const SPEEDS: [f64; 8] = [2.5, 1.6, 1.0, 0.65, 0.4, 0.25, 0.15, 0.09];
 
-/// Each command, what it takes, and what it does.
-const COMMANDS: [(&str, &str, &str); 30] = [
-    ("new", "[5+3]", "new game, with clocks if given"),
-    ("960", "[0-959]", "new game with shuffled pieces"),
-    ("continue", "", "the game you left last time"),
-    ("undo", "", "take a move back"),
-    ("flip", "[auto]", "turn the board; auto: each move"),
-    ("puzzle", "[n]", "mate in two"),
-    ("guess", "<n>", "find the winner's moves in a game"),
-    ("find", "", "click the named squares, 30 s"),
-    ("hint", "", "which piece, in a puzzle or guess"),
-    ("stop", "", "leave a puzzle or guess"),
-    ("threats", "", "show pieces that can be won"),
-    ("blind", "", "hide the pieces"),
-    ("mark", "<e4|e2e4>", "a square or arrow, or right drag"),
-    ("games", "", "list famous games"),
-    ("watch", "<n>", "play one of them"),
-    ("speed", "<1-8>", "how fast it plays"),
-    ("moves", "", "the whole game"),
-    ("open", "<file>", "read a pgn"),
-    ("save", "<file>", "write a pgn"),
-    ("picture", "[file]", "write the board as a png"),
-    ("pgn", "", "copy the game"),
-    ("fen", "[fen]", "copy or set the position"),
-    ("info", "", "players, opening, material"),
-    ("theme", "[name]", "colours"),
-    ("pieces", "", "shaded or flat"),
-    ("sound", "", "on or off"),
-    ("resign", "", ""),
-    ("draw", "", ""),
-    ("help", "", ""),
-    ("quit", "", ""),
+/// Each command, what it takes, and what it does, under the headings of the help page.
+type Command = (&'static str, &'static str, &'static str);
+const COMMANDS: [(&str, &[Command]); 4] = [
+    (
+        "play",
+        &[
+            ("new", "[5+3]", "new game, with clocks if given"),
+            ("960", "[0-959]", "new game, shuffled pieces"),
+            ("continue", "", "the game you left last time"),
+            ("undo", "", "take a move back"),
+            ("resign", "", "give up"),
+            ("draw", "", "call it even"),
+            ("info", "", "players, opening, material"),
+        ],
+    ),
+    (
+        "train",
+        &[
+            ("puzzle", "[n]", "mate in two"),
+            ("guess", "<n>", "find the winner's moves"),
+            ("find", "", "click the named squares, 30 s"),
+            ("hint", "", "which piece to move"),
+            ("stop", "", "leave a puzzle or guess"),
+            ("blind", "", "hide the pieces"),
+            ("threats", "", "show pieces that can be won"),
+        ],
+    ),
+    (
+        "games",
+        &[
+            ("games", "", "famous ones, to watch"),
+            ("watch", "<n>", "play one of them"),
+            ("speed", "<1-8>", "how fast it plays"),
+            ("moves", "", "the whole game"),
+            ("open", "<file>", "read a pgn"),
+            ("save", "<file>", "write a pgn"),
+            ("pgn", "", "copy the game"),
+            ("fen", "[fen]", "copy or set the position"),
+        ],
+    ),
+    (
+        "board",
+        &[
+            ("theme", "[name]", "choose the colours"),
+            ("pieces", "", "shaded or flat"),
+            ("flip", "[auto]", "turn it; auto: each move"),
+            ("mark", "<e4|e2e4>", "a square or an arrow"),
+            ("picture", "[file]", "write it as a png"),
+            ("sound", "", "on or off"),
+            ("help", "", "this page"),
+            ("quit", "", "or ctrl-c"),
+        ],
+    ),
 ];
+
+/// The keys, for the help page.
+const KEYS: [(&str, &str); 6] = [
+    ("e4 Nf3 O-O g1f3", "a move, or use the mouse"),
+    ("← →", "step through the game"),
+    ("space", "play it, or stop"),
+    ("↑ ↓", "what you typed before"),
+    ("tab", "complete, or move by arrow keys"),
+    ("right drag", "draw an arrow"),
+];
+
+fn every_command() -> impl Iterator<Item = &'static Command> {
+    COMMANDS.iter().flat_map(|group| group.1)
+}
 
 /// How long one board fades into the next, and how long the pieces take to arrive.
 const FADE: f64 = 0.4;
@@ -70,12 +105,22 @@ struct Layout {
     h: usize,
     /// The line with the moves; the prompt is under it.
     line: usize,
+    /// Where the column beside the board starts, if there is room for one.
+    side: Option<usize>,
 }
+
+/// How wide the column beside the board is, and the gap before it.
+const SIDE: usize = 22;
+const GAP: usize = 4;
+
+/// Words on a line, each from its own column.
+type Line = Vec<(usize, String, Style)>;
 
 /// Lines shown in place of the board.
 struct Page {
-    lines: Vec<String>,
-    games: bool,
+    lines: Vec<Line>,
+    /// The chosen line, on the page with the games.
+    chosen: Option<usize>,
     /// The first line shown.
     top: usize,
 }
@@ -107,8 +152,12 @@ struct App {
     ending: Option<f64>,
     fell: bool,
     clock: Option<([f64; 2], f64)>,
+    /// While a theme is being chosen: the one to go back to.
+    choosing: Option<usize>,
     sound: Sound,
     place: Layout,
+    /// Columns of the window.
+    wide: usize,
     quit: bool,
     copied: Option<String>,
     look: Look,
@@ -142,17 +191,29 @@ fn folder() -> Option<std::path::PathBuf> {
 }
 
 fn layout(cols: usize, rows: usize, cell: Option<(f32, f32)>, pictures: bool) -> Option<Layout> {
-    (1..=8).rev().filter(|&h| pictures || h != 7).find_map(|h| {
+    (1..=9).rev().find_map(|h| {
         let tall = cell.filter(|_| pictures).map_or(2.0, |(x, y)| y / x);
         let w = (h as f32 * tall).round() as usize;
         // The board, its letters, the moves and the prompt.
         let need = 8 * h + 3;
         (8 * w + 4 <= cols && need <= rows).then(|| {
-            let spare = rows - need;
-            let y = (spare >= 2) as usize;
-            Layout { x: 3, y, w, h, line: y + 8 * h + 1 + (spare >= 1) as usize }
+            let gap = (rows > need) as usize;
+            let y = (rows - need - gap).div_ceil(2);
+            let beside = h > 1 && 8 * w + 4 + GAP + SIDE <= cols;
+            let wide = 8 * w + 4 + if beside { GAP + SIDE - 2 } else { 0 };
+            let x = (cols - wide) / 2 + 2;
+            let side = beside.then_some(x + 8 * w + GAP);
+            Layout { x, y, w, h, line: y + 8 * h + 1 + gap, side }
         })
     })
+}
+
+fn clock_text(s: f64) -> String {
+    let tenths = (s * 10.0).ceil() as u64;
+    match tenths {
+        0..200 => format!("{}.{}", tenths / 10, tenths % 10),
+        _ => format!("{}:{:02}", s.ceil() as u64 / 60, s.ceil() as u64 % 60),
+    }
 }
 
 /// Writes a file, never over an existing one.
@@ -205,8 +266,10 @@ impl App {
             ending: None,
             fell: false,
             clock: None,
+            choosing: None,
             sound: Sound::new(),
             place: Layout::default(),
+            wide: 0,
             quit: false,
             copied: None,
             look: Look::Shaded,
@@ -530,7 +593,7 @@ impl App {
 
     /// The commands that start like the first word.
     fn commands(word: &str) -> Vec<(&'static str, &'static str)> {
-        let fits = COMMANDS.iter().filter(|c| word.len() > 1 && c.0.starts_with(word));
+        let fits = every_command().filter(|c| word.len() > 1 && c.0.starts_with(word));
         fits.map(|c| (c.0, c.1)).collect()
     }
 
@@ -564,7 +627,7 @@ impl App {
         self.recall = self.past.len();
         let line = typed.trim_start_matches('/');
         let (word, rest) = line.split_once(' ').unwrap_or((line, ""));
-        let known = COMMANDS.iter().find(|c| c.0 == word).map(|c| c.0);
+        let known = every_command().find(|c| c.0 == word).map(|c| c.0);
         let mut could = Vec::new();
         if known.is_none() {
             // The start of a move is enough when only one goes on like that.
@@ -578,6 +641,14 @@ impl App {
         }
         match (known, &Self::commands(word)[..]) {
             (Some(name), _) | (None, &[(name, _)]) => self.run(name, rest.trim(), now),
+            _ if could.len() == 4
+                && could.iter().all(|m| {
+                    m.promotion().is_some()
+                        && (m.from(), m.to()) == (could[0].from(), could[0].to())
+                }) =>
+            {
+                self.promote = could;
+            }
             _ if !could.is_empty() => {
                 let name = |m: &Move| crate::game::san(self.board(), *m);
                 let names: Vec<String> = could.iter().map(name).collect();
@@ -688,7 +759,7 @@ impl App {
             }
             "moves" => {
                 let moves = self.moves(usize::MAX / 4);
-                let mut lines = Vec::new();
+                let mut lines: Vec<String> = Vec::new();
                 let mut line = String::new();
                 for (word, _) in &moves {
                     let first = word.contains('.') || Some(word) == moves.last().map(|m| &m.0);
@@ -701,7 +772,8 @@ impl App {
                     line.push(' ');
                 }
                 lines.push(line);
-                self.page = Some(Page { lines, games: false, top: 0 });
+                let lines = lines.into_iter().map(|l| vec![(0, l, Style::Plain)]).collect();
+                self.page = Some(Page { lines, chosen: None, top: 0 });
             }
             "undo" if self.task.is_some() => self.say("stop first"),
             "undo" => self.undo(now),
@@ -730,10 +802,15 @@ impl App {
                 let lines = LIBRARY.iter().enumerate().map(|(i, text)| {
                     let g = Record::from_pgn(text).unwrap();
                     let last = |name: &str| name.split(" and ").next().unwrap().to_string();
-                    let names = format!("{} - {}", last(&g.white), last(&g.black));
-                    format!("{}  {names:<38} {:>7}  {}", i + 1, g.result, &g.date[..4])
+                    vec![
+                        (2, (i + 1).to_string(), Style::Dim),
+                        (5, last(&g.white), Style::Plain),
+                        (22, last(&g.black), Style::Plain),
+                        (42, g.result.clone(), Style::Dim),
+                        (51, g.date[..4].to_string(), Style::Dim),
+                    ]
                 });
-                self.page = Some(Page { lines: lines.collect(), games: true, top: 0 });
+                self.page = Some(Page { lines: lines.collect(), chosen: Some(0), top: 0 });
             }
             "watch" => match rest.parse::<usize>() {
                 Ok(n) if (1..=LIBRARY.len()).contains(&n) => {
@@ -784,16 +861,18 @@ impl App {
                 parts.extend(score.map(|v| format!("score {v:+.2}")));
                 self.say(parts.join(", "));
             }
-            "theme" => {
-                self.theme = match THEMES.iter().position(|t| t.name == rest) {
-                    Some(i) => i,
-                    None if rest.is_empty() => (self.theme + 1) % THEMES.len(),
-                    None => {
-                        return self.say(format!("themes: {}", THEMES.map(|t| t.name).join(" ")))
+            "theme" => match THEMES.iter().position(|t| t.name == rest) {
+                Some(i) => {
+                    self.theme = i;
+                    self.say(format!("theme {rest}"));
+                }
+                None => {
+                    self.choosing = Some(self.theme);
+                    if !rest.is_empty() {
+                        self.say(format!("no theme {rest}, but these"));
                     }
-                };
-                self.say(format!("theme {}", THEMES[self.theme].name));
-            }
+                }
+            },
             "sound" => {
                 self.sound.switch();
                 self.say(if self.sound.on { "sound on" } else { "sound off" });
@@ -804,17 +883,52 @@ impl App {
             }
             "draw" => self.end("1/2-1/2", "by agreement", now),
             "help" => {
-                let mut lines = vec!["e4 Nf3 O-O g1f3   a move, or use the mouse".to_string()];
-                for (name, takes, what) in COMMANDS.iter().filter(|c| !c.2.is_empty()) {
-                    lines.push(format!("{:<17} {what}", format!("{name} {takes}")));
-                }
-                lines.push("resign draw quit".into());
-                lines.push("← → step   space play   ↑ ↓ history".into());
-                lines.push("tab: complete, or move with the arrow keys".into());
-                self.page = Some(Page { lines, games: false, top: 0 });
+                let lines = self.help();
+                self.page = Some(Page { lines, chosen: None, top: 0 });
             }
             _ => self.quit = true,
         }
+    }
+
+    /// The help page: one column, or two where they fit.
+    fn help(&self) -> Vec<Line> {
+        const WIDE: usize = 52;
+        let part = |title: &str, rows: Vec<(String, &str)>| -> Vec<Line> {
+            let mut lines = vec![vec![(0, title.to_string(), Style::Bold)]];
+            let row = |(a, b): (String, &str)| {
+                vec![(0, a, Style::Plain), (18, b.to_string(), Style::Dim)]
+            };
+            lines.extend(rows.into_iter().map(row));
+            lines.push(Vec::new());
+            lines
+        };
+        let keys = part("keys", KEYS.iter().map(|k| (k.0.to_string(), k.1)).collect());
+        let [play, train, games, board] = COMMANDS.map(|(title, list)| {
+            part(title, list.iter().map(|c| (format!("{} {}", c.0, c.1), c.2)).collect())
+        });
+        let (left, right) = ([keys, play, train].concat(), [games, board].concat());
+        if self.wide < 2 * WIDE {
+            return [left, right].concat();
+        }
+        let mut lines = left;
+        for (line, more) in lines.iter_mut().zip(right) {
+            line.extend(more.into_iter().map(|(x, text, style)| (x + WIDE, text, style)));
+        }
+        lines
+    }
+
+    /// Where the lines of the page start, and how many are seen at once.
+    fn page_place(&self, page: &Page) -> (usize, usize) {
+        let ends = page.lines.iter().flatten().map(|w| w.0 + w.1.chars().count());
+        let free = self.wide.saturating_sub(ends.max().unwrap_or(0));
+        // Above the prompt, or further left when that leaves too little room.
+        (self.place.x.min(free).max(1), self.place.line - self.place.y - 1)
+    }
+
+    /// Opens the chosen game.
+    fn watch(&mut self, i: usize, now: f64) {
+        self.page = None;
+        self.run("watch", &(i + 1).to_string(), now);
     }
 
     // ---- Keys and mouse
@@ -865,7 +979,14 @@ impl App {
                 Key::Char('r' | 'R') => Kind::Rook,
                 Key::Char('b' | 'B') => Kind::Bishop,
                 Key::Char('n' | 'N') => Kind::Knight,
-                Key::Esc | Key::Back | Key::Press(..) => return self.promote.clear(),
+                Key::Press(x, y) => {
+                    let hit = self.under(x, y).map(|sq| self.shown(sq));
+                    match self.offers().iter().find(|o| Some(o.0) == hit) {
+                        Some(offer) => offer.1,
+                        None => return self.promote.clear(),
+                    }
+                }
+                Key::Esc | Key::Back => return self.promote.clear(),
                 _ => return,
             };
             let moves = std::mem::take(&mut self.promote);
@@ -875,12 +996,47 @@ impl App {
             return;
         }
         let empty = self.input.is_empty();
-        if let Some(page) = &mut self.page {
-            let most = page.lines.len().saturating_sub(self.place.line - self.place.y);
+        if let Some(old) = self.choosing {
+            let last = THEMES.len() - 1;
             match key {
-                Key::Up | Key::Wheel(-1) => return page.top = page.top.max(1) - 1,
-                Key::Down | Key::Wheel(_) => return page.top = (page.top + 1).min(most),
-                _ => {}
+                Key::Up | Key::Left | Key::Wheel(-1) => self.theme = self.theme.max(1) - 1,
+                Key::Down | Key::Right | Key::Wheel(_) => self.theme = (self.theme + 1).min(last),
+                Key::Home => self.theme = 0,
+                Key::End => self.theme = last,
+                Key::Enter => self.choosing = None,
+                Key::Esc => (self.theme, self.choosing) = (old, None),
+                Key::Press(x, y) => match self.theme_at(x, y) {
+                    Some(i) => self.theme = i,
+                    None => self.choosing = None,
+                },
+                Key::Char(' ') | Key::Release(..) | Key::Drag(..) => {}
+                // Somebody who types goes on with the theme shown.
+                _ => {
+                    self.choosing = None;
+                    return self.key(key, now);
+                }
+            }
+            return;
+        }
+        if let Some(mut page) = self.page.take() {
+            let most = page.lines.len().saturating_sub(self.page_place(&page).1);
+            let step: i32 = match key {
+                Key::Up | Key::Wheel(-1) => -1,
+                Key::Down | Key::Wheel(_) => 1,
+                _ => 0,
+            };
+            if let Some(i) = page.chosen {
+                let last = page.lines.len() - 1;
+                let i = (i as i32 + step).clamp(0, last as i32) as usize;
+                page.chosen = Some(i);
+                if key == Key::Enter && empty {
+                    return self.watch(i, now);
+                }
+            }
+            page.top = (page.top as i32 + step).clamp(0, most as i32) as usize;
+            self.page = Some(page);
+            if step != 0 {
+                return;
             }
         }
         if let Some(sq) = self.cursor.filter(|_| empty && self.page.is_none()) {
@@ -982,11 +1138,15 @@ impl App {
                 self.marks.clear();
             }
             Key::Press(_, y) if self.page.is_some() => {
-                let games = self.page.take().is_some_and(|p| p.games);
-                let row = (y + 1).saturating_sub(self.place.y);
-                if games && (1..=LIBRARY.len()).contains(&row) {
-                    self.run("watch", &row.to_string(), now);
+                let page = self.page.take().unwrap();
+                let row = y.checked_sub(self.place.y).map(|row| row + page.top);
+                if let Some(i) = row.filter(|&i| page.chosen.is_some() && i < page.lines.len()) {
+                    self.watch(i, now);
                 }
+            }
+            Key::Press(x, y) if self.task.is_none() && self.ply_at(x, y).is_some() => {
+                self.auto = false;
+                self.go(self.ply_at(x, y).unwrap(), now);
             }
             Key::Press(x, y) => {
                 if let Some(sq) = self.under(x, y) {
@@ -1198,10 +1358,24 @@ impl App {
         if self.blind {
             s.pieces.clear();
         }
+        for (sq, kind) in self.offers() {
+            let (x, y) = ((sq % 8) as i32 * n, (sq / 8) as i32 * n);
+            s.pieces.retain(|p| (p.1, p.2) != (x, y));
+            s.pieces.push(((self.board().stm, kind), x, y));
+            s.offers.push(sq);
+        }
         if matches!(self.task, Some(Task::Find { .. })) {
             s.pieces.clear();
         }
         s
+    }
+
+    /// What a pawn may become, on the squares from its goal inwards.
+    fn offers(&self) -> Vec<(usize, Kind)> {
+        let Some(goal) = self.promote.first().map(|&m| self.target(m)) else { return Vec::new() };
+        let kinds = [Kind::Queen, Kind::Rook, Kind::Bishop, Kind::Knight];
+        let at = |i: usize| if goal < 8 { goal + 8 * i } else { goal - 8 * i };
+        kinds.iter().enumerate().map(|(i, &k)| (at(i), k)).collect()
     }
 
     fn target(&self, m: Move) -> usize {
@@ -1243,6 +1417,123 @@ impl App {
         words.drain(a..z).collect()
     }
 
+    // ---- The column beside the board
+
+    /// Rows of the column for the moves: the first one, and how many.
+    fn rows(&self) -> (usize, usize) {
+        (self.place.y + 3, 8 * self.place.h - 6)
+    }
+
+    /// The moves in the column: column, row, text, and the ply after it.
+    fn column(&self) -> Vec<(usize, usize, String, usize)> {
+        let Some(x) = self.place.side else { return Vec::new() };
+        let (top, room) = self.rows();
+        let guess = matches!(self.task, Some(Task::Guess { .. }));
+        let known = if guess { self.at } else { self.game.plies.len() };
+        let first = &self.game.boards[0];
+        let odd = (first.stm == Color::Black) as usize;
+        let total = if known == 0 { 0 } else { (known + odd).div_ceil(2) };
+        let here = (self.at + odd).saturating_sub(1) / 2;
+        // The move shown stays in the middle, once there is something after it.
+        let from = (here + room / 2 + 1).min(total).saturating_sub(room);
+        let mut out = Vec::new();
+        for i in 0..known {
+            let (row, black) = ((i + odd) / 2, (i + odd) % 2);
+            if (from..from + room).contains(&row) {
+                let san = self.game.plies[i].san.clone();
+                out.push((x + 5 + 9 * black, top + row - from, san, i + 1));
+            }
+        }
+        if odd == 1 && from == 0 && known > 0 {
+            out.push((x + 5, top, "...".into(), usize::MAX));
+        }
+        for row in from..total.min(from + room) {
+            let number = format!("{:>3}", first.fullmove as usize + row);
+            out.push((x, top + row - from, number, usize::MAX));
+        }
+        out
+    }
+
+    /// The ply whose move is under a character.
+    fn ply_at(&self, x: usize, y: usize) -> Option<usize> {
+        let on = |w: &&(usize, usize, String, usize)| {
+            w.1 == y && (w.0..w.0 + 8).contains(&x) && w.3 != usize::MAX
+        };
+        self.column().iter().find(on).map(|w| w.3)
+    }
+
+    /// The themes that the column shows while one is chosen: the first, and how many.
+    fn themes(&self) -> (usize, usize) {
+        let room = (8 * self.place.h).min(THEMES.len());
+        ((self.theme + 1).saturating_sub(room / 2 + 1).min(THEMES.len() - room), room)
+    }
+
+    fn theme_at(&self, x: usize, y: usize) -> Option<usize> {
+        let (from, room) = self.themes();
+        let row = y.checked_sub(self.place.y).filter(|&r| r < room)?;
+        self.place.side.filter(|&s| x >= s).map(|_| from + row)
+    }
+
+    /// What a side has more of than the other, and by how much it leads.
+    fn lead(&self, side: Color) -> String {
+        let mut count = [[0i32; 6]; 2];
+        for (c, k) in squares().filter_map(|sq| self.board().piece_at(sq)) {
+            count[c.idx()][k as usize] += 1;
+        }
+        let (us, them) = (count[side.idx()], count[(!side).idx()]);
+        let worth = [1, 3, 3, 5, 9, 0];
+        let lead: i32 = (0..6).map(|k| worth[k] * (us[k] - them[k])).sum();
+        let mut text: String = (0..5)
+            .flat_map(|k| (0..us[k] - them[k]).map(move |_| ["♙ ", "♘ ", "♗ ", "♖ ", "♕ "][k]))
+            .collect();
+        if lead > 0 {
+            text += &format!("+{lead}");
+        }
+        text
+    }
+
+    /// The players, their clocks, and the moves between them.
+    fn beside(&self, t: &mut Term, x: usize) {
+        let p = self.place;
+        if self.choosing.is_some() {
+            let (from, room) = self.themes();
+            for (row, theme) in THEMES[from..from + room].iter().enumerate() {
+                let y = p.y + row;
+                for (i, &c) in theme.squares.iter().enumerate() {
+                    let c = Some(c).filter(|&c| c != CLEAR);
+                    for k in 0..2 {
+                        t.grid[y * t.cols + x + 2 + 2 * i + k].bg = c;
+                    }
+                }
+                let on = from + row == self.theme;
+                t.put(x, y, if on { ">" } else { " " }, None, Style::Bold);
+                let style = if on { Style::Bold } else { Style::Dim };
+                t.put(x + 8, y, theme.name, None, style);
+            }
+            return;
+        }
+        let g = &self.game;
+        for side in [Color::White, Color::Black] {
+            let low = (side == Color::White) != self.flip;
+            let (y, inner) = if low { (p.y + 8 * p.h - 1, -1) } else { (p.y, 1) };
+            let on = self.board().stm == side && !self.fell;
+            let style = if on { Style::Bold } else { Style::Dim };
+            let name = if side == Color::White { &g.white } else { &g.black };
+            let name = match name.as_str() {
+                "White" | "Black" => name.to_lowercase(),
+                _ => name.clone(),
+            };
+            let time = self.clock.map_or(String::new(), |c| clock_text(c.0[side.idx()]));
+            let name: String = name.chars().take(SIDE - time.len() - 1).collect();
+            t.put(x, y, &name, None, style);
+            t.put(x + SIDE - time.len(), y, &time, None, style);
+            t.put(x, (y as i32 + inner) as usize, &self.lead(side), None, Style::Dim);
+        }
+        for (x, y, text, ply) in self.column() {
+            t.put(x, y, &text, None, if ply == self.at { Style::Bold } else { Style::Dim });
+        }
+    }
+
     /// The edge around the board, which carries its letters.
     fn edge(&self, t: &mut Term, c: Rgb) {
         let p = self.place;
@@ -1266,12 +1557,12 @@ impl App {
     fn picture(&self, now: f64) -> Vec<u8> {
         const K: usize = 8;
         const EDGE: usize = 6;
-        let (mut canvas, theme) = (Canvas::new(16), &THEMES[self.theme]);
+        let (mut canvas, theme) = (Canvas::new(18), &THEMES[self.theme]);
         canvas.look = self.look;
-        canvas.draw(theme, &self.scene(16, now.max(self.arrived + ARRIVE)), &[], now);
-        let size = 128 + 2 * EDGE;
+        canvas.draw(theme, &self.scene(18, now.max(self.arrived + ARRIVE)), &[], now);
+        let size = 144 + 2 * EDGE;
         let dot = |x: usize, y: usize| match (x.checked_sub(EDGE), y.checked_sub(EDGE)) {
-            (Some(x), Some(y)) if x < 128 && y < 128 => canvas.px[y * 128 + x],
+            (Some(x), Some(y)) if x < 144 && y < 144 => canvas.px[y * 144 + x],
             _ => theme.frame.unwrap_or(theme.squares[1]),
         };
         let big: Vec<Rgb> =
@@ -1284,8 +1575,16 @@ impl App {
         t.wipe();
         if let Some(page) = &self.page {
             t.hide();
-            for (i, line) in page.lines.iter().skip(page.top).take(p.line - p.y).enumerate() {
-                t.put(1, p.y + i, line, None, Style::Plain);
+            let (x, room) = self.page_place(page);
+            for (i, line) in page.lines.iter().enumerate().skip(page.top).take(room) {
+                let y = p.y + i - page.top;
+                let on = page.chosen == Some(i);
+                for (at, text, style) in line {
+                    t.put(x + at, y, text, None, if on { Style::Bold } else { *style });
+                }
+                if on {
+                    t.put(x, y, ">", None, Style::Bold);
+                }
             }
         } else {
             let theme = &THEMES[self.wears];
@@ -1339,20 +1638,17 @@ impl App {
                     break;
                 }
                 t.put(p.x + i * p.w + (p.w - 1) / 2, p.y + 8 * p.h, &file, ink, style);
-                t.put(1, p.y + i * p.h + (p.h - 1) / 2, &rank, ink, style);
+                t.put(p.x - 2, p.y + i * p.h + (p.h - 1) / 2, &rank, ink, style);
+            }
+            if let Some(x) = p.side {
+                self.beside(t, x);
             }
         }
         // The moves, or what the last command said.
-        let mut room = (8 * p.w + 2).max(40).min(t.cols - 2);
-        if let Some((time, _)) = self.clock {
-            let show = |s: f64| {
-                let tenths = (s * 10.0).ceil() as u64;
-                match tenths {
-                    0..200 => format!("{}.{}", tenths / 10, tenths % 10),
-                    _ => format!("{}:{:02}", s.ceil() as u64 / 60, s.ceil() as u64 % 60),
-                }
-            };
-            let texts = time.map(show);
+        let mut room = (8 * p.w).max(40).min(t.cols - p.x - 1);
+        let beside = p.side.is_some() && self.page.is_none();
+        if let Some((time, _)) = self.clock.filter(|_| !beside) {
+            let texts = time.map(clock_text);
             let wide = texts[0].len() + texts[1].len() + 2;
             room = room.saturating_sub(wide);
             let style = |c: Color| {
@@ -1363,23 +1659,39 @@ impl App {
                     Style::Dim
                 }
             };
-            let x = t.put(1 + room, p.line, &texts[0], None, style(Color::White));
+            let x = t.put(p.x + room, p.line, &texts[0], None, style(Color::White));
             t.put(x + 2, p.line, &texts[1], None, style(Color::Black));
             room -= 2.min(room);
         }
-        if self.note.is_empty() {
-            let mut x = 1;
+        let more = self.page.as_ref().is_some_and(|page| {
+            page.chosen.is_none() && page.top + self.page_place(page).1 < page.lines.len()
+        });
+        if !self.note.is_empty() {
+            let clock = self.clock.is_some() && !beside;
+            let most = if clock { room } else { t.cols - 2 };
+            let note: String = self.note.chars().take(most).collect();
+            // A long one starts further left.
+            let x = p.x.min(t.cols - 1 - note.chars().count().min(t.cols - 2));
+            t.put(x, p.line, &note, None, Style::Plain);
+        } else if self.choosing.is_some() && !beside {
+            t.put(p.x, p.line, &format!("< {} >", THEMES[self.theme].name), None, Style::Bold);
+        } else if more {
+            t.put(p.x, p.line, "↓ more", None, Style::Dim);
+        } else if self.page.is_some() {
+        } else if beside {
+            let name: String = self.game.opening(self.at).chars().take(room).collect();
+            t.put(p.x, p.line, &name, None, Style::Dim);
+        } else {
+            let mut x = p.x;
             for (word, this) in self.moves(room) {
                 let style = if this { Style::Bold } else { Style::Dim };
                 x = t.put(x, p.line, &word, None, style) + 1;
             }
-        } else {
-            let most = if self.clock.is_some() { room } else { t.cols - 2 };
-            let note: String = self.note.chars().take(most).collect();
-            t.put(1, p.line, &note, None, Style::Plain);
         }
         let number;
         let prompt = match self.board().stm {
+            _ if self.choosing.is_some() => "theme, enter or esc> ",
+            _ if self.page.as_ref().is_some_and(|p| p.chosen.is_some()) => "watch, or esc> ",
             _ if !self.promote.is_empty() => "promote to q r b n> ",
             _ if self.fell => "over> ",
             _ if self.task.is_some() => {
@@ -1396,14 +1708,14 @@ impl App {
             Color::White => "white> ",
             Color::Black => "black> ",
         };
-        let x = t.put(1, p.line + 1, prompt, None, Style::Plain);
+        let x = t.put(p.x, p.line + 1, prompt, None, Style::Plain);
         // A long line shows its end.
         let count = self.input.chars().count();
         let room = t.cols.saturating_sub(x + 1);
         let tail: String = self.input.chars().skip(count.saturating_sub(room)).collect();
         let x = t.put(x, p.line + 1, &tail, None, Style::Plain);
         t.cursor = (x.min(t.cols - 1), p.line + 1);
-        if self.promote.is_empty() {
+        if self.promote.is_empty() && self.choosing.is_none() {
             t.put(x, p.line + 1, &self.hint(), None, Style::Dim);
         }
     }
@@ -1438,7 +1750,7 @@ pub fn run(look: &str, chosen: &str, file: &str, fen: &str) -> Result<(), String
     }
     let mut t = Term::open(pictures)?;
     let clock = Instant::now();
-    let mut canvas = Canvas::new(16);
+    let mut canvas = Canvas::new(18);
     let mut before = 0.0;
     let mut first = true;
     while !app.quit {
@@ -1447,8 +1759,9 @@ pub fn run(look: &str, chosen: &str, file: &str, fen: &str) -> Result<(), String
             first = false;
             t.clear();
             let pictures = t.pictures != Pictures::None;
+            app.wide = t.cols;
             app.place = layout(t.cols, t.rows, t.cell, pictures).unwrap_or_default();
-            let n = if pictures { 16 } else { 2 * app.place.h };
+            let n = if pictures { 18 } else { 2 * app.place.h };
             if n != canvas.n && n > 0 {
                 canvas = Canvas::new(n);
                 app.bits.clear();
