@@ -243,7 +243,15 @@ impl Searcher {
         }
     }
 
-    fn audit_skip(&mut self, rule: usize, board: &Board, m: Move, alpha: i32, depth: i32, ply: usize) {
+    fn audit_skip(
+        &mut self,
+        rule: usize,
+        board: &Board,
+        m: Move,
+        alpha: i32,
+        depth: i32,
+        ply: usize,
+    ) {
         if !self.audit.on || !self.audit.fired(rule, depth) {
             return;
         }
@@ -972,7 +980,12 @@ impl Searcher {
             };
             // The other result than the one expected here asks for more proof.
             let odd = if (s >= beta) == cut_node { 0 } else { self.knobs.odd as i32 };
-            if !pv_node && !self.bare(ply) && usable && e.depth as i32 >= depth + odd && board.halfmove < 90 {
+            if !pv_node
+                && !self.bare(ply)
+                && usable
+                && e.depth as i32 >= depth + odd
+                && board.halfmove < 90
+            {
                 let learn = self.knobs.stored;
                 if learn > 0.0 && s >= beta && e.mv.is_quiet() && !e.mv.is_none() {
                     self.reward(board, ply, e.mv, &[], depth, learn);
@@ -1513,7 +1526,9 @@ impl Searcher {
                 let first = if fresh && knobs.early > 0.0 { 1 } else { 2 };
                 if let Some(want) = wanted {
                     if depth >= 3 && index >= first {
-                        r = (want.floor() as i32).max(-(knobs.past as i32)).min((new_depth - 1).max(0));
+                        r = (want.floor() as i32)
+                            .max(-(knobs.past as i32))
+                            .min((new_depth - 1).max(0));
                         if knobs.past == 0.0 {
                             r = (want as i32).clamp(0, (new_depth - 1).max(0));
                         }
@@ -1603,7 +1618,9 @@ impl Searcher {
                         if self.audit.on && depth <= 4 && tt_move.is_none() && !pv_node {
                             let began = match index {
                                 1 => m,
-                                _ if n_captures > 0 && (n_tried == 0 || !first_quiet) => tried_captures[0],
+                                _ if n_captures > 0 && (n_tried == 0 || !first_quiet) => {
+                                    tried_captures[0]
+                                }
                                 _ => tried[0],
                             };
                             let kind = |m| Self::audit_kind(board, m, &killers, hanging);
@@ -1816,14 +1833,7 @@ impl Searcher {
     }
 
     /// Quiescence; `first` on its first ply.
-    fn settle(
-        &mut self,
-        board: &Board,
-        mut alpha: i32,
-        beta: i32,
-        ply: usize,
-        first: bool,
-    ) -> i32 {
+    fn settle(&mut self, board: &Board, mut alpha: i32, beta: i32, ply: usize, first: bool) -> i32 {
         self.pv[ply].clear();
         self.check_limits();
         if self.aborted {
@@ -1900,7 +1910,8 @@ impl Searcher {
         };
         picker.retain(|m| !hopeless(m, alpha));
         let (few, mut tried) = (self.knobs.q_few as usize, 0);
-        let target = ply.checked_sub(1).map(|p| self.made[p]).filter(|m| !m.is_none()).map(|m| m.to());
+        let target =
+            ply.checked_sub(1).map(|p| self.made[p]).filter(|m| !m.is_none()).map(|m| m.to());
         while let Some(m) = picker.next(board) {
             // One answer to the check holds: only captures may do better.
             if !evade_all && best > -MATE_BOUND && m.is_quiet() {

@@ -6,6 +6,22 @@ What changed in the engine, newest first. Elo is from matches at 60 s + 0.6 s ag
 
 ### 2027-01-02
 
+**A new search.** Against the one before, the same network on both sides:
+
+| Network | Positions a move | Games | Elo |
+|---|---:|---:|---|
+| v5 | 10,000 | 518 | **+55** (+38 to +74) |
+| v5 | 40,000 | so far | 100 games, 56.5%: +45.4 Elo, 95% from +10.4 to +81.4 |
+| v3, in a plain build | 10,000 | so far | 536 games, 54.7%: +32.5 Elo, 95% from +11.5 to +53.8 |
+
+Not yet tested in long games on a clock. Benchmark 166,475, from 228,498.
+
+- Moves are skipped by the depth they would really get, and captures and second moves can be reduced too.
+- Positions far above beta are cut up to 12 plies from the end, instead of 7; passing the turn is tried only where a cutoff is expected.
+- Shallow cutoffs teach the move order more, and moves that lately refuted something get a bonus instead of always going first.
+- Quiescence uses stored scores.
+- `stardust mix` tests dozens of settings at once, and `stardust audit` (feature `audit`) counts how often each rule cuts wrongly. Every setting is in `src/knobs.rs`.
+
 **Stardust in the terminal.** Typing `stardust` now opens a board; a chess program that starts it gets UCI as before. Same benchmark (228,498). The version is now 3.0.0, after the network a plain build has inside.
 
 - **A board to play on**, against Stardust at eight levels or between two people: pixel-art pieces, an evaluation bar, the engine's lines, hints, clocks, game review, puzzles, famous games and 17 boards. macOS and Linux.

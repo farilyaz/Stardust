@@ -292,3 +292,21 @@ Bringing the network's first layer up to date takes about 36% of all time, more 
 | Could weights be stored in one byte, with a list of the few that do not fit? | No: 17% do not fit, about 175 of the 1,024 in a row |
 
 What is left is needing fewer updates (fewer positions, or fewer scores a position) or a network trained for one-byte weights. Speed here now depends on the network's design, not on the loop.
+
+## A new search for v5 (2 January 2027, in main)
+
+**The gap.** With Stockfish 19's network on both sides, 10,000 positions a move, main's search before today scored +5 =26 −25 against Stockfish's: **−130 ± 63** Elo in 56 games. The two matches of 28 December gave −127 and −160 with v3's search. The new search has not played this match yet. The private build is used to compare only.
+
+**Where our trees went wrong.** `stardust audit` takes a random sample of every rule's cuts and searches them again at full depth in an empty table, with that node's rules off (480 searches of 60,000 positions, v5, the rebuilt search of branch `search-5`):
+
+- Far above beta, 1 to 3 plies left: wrong in 0.2% of checks; futility of quiet moves: none wrong in about 27,000. Stockfish accepted 4.4% and 1.0% in our audit of 26 December, which was built a little differently.
+- Where nothing worked, 25 moves were still searched at depth 8 and 30 at depth 11.
+- The first move made 75 to 85% of the cutoffs at 1 to 4 plies, above 90% from depth 6.
+- Nodes shortened by one or more plies were not clearly more often wrong than ordinary ones (about 7 to 14% for both from 4 plies up, which is also how much two searches of the same position differ). So the rules that shorten a whole node are not the fault.
+- Learning faster from shallow cutoffs did not improve the order of moves. Recent good moves as a bonus instead of a rule did: 80.2% to about 82.7%.
+
+**Many switches at once.** In every pair of games each rule goes at random to one side, to the other or to neither, so all are measured by the same games (`stardust mix`, about 2,400 games an hour on one core). Round one, 38 switches, 1,120 games: the history of moves four plies back costs 29 ± 19 Elo, rewarding the move before a failure 25 ± 19, and stopping at the first quiet answer to a check 40 ± 19. Round two, 37 switches in bold steps, 1,828 games: **nothing stands out**; the squared effects add up to 38 where chance gives 38 ± 9.
+
+**The bundle.** Ten of the changes that leaned upwards, together, against the search before: +55 (+38 to +74) in 518 games. The match was planned for 1,200 games and ended early, with the lead six times its error. None of the ten is proven alone.
+
+Plans and results: [records/2027-01-02-search](records/2027-01-02-search).

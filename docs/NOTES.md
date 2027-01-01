@@ -29,6 +29,7 @@ Start here. This page says where Stardust stands, how it is built, what every tr
 - **Licence:** GNU GPL, version 3, since 29 December 2026. Versions up to 2.0.0 were MIT. We still take no code or numbers from other engines.
 - **Direction since 28 December: v5 only.** No more work on version 3 or version 4.
 - **Goals:** the strongest engine in blitz, and a research paper about how it was built.
+- **New search since 2 January 2027:** +55 Elo (+38 to +74) against the one before at 10,000 positions a move, with v5. Its rating is not measured yet. See [SEARCH.md](SEARCH.md).
 - **v5 is finished** (30 December): 100 billion positions. It is released for Windows and Linux as **Starbreaker 5.0**; the entry to CCRL waits for a better search. Next: many small experiments, then a new architecture trained in one planned run.
 
 | Our own estimate on CCRL's scale | Rating | From |

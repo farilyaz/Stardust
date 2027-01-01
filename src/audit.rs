@@ -6,10 +6,28 @@ use crate::tt::Table;
 use std::sync::Arc;
 
 pub const RULES: [&str; 22] = [
-    "other", "stored result", "far above beta", "razoring", "null move", "probcut", "proven reply",
-    "multi-cut", "moves, 0 plies off", "moves, 1 ply off", "moves, 2 plies off", "moves, 3+ plies off",
-    "late move reduced 1", "late move reduced 2", "late move reduced 3", "late move reduced 4+",
-    "quiet by count", "quiet futility", "quiet history", "quiet exchange", "capture futility", "capture exchange",
+    "other",
+    "stored result",
+    "far above beta",
+    "razoring",
+    "null move",
+    "probcut",
+    "proven reply",
+    "multi-cut",
+    "moves, 0 plies off",
+    "moves, 1 ply off",
+    "moves, 2 plies off",
+    "moves, 3+ plies off",
+    "late move reduced 1",
+    "late move reduced 2",
+    "late move reduced 3",
+    "late move reduced 4+",
+    "quiet by count",
+    "quiet futility",
+    "quiet history",
+    "quiet exchange",
+    "capture futility",
+    "capture exchange",
 ];
 pub const FIRST_MOVES: usize = 8;
 pub const REDUCED: usize = 12;
@@ -110,12 +128,20 @@ impl Audit {
         for (name, row) in RULES.iter().zip(&self.counts) {
             print!("{name:22}");
             for c in row {
-                let cell = format!("{:.1} ({}; {}k)", pct(c.wrong, c.sampled), c.sampled, c.fired / 1000);
+                let cell =
+                    format!("{:.1} ({}; {}k)", pct(c.wrong, c.sampled), c.sampled, c.fired / 1000);
                 print!("{cell:>24}");
             }
             println!();
         }
-        const KINDS: [&str; 6] = ["winning capture", "even capture", "losing capture", "killer", "escape", "other quiet"];
+        const KINDS: [&str; 6] = [
+            "winning capture",
+            "even capture",
+            "losing capture",
+            "killer",
+            "escape",
+            "other quiet",
+        ];
         println!("cutoffs at 1-4 plies without a stored move, in %: tried first (down), what cut (across)");
         let all: u64 = self.order.iter().flatten().sum();
         println!("{:18}{}", "", KINDS.map(|k| format!("{k:>17}")).concat());
@@ -127,13 +153,19 @@ impl Audit {
             let (c, a) = (self.cuts[d], self.alls[d]);
             println!(
                 "{d:3}: {:8}k | {:8} {:5.1} {:6.2} {:5.1} | {:8} {:5.1}",
-                self.entered[d] / 1000, c[0], pct(c[1], c[0]), c[2] as f64 / c[0].max(1) as f64,
-                pct(c[3], c[0]), a[0], a[1] as f64 / a[0].max(1) as f64
+                self.entered[d] / 1000,
+                c[0],
+                pct(c[1], c[0]),
+                c[2] as f64 / c[0].max(1) as f64,
+                pct(c[3], c[0]),
+                a[0],
+                a[1] as f64 / a[0].max(1) as f64
             );
         }
         println!(
             "reduced moves that beat alpha: {}, still at full depth: {:.0}%",
-            self.again[0], pct(self.again[1], self.again[0])
+            self.again[0],
+            pct(self.again[1], self.again[0])
         );
     }
 }

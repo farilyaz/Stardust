@@ -1,0 +1,1 @@
+new real=0;old=0;pawns=0;prior=0;q_stored=0;null_cut=0;null_add=0;learn=1;quick=0;close=0;far_reach=0;killer=0 real=1

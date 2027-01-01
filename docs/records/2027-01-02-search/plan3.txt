@@ -1,0 +1,1 @@
+bundle real=0;old=0;pawns=0;prior=0 old=0;prior=0;far_reach=5;null_cut=1;learn=2;close=1;quick=60;fut_base=0;fut_ply=35;q_stored=1;null_add=1;cap_base=40;cap_ply=60;red_mul=1.15;killer=8000

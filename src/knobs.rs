@@ -179,7 +179,9 @@ impl Knobs {
     pub fn builtin() -> &'static Knobs {
         static NOW: OnceLock<Knobs> = OnceLock::new();
         NOW.get_or_init(|| {
-            Knobs::new().with(&std::env::var("KNOBS").unwrap_or_default()).expect("the variable KNOBS")
+            Knobs::new()
+                .with(&std::env::var("KNOBS").unwrap_or_default())
+                .expect("the variable KNOBS")
         })
     }
 

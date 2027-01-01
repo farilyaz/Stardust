@@ -211,8 +211,7 @@ pub fn mix(o: &DataOptions, book: &[Board], plan: &str, often: f32) -> Result<()
                         for a_white in [true, false] {
                             a.clear();
                             b.clear();
-                            let players =
-                                if a_white { [&mut a, &mut b] } else { [&mut b, &mut a] };
+                            let players = if a_white { [&mut a, &mut b] } else { [&mut b, &mut a] };
                             let white = quick_game(opening, players, &limits);
                             score += if a_white { white } else { 1.0 - white };
                         }
