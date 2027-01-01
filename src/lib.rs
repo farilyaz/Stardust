@@ -1,6 +1,8 @@
 //! Stardust chess engine.
 pub mod arena;
 pub mod attacks;
+#[cfg(feature = "audit")]
+pub mod audit;
 pub mod behind;
 pub mod blame;
 pub mod board;

@@ -154,6 +154,29 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             let text = std::fs::read_to_string(&plan).map_err(|e| format!("{plan}: {e}"))?;
             selfplay::mix(&data("mix.txt")?, &book, &text, o.get("often", 0.5)?)
         }
+        #[cfg(feature = "audit")]
+        "audit" => {
+            let book = selfplay::load_book(&o.text("book", "books/natural.txt"))?;
+            let (count, nodes) = (o.get("games", 60usize)?, o.get("nodes", 50_000u64)?);
+            let mut s = Searcher::new(16, o.evaluator("net")?);
+            s.audit.on = true;
+            for start in book.iter().step_by((book.len() / count).max(1)).take(count) {
+                // A little into the game: the engine's own moves, one search each.
+                let (mut board, mut keys) = (*start, Vec::new());
+                s.clear();
+                for _ in 0..o.get("plies", 30)? {
+                    let limits = Limits { nodes: Some(nodes), ..Default::default() };
+                    let best = s.search(&board, &keys, limits, |_| {}).best;
+                    if best.is_none() {
+                        break;
+                    }
+                    keys.push(board.hash);
+                    board.make_move(best);
+                }
+            }
+            s.audit.report();
+            Ok(())
+        }
         "train-nnue" => train::train_nnue(
             &o.text("data", "positions.txt"),
             &o.text("out", "stardust.nnue"),

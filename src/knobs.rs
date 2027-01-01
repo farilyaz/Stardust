@@ -150,6 +150,10 @@ knobs! {
     close = 0.0;
     /// Weight of the score corrections in how sure the margins are: adds their size to the doubt.
     unsure = 0.0;
+    /// Order: captures that only trade evenly come after the killers (1).
+    even = 0.0;
+    /// Order: killers are quiet moves with this much on top of their history (0: always before them).
+    killer = 0.0;
 }
 
 impl Knobs {

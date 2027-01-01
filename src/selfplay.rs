@@ -153,7 +153,8 @@ fn quick_game(mut board: Board, players: [&mut Searcher; 2], limits: &Limits) ->
     }
 }
 
-/// Tests many search settings at once. `plan` has a line for each: name, usual value, other value. In
+/// Tests many search settings at once. `plan` has a line for each: name, usual value, other value; or a label
+/// and two lists "a=1;b=2", for settings that go together. In
 /// every pair of games (one opening, both colours) each setting takes its other value on one side, drawn
 /// at random, with chance `often`; the rest stay as they are on both. One line a pair goes to
 /// `o.output`: side A's points out of 2, then for each setting 1, -1 or 0: A has the other value, B, nobody.
@@ -167,7 +168,10 @@ pub fn mix(o: &DataOptions, book: &[Board], plan: &str, often: f32) -> Result<()
         .filter(|l| l.len() >= 3 && !l[0].starts_with('#'))
         .collect();
     let knobs = |other: &dyn Fn(usize) -> bool| {
-        let value = |(i, l): (usize, &Vec<&str>)| format!("{}={}", l[0], l[1 + other(i) as usize]);
+        let value = |(i, l): (usize, &Vec<&str>)| match l[1 + other(i) as usize] {
+            several if several.contains('=') => several.to_string(),
+            one => format!("{}={one}", l[0]),
+        };
         Knobs::builtin().with(&plan.iter().enumerate().map(value).collect::<Vec<_>>().join(";"))
     };
     knobs(&|_| true)?;
