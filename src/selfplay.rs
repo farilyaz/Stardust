@@ -387,65 +387,12 @@ pub fn run_match(a: &Player, b: &Player, o: &MatchOptions) -> Tally {
     t
 }
 
-/// Learns pruning weights by playing them against their opposite nudge and
-/// moving towards whichever wins.
-pub fn learn_pruning(o: &DataOptions, start: Pruning, rate: f32) -> std::io::Result<()> {
-    let next = AtomicUsize::new(0);
-    let best = Mutex::new((start, 0));
-    std::thread::scope(|scope| {
-        let workers: Vec<_> = (0..o.threads as u64)
-            .map(|t| {
-                let (next, best) = (&next, &best);
-                scope.spawn(move || -> std::io::Result<()> {
-                    let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(t));
-                    let mut a = Searcher::new(4, o.evaluator.clone());
-                    let mut b = Searcher::new(4, o.evaluator.clone());
-                    let limits = Limits { nodes: Some(o.nodes), ..Default::default() };
-                    loop {
-                        let game = next.fetch_add(1, Ordering::Relaxed);
-                        if game >= o.games {
-                            break;
-                        }
-                        let nudge: [f32; WEIGHTS] =
-                            std::array::from_fn(|_| if rng.below(2) == 0 { 1.0 } else { -1.0 });
-                        let w = best.lock().unwrap().0 .0;
-                        a.pruning = Pruning(std::array::from_fn(|i| w[i] + nudge[i]));
-                        b.pruning = Pruning(std::array::from_fn(|i| w[i] - nudge[i]));
-                        let opening = book_opening(game);
-                        let mut result = 0.0;
-                        for a_white in [true, false] {
-                            a.clear();
-                            b.clear();
-                            let players = if a_white { [&mut a, &mut b] } else { [&mut b, &mut a] };
-                            let white = 2.0 * play(opening, players, &limits).0 - 1.0;
-                            result += if a_white { white } else { -white };
-                        }
-                        let mut best = best.lock().unwrap();
-                        for (w, nudge) in best.0 .0.iter_mut().zip(nudge) {
-                            *w += rate * result * nudge;
-                        }
-                        best.1 += 1;
-                        if best.1 % 250 == 0 || best.1 == o.games {
-                            std::fs::write(&o.output, best.0.text())?;
-                            eprint!("\r{} pairs", best.1);
-                        }
-                    }
-                    Ok(())
-                })
-            })
-            .collect();
-        workers.into_iter().try_for_each(|w| w.join().expect("worker panicked"))
-    })?;
-    eprintln!();
-    Ok(())
-}
-
 /// Measures which way each pruning weight should go, without moving any: every pair
 /// of games plays the settings nudged one way against the same nudged the other, each
 /// weight's direction drawn at random. The file gets the number of pairs, the sum of
 /// the squared results, and for each weight the sum of result times direction.
-/// Unlike `learn_pruning`, runs with different seeds can simply be added up
-/// (tools/pruning_step.py), and chance does not carry the weights away.
+/// Runs with different seeds can simply be added up (tools/pruning_step.py), and chance does not
+/// carry the weights away, as it did when they moved after every pair.
 pub fn pruning_slopes(
     o: &DataOptions,
     book: &[Board],
@@ -483,11 +430,9 @@ pub fn pruning_slopes(
                         sums.0 += 1;
                         sums.1 += result * result;
                         sums.2.iter_mut().zip(way).for_each(|(s, w)| *s += result * w as f64);
-                        if sums.0 % 20 == 0 {
-                            let slopes: Vec<_> = sums.2.iter().map(|s| s.to_string()).collect();
-                            let text = format!("{} {}\n{}\n", sums.0, sums.1, slopes.join(" "));
-                            std::fs::write(&o.output, text)?;
-                        }
+                        let slopes: Vec<_> = sums.2.iter().map(|s| s.to_string()).collect();
+                        let text = format!("{} {}\n{}\n", sums.0, sums.1, slopes.join(" "));
+                        std::fs::write(&o.output, text)?;
                     }
                     Ok(())
                 })

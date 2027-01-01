@@ -17,6 +17,7 @@ A search for faults, with odd input, tiny clocks and broken programs on purpose.
 - Changing an option such as `MultiPV` or `Move Overhead` no longer empties the hash table, a new hash table no longer needs room beside the old one, unreadable text no longer ends the program, and the speed shown after pondering is right.
 - `versus`: a program that crashes, plays an illegal move or gives no answer loses that game and is started again; before, the whole match and its results were lost. The faults are counted at the end.
 - `match` takes `--book` and refuses to play the same opening twice at fixed nodes.
+- **`learn-pruning` is gone.** It moved every setting after every pair of games, so chance alone carried them further than the games did. `tools/tune.sh NETWORK HOURS` now holds the settings still, measures which way each of the 41 should go (`pruning-slopes`), and takes one careful step. `pruning-slopes` also saves after every pair now; it used to drop up to 19 pairs at the end of a run.
 - New tests: every book is legal and without repeats, and a network's quick updates equal a fresh start (`NET=file cargo test --release --test real_net` checks any network; v5 passes).
 
 ### 2026-12-31

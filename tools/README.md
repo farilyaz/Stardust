@@ -46,8 +46,8 @@ Helper scripts for training, matches and checks. Run them from the repository ro
   `python3 tools/regret.py positions ENGINE --book books/fair.txt --count 4000 --out pos.txt`, then `pick NAME ENGINE pos.txt`, `judge ENGINE pos.txt --nodes 1000000` and `report pos.txt BASE`
 - [`regret_tune.py`](regret_tune.py): tunes search settings by the moves they pick, with SPSA on paired positions, using `regret.py`'s judge. It sets them through a UCI option `Knobs`, which the present engine does not have.
   `python3 tools/regret_tune.py ENGINE JUDGE pos.txt params.txt --dir lab --hours 11 --nodes 50000`
-- [`tune.sh`](tune.sh): retunes the 41 learned search settings for the current network with `stardust learn-pruning`, and writes `data/tuned.prune`. Run after installing a new network, and test the result before installing it.
-  `tools/tune.sh 40000`
+- [`tune.sh`](tune.sh): measures which way each of the 41 learned search settings should go for a network, and takes one careful step. Run it for every new network. It was not run for v5 until January 2027.
+  `tools/tune.sh v5.nnue 2`
 - [`pruning_step.py`](pruning_step.py): new pruning weights from the files of `stardust pruning-slopes`, added up.
   `python3 tools/pruning_step.py nets/stardust.prune NUDGE STEP slopes*.txt > new.prune`
 

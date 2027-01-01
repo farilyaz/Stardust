@@ -2,7 +2,7 @@
 //! them, and a few other limits the search uses.
 //!
 //! The weights change the hand-written rules, which all zeros leave alone.
-//! They are learned from game results, in `selfplay::learn_pruning`.
+//! They are learned from game results: `selfplay::pruning_slopes` and tools/tune.sh.
 pub const WEIGHTS: usize = 41;
 
 /// The search was tuned on a network whose scores were about twice as large as
