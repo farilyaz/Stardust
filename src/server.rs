@@ -106,6 +106,10 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         }
         ("GET", "/robots.txt") => ok("text/plain", include_str!("../web/robots.txt")),
         ("GET", "/sitemap.xml") => ok("application/xml", include_str!("../web/sitemap.xml")),
+        ("GET", "/llms.txt") => ok("text/plain; charset=utf-8", include_str!("../web/llms.txt")),
+        ("GET", "/llms-full.txt") => {
+            ok("text/plain; charset=utf-8", include_str!("../web/llms-full.txt"))
+        }
         ("GET", "/bc" | "/bc/" | "/bc/index.html") => {
             ok("text/html; charset=utf-8", include_str!("../web/bc/index.html"))
         }
@@ -135,8 +139,11 @@ fn route(method: &str, path: &str, body: &str, engine: &Engine) -> Response {
         ("GET", "/dither.js") => {
             ok("text/javascript; charset=utf-8", include_str!("../web/dither.js"))
         }
+        ("GET", "/stars.js") => {
+            ok("text/javascript; charset=utf-8", include_str!("../web/stars.js"))
+        }
         ("GET", "/fx.js") => ok("text/javascript; charset=utf-8", include_str!("../web/fx.js")),
-        ("GET", "/player.jpg") => ok("image/jpeg", &include_bytes!("../web/player.jpg")[..]),
+        ("GET", "/player.png") => ok("image/png", &include_bytes!("../web/player.png")[..]),
         // Vercel serves its analytics script; locally there is nothing to load.
         ("GET", "/_vercel/insights/script.js") => ok("text/javascript", &b""[..]),
         ("GET", "/stockfish.png") => ok("image/png", &include_bytes!("../web/stockfish.png")[..]),
@@ -246,6 +253,9 @@ mod tests {
         for (path, kind) in [
             ("/style.css", "text/css; charset=utf-8"),
             ("/app.js", "text/javascript; charset=utf-8"),
+            ("/stars.js", "text/javascript; charset=utf-8"),
+            ("/llms.txt", "text/plain; charset=utf-8"),
+            ("/llms-full.txt", "text/plain; charset=utf-8"),
             ("/logo.png", "image/png"),
             ("/site.webmanifest", "application/manifest+json"),
         ] {

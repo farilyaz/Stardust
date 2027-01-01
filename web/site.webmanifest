@@ -1,7 +1,7 @@
 {
   "name": "Stardust Chess",
   "short_name": "Stardust",
-  "description": "Play free chess online against a neural network chess engine.",
+  "description": "Play free chess online against Stardust, an open-source neural network chess engine written in Rust. Also known as Starbreaker.",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#171716",

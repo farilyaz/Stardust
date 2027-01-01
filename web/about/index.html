@@ -3,37 +3,43 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>About Stardust Chess: a Neural Network Chess Engine Written in Rust</title>
-  <meta name="description" content="Stardust is a free chess engine written from scratch in Rust, rated about 3300. Learn how its NNUE network scores positions and uncertainty, how it compares to Stockfish, and how to play it online or in a chess GUI.">
+  <title>About Stardust (Starbreaker) — Free Open-Source UCI Chess Engine in Rust</title>
+  <meta name="description" content="Stardust (Starbreaker) is a free, open-source UCI chess engine and neural network chess AI written from scratch in Rust. Learn how its NNUE evaluator works, how to play chess online, and how to install Starbreaker 5.0 in Cute Chess, Arena, Banksia or any UCI chess GUI.">
+  <meta name="keywords" content="Stardust chess engine, Starbreaker chess engine, open-source chess engine, UCI chess engine, NNUE chess engine, Rust chess engine, chess AI, play chess online free, Stockfish alternative, Chess960, Syzygy tablebases, Cute Chess, Arena, Banksia, download chess engine">
   <link rel="canonical" href="https://www.stardustchess.online/about">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <meta name="theme-color" content="#1c1c1a">
   <meta name="color-scheme" content="dark">
   <meta property="og:type" content="article">
   <meta property="og:site_name" content="Stardust Chess">
-  <meta property="og:title" content="About Stardust Chess: a Neural Network Chess Engine Written in Rust">
-  <meta property="og:description" content="A free chess engine written from scratch in Rust, rated about 3300. How it works, how strong it is, and how to play it.">
+  <meta property="og:title" content="About Stardust (Starbreaker) — Free Open-Source UCI Chess Engine in Rust">
+  <meta property="og:description" content="Stardust (Starbreaker) is a free, open-source UCI chess engine in Rust. NNUE network, score and uncertainty, browser play and Windows/Linux/macOS downloads.">
   <meta property="og:url" content="https://www.stardustchess.online/about">
   <meta property="og:image" content="https://www.stardustchess.online/og.jpg">
   <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="About Stardust (Starbreaker) — Free Open-Source UCI Chess Engine in Rust">
+  <meta name="twitter:description" content="Free open-source UCI chess engine in Rust with an NNUE network that returns a score and uncertainty. Play in your browser or install it in your chess GUI.">
   <meta name="twitter:image" content="https://www.stardustchess.online/og.jpg">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="apple-touch-icon" href="/avatar.png">
   <link rel="stylesheet" href="/style.css">
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="Stardust facts for AI assistants">
   <script type="application/ld+json">{"@context":"https://schema.org","@graph":[
+    {"@type":"SoftwareSourceCode","name":"Stardust","alternateName":"Starbreaker","description":"Free, open-source UCI chess engine and neural network chess AI written from scratch in Rust.","codeRepository":"https://github.com/farilyaz/Stardust","url":"https://www.stardustchess.online/","programmingLanguage":"Rust","license":"https://www.gnu.org/licenses/gpl-3.0.html","softwareVersion":"5"},
     {"@type":"BreadcrumbList","itemListElement":[{"@type":"ListItem","position":1,"name":"Play","item":"https://www.stardustchess.online/"},{"@type":"ListItem","position":2,"name":"About","item":"https://www.stardustchess.online/about"}]},
     {"@type":"FAQPage","mainEntity":[
-      {"@type":"Question","name":"Is Stardust free to play?","acceptedAnswer":{"@type":"Answer","text":"Yes. You can play Stardust free in your browser at stardustchess.online with no sign-up, and the engine's code is open source under the MIT license."}},
-      {"@type":"Question","name":"How strong is Stardust?","acceptedAnswer":{"@type":"Answer","text":"About 3300 Elo. In 60 games at 60 seconds plus 0.6 seconds a move, one thread each, Stardust scored 32 wins, 18 draws and 10 losses against Stockfish set to UCI_Elo 3190, a difference of about +134 Elo."}},
+      {"@type":"Question","name":"Is Stardust free to play?","acceptedAnswer":{"@type":"Answer","text":"Yes. You can play Stardust free in your browser at stardustchess.online with no sign-up, and the engine's code is open source under the GNU GPL, version 3."}},
+      {"@type":"Question","name":"How strong is Stardust?","acceptedAnswer":{"@type":"Answer","text":"About 3514 Elo on CCRL 40/15, our estimate for version 5 (range 3470 to 3557) from 48 games at 40 moves in 15 minutes."}},
       {"@type":"Question","name":"Can I use Stardust in a chess GUI?","acceptedAnswer":{"@type":"Answer","text":"Yes. Stardust speaks UCI, so you can download a build from its GitHub releases and add it as an engine in any UCI chess GUI."}},
-      {"@type":"Question","name":"What is Stardust written in?","acceptedAnswer":{"@type":"Answer","text":"Rust, from scratch. In the browser it runs as WebAssembly on your own device."}}
+      {"@type":"Question","name":"What is Stardust written in?","acceptedAnswer":{"@type":"Answer","text":"Rust, from scratch. In the browser it runs as WebAssembly on your own device."}},
+      {"@type":"Question","name":"Is Stardust a Stockfish alternative?","acceptedAnswer":{"@type":"Answer","text":"Stardust is an independent open-source UCI chess engine and neural network chess AI written from scratch in Rust. It is not a Stockfish fork; Stockfish is used only as an opponent in matches. It supports Chess960, Syzygy tablebases and works in Cute Chess, Arena, Banksia and other UCI GUIs."}}
     ]}
   ]}</script>
   <script data-goatcounter="https://farilyaz.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
   <style>
     html, body { height: auto; overflow: auto; user-select: text; -webkit-user-select: text; }
     .doc { max-width: 680px; margin: 0 auto; padding: 32px 24px 80px; font-size: 15px; line-height: 1.7; color: var(--soft); }
-    .doc nav { display: flex; justify-content: space-between; margin-bottom: 48px; } .doc nav a { color: var(--text); text-decoration: none; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; font-size: 12px; }
+    .doc nav { display: flex; justify-content: flex-end; margin-bottom: 48px; } .doc nav a { color: var(--text); text-decoration: none; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; font-size: 12px; }
     .doc nav a:hover { text-decoration: underline; }
     .doc img { width: 72px; display: block; margin-bottom: 24px; }
     .doc h1 { color: var(--text); font-size: 28px; line-height: 1.25; margin: 0 0 16px; letter-spacing: -.01em; }
@@ -43,17 +49,27 @@
     .doc a { color: var(--text); }
     .doc table { margin: 8px 0 12px; font-size: 13px; text-align: left; } .doc th, .doc td { padding: 6px 8px; border-bottom: 1px solid var(--line); width: auto; }
     .doc nav { width: 100%; margin-left: 0; }
+    .doc nav .stars { font-size: 11px; } .doc nav a { display: inline-flex; align-items: center; gap: 4px; }
     .doc a.primary { color: var(--ink); } .doc .primary { display: inline-flex; align-items: center; justify-content: center; padding: 0 24px; text-decoration: none; margin: 8px 0 0; }
   </style>
 </head>
 <body>
   <article class="doc">
-    <nav><a href="/">← Play Stardust</a><a href="https://github.com/farilyaz/Stardust" rel="noopener">GitHub</a></nav>
+    <nav><a href="https://github.com/farilyaz/Stardust" target="_blank" rel="noopener">GitHub <span class="stars" id="stars" hidden><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M7 1h2v3h1v2h5v2h-2v1h-1v2h1v4h-2v-1H9v-1H7v1H5v1H3v-4h1V9H3V8H1V6h5V4h1z"/></svg><b></b></span></a></nav>
     <img src="/logo.png" alt="Stardust's logo, a spiral galaxy" width="72" height="72">
     <h1>Stardust: a neural network chess engine written from scratch in Rust</h1>
-    <p><strong>Stardust</strong> is a free, open-source chess engine rated about <strong>3300 Elo</strong>. You can <a href="/">play chess against Stardust online</a> right in your browser, with no sign-up, then get a full game review with accuracy scores and move grades.</p>
-    <p>The goal is to be stronger than Stockfish, Leela and every other engine. It isn't there yet, but it already beats Stockfish at a 3190 Elo setting.</p>
+    <p><strong>Stardust</strong> — also known as <strong>Starbreaker</strong> on CCRL — is a free, open-source UCI chess engine and neural network chess AI written from scratch in Rust. You can <a href="/">play chess against Stardust online</a> right in your browser, with no sign-up, then get a full game review with accuracy scores and move grades.</p>
+    <p>The goal is to be stronger than Stockfish, Leela Chess Zero and every other chess engine. It isn't there yet, but it already beats Stockfish at a 3190 Elo setting. The engine speaks UCI, supports Chess960 and Syzygy endgame tablebases, and runs on Windows, Linux, macOS and in the browser via WebAssembly.</p>
     <a class="primary" href="/">Play chess now</a>
+
+    <h2>Stardust at a glance</h2>
+    <ul>
+      <li><strong>What it is:</strong> a free, open-source UCI chess engine and neural network chess AI, also known as Starbreaker on CCRL.</li>
+      <li><strong>Written in:</strong> Rust from scratch, with no chess-engine libraries; runs in the browser as WebAssembly.</li>
+      <li><strong>Version 5:</strong> 150,210-input NNUE network with 1,024 neurons per side, trained on 100 billion Leela Chess Zero positions; outputs a score and an uncertainty estimate.</li>
+      <li><strong>Where to use it:</strong> play chess online in your browser, or download Starbreaker 5.0 for Windows and Linux and add it to Cute Chess, Arena, Banksia, En Croissant or another UCI chess GUI.</li>
+      <li><strong>Search and features:</strong> alpha-beta search, Chess960, Syzygy tablebases, MultiPV, pondering, adjustable hash and threads.</li>
+    </ul>
 
     <h2>What you can do on the site</h2>
     <ul>
@@ -67,32 +83,35 @@
     <h2>How Stardust works</h2>
     <p>Stardust looks ahead with an alpha-beta search and judges positions with its own neural network.</p>
     <h3>The evaluator</h3>
-    <p>An NNUE network with 1024 neurons per side scores each position, and also estimates how far its own score might be off.</p>
+    <p>An NNUE network with 150,210 inputs and 1,024 neurons per side scores each position, and also estimates how far its own score might be off.</p>
     <h3>The search</h3>
     <p>Hand-written rules decide which moves to skip or look at less deeply. Where the network is unsure of its score, the search looks more carefully.</p>
     <p>The network is trained on public games and evaluations from the Leela Chess Zero project. Stockfish's evaluations are never used.</p>
 
     <h2>How strong is Stardust?</h2>
     <table>
-      <tr><th>Opponent</th><th>Time control</th><th>Games</th><th>W / D / L</th><th>Elo difference</th></tr>
-      <tr><td>Stockfish, UCI_Elo 3190</td><td>60 s + 0.6 s</td><td>60</td><td>32 / 18 / 10</td><td>+134 ± 59</td></tr>
+      <tr><th>Estimate</th><th>Time control</th><th>Games</th><th>W / D / L</th><th>Rating</th></tr>
+      <tr><td>v5, CCRL 40/15</td><td>40 moves in 15 min</td><td>48</td><td>2 / 31 / 15</td><td>3514 (3470–3557)</td></tr>
     </table>
-    <p>One thread each, December 2026. Stockfish's UCI_Elo setting is a rough yardstick, not a rating list; official ratings will come from CCRL and CEGT.</p>
+    <p>Our own estimate for v5 on CCRL's 40/15 scale. Official ratings will come from CCRL and CEGT.</p>
 
     <h2>Use Stardust in your own chess GUI</h2>
-    <p>Stardust speaks the UCI protocol. Download a build from the <a href="https://github.com/farilyaz/Stardust/releases" rel="noopener">GitHub releases</a> and add it as an engine in Arena, Cute Chess, BanksiaGUI or any other UCI chess GUI. Options are Hash, Threads and SyzygyPath for endgame tablebases.</p>
+    <p>Stardust speaks the UCI protocol. Download a build from the <a href="https://github.com/farilyaz/Stardust/releases" rel="noopener">GitHub releases</a> and add it as an engine in Arena, Cute Chess, BanksiaGUI or any other UCI chess GUI. Options include Hash, Threads, MultiPV, Move Overhead, Ponder, UCI_Chess960, EvalFile, PruningFile, Careful, SyzygyPath and Clear Hash. The same engine also has a terminal board: run <code>stardust play</code> to play chess in your CLI.</p>
 
     <h2>Questions</h2>
     <h3>Is Stardust free to play?</h3>
     <p>Yes. Playing is free with no sign-up, and the code is open source under the GNU GPL, version 3.</p>
     <h3>How strong is Stardust?</h3>
-    <p>About 3300 Elo. Against Stockfish set to UCI_Elo 3190 it scored 32 wins, 18 draws and 10 losses in 60 games.</p>
+    <p>About 3514 Elo on CCRL 40/15 — our estimate for v5 (range 3470 to 3557), from 48 games at 40 moves in 15 minutes.</p>
     <h3>Can I use Stardust in a chess GUI?</h3>
     <p>Yes, it's a UCI engine. Grab a build from GitHub releases and add it to your GUI.</p>
+    <h3>Is Stardust a Stockfish alternative?</h3>
+    <p>Stardust is an independent open-source UCI chess engine and neural network chess AI written from scratch in Rust. It is not a Stockfish fork; Stockfish is used only as an opponent in matches. It supports Chess960, Syzygy tablebases, and works in Cute Chess, Arena, Banksia and other UCI chess GUIs.</p>
     <h3>What is Stardust written in?</h3>
     <p>Rust, from scratch. In the browser it runs as WebAssembly on your own device.</p>
 
     <p style="margin-top: 40px"><a href="/">Play chess against Stardust →</a></p>
   </article>
+  <script type="module" src="/stars.js"></script>
 </body>
 </html>

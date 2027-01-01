@@ -5,6 +5,9 @@ import { winChance } from '/review.js';
 import { party, sounds, vanish } from '/fx.js';
 
 const $ = id => document.getElementById(id);
+function setArenaFill(pct) {
+  $('arenaFill').style.setProperty('--fill', pct + '%');
+}
 const TIMES = [[100, '0.1 s'], [500, '0.5 s'], [1000, '1 s'], [3000, '3 s']];
 const GAMES = [2, 10, 20, 50];
 let data = null, chosen = { id: null, ms: 500, games: 10 };
@@ -109,8 +112,8 @@ const badge = o => LOGOS.includes(o?.id.split('-')[0])
 function strip(id, stardust, points) {
   // During a match the one playing (the server gives its id), before it the one picked.
   const o = data.opponents.find(o => o.id === ($('arenaSetup').hidden ? data.opponent : chosen.id));
-  const rating = stardust ? 3250 : o?.rating;
-  $(id).innerHTML = (stardust ? '<img class="pfp" src="/avatar.png" alt="">' : badge(o))
+  const rating = stardust ? 3514 : o?.rating;
+  $(id).innerHTML = (stardust ? '<img class="pfp logo" src="/logo.png" alt="">' : badge(o))
     + '<div class="id"><span class="who"><span></span> <small></small></span></div>';
   $(id).querySelector('.who span').textContent = stardust ? 'Stardust' : o?.name ?? 'Opponent';
   $(id).querySelector('.who small').textContent = rating ? `(${rating})` : '';
@@ -192,7 +195,7 @@ async function draw() {
   if (now) list.scrollTop = now.offsetTop - list.clientHeight / 2;
   // The bar follows the live game only; its score comes from the engines.
   const e = watched < 0 ? data.score : null;
-  $('arenaFill').style.setProperty('--fill', (e ? Math.max(2, Math.min(98, winChance(e))) : 50) + '%');
+  setArenaFill(e ? Math.max(2, Math.min(98, winChance(e))) : 50);
   let label = '';
   if (e) {
     if (e.mate != null) label = (e.mate < 0 ? '-M' : '+M') + Math.abs(e.mate);
@@ -202,6 +205,7 @@ async function draw() {
     }
   }
   $('arenaEval').textContent = label;
+  $('arenaEval').classList.toggle('long', label.length > 4);
   $('arenaEval').classList.toggle('losing', !!e && winChance(e) < 50);
 }
 // ---- Commentary and sound ----
@@ -209,13 +213,13 @@ const soundOn = () => { try { return JSON.parse(localStorage.getItem('stardust.p
 const play = name => { if (soundOn()) try { sounds[name](); } catch { /* sound is optional */ } };
 const pickOne = list => list[Math.random() * list.length | 0];
 const QUIPS = {
-  idle: ['Pick someone for me to fight.', 'Who am I playing today?', 'Line them up. I’m ready.'],
-  start: ['Here we go!', 'Gloves on.', 'Watch this.'],
-  check: ['Check!', 'Mind your king.'],
-  capture: ['Nom.', 'I’ll take that.', 'Thanks for the piece.'],
-  taken: ['Hey! I needed that.', 'Rude.'],
+  idle: ['Pick someone for me to fight.', 'Who am I playing today?', 'Line them up. I’m feeling dangerous.'],
+  start: ['Here we go!', 'Gloves on. Ego off.', 'Watch this.'],
+  check: ['Check! Your king is having a bad day.', 'Mind your king.'],
+  capture: ['Nom.', 'I’ll take that as a tip.', 'Thanks for the piece.'],
+  taken: ['Hey! I needed that.', 'Rude. That was load-bearing.'],
   won: ['Got one!', 'That’s a point for me.', 'Too easy. Well, not really.'],
-  lost: ['Ow. That one hurt.', 'I’ll get you next game.', 'Okay, that was good.'],
+  lost: ['Ow. That one hurt.', 'I’ll get you next game.', 'Okay, that was good. Annoyingly good.'],
   drawn: ['Fine, we’ll share it.', 'Even. For now.'],
 };
 let said = '', seen = null;
@@ -295,11 +299,12 @@ addEventListener('keydown', e => {
 });
 
 // ---- Tabs ----
+// Arena stays local-only and is hidden while the public site is being redesigned.
+const SHOW_ARENA = false;
 function route() {
-  // The Arena needs the local server, so the hosted site has nothing to switch to.
-  $('pages').hidden = !LOCAL;
-  if (!LOCAL && location.hash === '#arena') history.replaceState(null, '', '#play');
-  const on = location.hash === '#arena';
+  $('pages').hidden = !LOCAL || !SHOW_ARENA;
+  if ((!LOCAL || !SHOW_ARENA) && location.hash === '#arena') history.replaceState(null, '', '#play');
+  const on = LOCAL && SHOW_ARENA && location.hash === '#arena';
   $('play').hidden = on;
   $('arena').hidden = !on;
   $('tabArena').toggleAttribute('aria-current', on);

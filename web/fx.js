@@ -51,54 +51,13 @@ export const sounds = {
 
 // ---- End of game ----
 const still = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
-const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map(v => (v + .5) / 16);
-let layer = null;
-// The effect goes in a popover so it can sit above an open dialog. Showing it
-// again brings it back on top after a dialog opens.
-export function raise() { if (layer?.isConnected) { layer.hidePopover?.(); layer.showPopover?.(); } }
-// A ring of ordered dither spreads out from `from` (an element, usually the
-// board) and fades: bright for a win, grey for a loss, faint for a draw.
-export function party(how, from = document.querySelector('.board:not([hidden])')) {
-  if (still()) return;
-  layer?.remove();
-  const c = layer = document.createElement('canvas');
-  c.className = 'party';
-  c.setAttribute('aria-hidden', 'true');
-  if ('popover' in c) c.popover = 'manual';
-  document.body.append(c);
-  c.showPopover?.();
-  const PX = 4, w = c.width = Math.ceil(innerWidth / PX), h = c.height = Math.ceil(innerHeight / PX);
-  const x = c.getContext('2d'), img = x.createImageData(w, h), px = img.data;
-  const box = from?.getBoundingClientRect() ?? { left: 0, top: 0, width: innerWidth, height: innerHeight };
-  const cx = (box.left + box.width / 2) / PX, cy = (box.top + box.height / 2) / PX;
-  const [r, g, b, peak] = { won: [243, 239, 228, .9], lost: [125, 122, 113, .7], draw: [125, 122, 113, .4] }[how] ?? [125, 122, 113, .4];
-  const far = Math.hypot(Math.max(cx, w - cx), Math.max(cy, h - cy)), band = 14;
-  const length = how === 'won' ? 1400 : 1800, start = performance.now();
-  // Distances are fixed, so work them out once.
-  const dist = new Float32Array(w * h);
-  for (let j = 0; j < h; j++) for (let i = 0; i < w; i++) dist[j * w + i] = Math.hypot(i - cx, j - cy);
-  function frame(now) {
-    const t = Math.min(1, (now - start) / length), e = 1 - (1 - t) ** 3;
-    const front = e * (far + band), fade = peak * (1 - t);
-    for (let k = 0; k < w * h; k++) {
-      const behind = front - dist[k];
-      // Strongest at the ring's front edge, thinning out behind it.
-      const v = behind < 0 || behind > band * 3 ? 0 : fade * (1 - behind / (band * 3));
-      const on = v > BAYER[(k % w & 3) + ((k / w & 3) << 2)];
-      const o = k * 4;
-      px[o] = r; px[o + 1] = g; px[o + 2] = b; px[o + 3] = on ? 255 : 0;
-    }
-    x.putImageData(img, 0, 0);
-    if (t < 1) requestAnimationFrame(frame);
-    else c.remove();
-  }
-  requestAnimationFrame(frame);
-}
+// Kept as no-ops so callers do not need special cases.
+export function raise() {}
+export function party() {}
 
 // ---- Board ----
-// A captured piece dissolves through the same Bayer masks as a theme change.
 export function vanish(el) {
   if (still()) { el.remove(); return; }
   el.classList.add('vanish');
-  setTimeout(() => el.remove(), 420);
+  setTimeout(() => el.remove(), 320);
 }

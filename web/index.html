@@ -4,7 +4,8 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <title>Stardust Chess: Play Free Chess Online Against an AI Engine</title>
-  <meta name="description" content="Play free chess online against Stardust, a 3300-rated neural network chess AI built in Rust. Instant game review, accuracy, move grades and hints. No sign-up.">
+  <meta name="description" content="Play free chess online against Stardust, an open-source neural network chess engine written from scratch in Rust. Instant game review, move grades and hints. No sign-up.">
+  <meta name="keywords" content="Stardust chess, Starbreaker chess engine, play chess online, free chess game, chess AI, open-source chess engine, NNUE chess engine, Rust chess engine, Stockfish alternative">
   <meta name="robots" content="index, follow, max-image-preview:large">
   <link rel="canonical" href="https://www.stardustchess.online/">
   <meta name="theme-color" content="#050505">
@@ -13,7 +14,7 @@
   <meta property="og:site_name" content="Stardust Chess">
   <meta property="og:locale" content="en_US">
   <meta property="og:title" content="Stardust Chess: Play Free Chess Online Against an AI Engine">
-  <meta property="og:description" content="Play free chess online against Stardust, a 3300-rated neural network chess AI built in Rust. Instant game review, accuracy, move grades and hints. No sign-up.">
+  <meta property="og:description" content="Play free chess online against Stardust, an open-source neural network chess engine written from scratch in Rust. Instant game review, move grades and hints. No sign-up.">
   <meta property="og:url" content="https://www.stardustchess.online/">
   <meta property="og:image" content="https://www.stardustchess.online/og.jpg">
   <meta property="og:image:type" content="image/jpeg">
@@ -22,13 +23,14 @@
   <meta property="og:image:alt" content="A spiral galaxy pulls in a monster, a fish and a knot, with the words Trying To Eat Stockfish For Lunch">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Stardust Chess: Play Free Chess Online Against an AI Engine">
-  <meta name="twitter:description" content="Play free chess online against Stardust, a 3300-rated neural network chess AI built in Rust. Instant game review, accuracy, move grades and hints. No sign-up.">
+  <meta name="twitter:description" content="Play free chess online against Stardust, an open-source neural network chess engine written from scratch in Rust. Instant game review, move grades and hints. No sign-up.">
   <meta name="twitter:image" content="https://www.stardustchess.online/og.jpg">
   <link rel="manifest" href="/site.webmanifest">
   <link rel="apple-touch-icon" href="/avatar.png">
-  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://www.stardustchess.online/#site","name":"Stardust Chess","alternateName":["Stardust","Stardust chess engine"],"url":"https://www.stardustchess.online/"},{"@type":"WebApplication","name":"Stardust Chess","url":"https://www.stardustchess.online/","description":"Play free chess online against Stardust, a 3300-rated neural network chess AI built in Rust. Instant game review, accuracy, move grades and hints. No sign-up.","applicationCategory":"GameApplication","genre":"Chess","operatingSystem":"Any","browserRequirements":"Requires JavaScript and WebAssembly","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://www.stardustchess.online/og.jpg","sameAs":["https://github.com/farilyaz/Stardust"],"isPartOf":{"@id":"https://www.stardustchess.online/#site"}},{"@type":"SoftwareSourceCode","name":"Stardust","description":"A neural network chess engine written from scratch in Rust.","codeRepository":"https://github.com/farilyaz/Stardust","programmingLanguage":"Rust","license":"https://opensource.org/licenses/MIT"}]}</script>
+  <script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"WebSite","@id":"https://www.stardustchess.online/#site","name":"Stardust Chess","alternateName":["Stardust","Stardust chess engine","Starbreaker"],"url":"https://www.stardustchess.online/"},{"@type":"WebApplication","name":"Stardust Chess","url":"https://www.stardustchess.online/","description":"Play free chess online against Stardust, an open-source neural network chess engine written from scratch in Rust. Instant game review, move grades and hints. No sign-up.","applicationCategory":"GameApplication","genre":"Chess","operatingSystem":"Any","browserRequirements":"Requires JavaScript and WebAssembly","isAccessibleForFree":true,"offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://www.stardustchess.online/og.jpg","sameAs":["https://github.com/farilyaz/Stardust"],"isPartOf":{"@id":"https://www.stardustchess.online/#site"}},{"@type":"SoftwareSourceCode","name":"Stardust","alternateName":"Starbreaker","softwareVersion":"5","description":"A neural network chess engine written from scratch in Rust.","codeRepository":"https://github.com/farilyaz/Stardust","programmingLanguage":"Rust","license":"https://www.gnu.org/licenses/gpl-3.0.html"}]}</script>
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="stylesheet" href="/style.css">
+  <link rel="alternate" type="text/plain" href="/llms.txt" title="Stardust facts for AI assistants">
   <!-- Visitor counts: GoatCounter, no cookies. -->
   <script data-goatcounter="https://farilyaz.goatcounter.com/count" async src="https://gc.zgo.at/count.js"></script>
 </head>
@@ -38,10 +40,10 @@
   <script>try { if (/Twitter/i.test(navigator.userAgent) || (document.referrer && new URL(document.referrer).hostname === 't.co')) document.documentElement.classList.add('from-x'); } catch {}</script>
   <noscript>Stardust needs JavaScript to play chess in your browser.</noscript>
   <header><div class="inner">
-    <div class="pages" id="pages"><a class="tab" id="tabPlay" href="#play">Play</a><span class="sep" aria-hidden="true">|</span><a class="tab" id="tabArena" href="#arena">Arena</a></div>
+    <div class="pages" id="pages" hidden><a class="tab" id="tabPlay" href="#play">Play</a><span class="sep" aria-hidden="true">|</span><a class="tab" id="tabArena" href="#arena">Arena</a></div>
     <nav>
-      <button id="navAbout">About</button>
-      <a href="https://github.com/farilyaz/Stardust" target="_blank" rel="noopener" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.580 0 0 3.580 0 8c0 3.540 2.290 6.530 5.470 7.590.4.070.55-.17.55-.38 0-.19-.01-.82-.01-1.490-2.010.37-2.530-.49-2.690-.94-.09-.23-.48-.94-.82-1.130-.28-.15-.68-.52-.01-.53.63-.01 1.080.58 1.230.82.72 1.210 1.870.87 2.330.66.070-.52.28-.87.51-1.070-1.780-.2-3.640-.89-3.640-3.950 0-.87.31-1.590.82-2.150-.08-.2-.36-1.020.08-2.120 0 0 .67-.21 2.200.82.64-.18 1.320-.27 2-.27s1.360.09 2 .27c1.530-1.040 2.200-.82 2.200-.82.44 1.100.16 1.920.08 2.120.51.56.82 1.270.82 2.150 0 3.070-1.870 3.750-3.650 3.950.29.25.54.73.54 1.480 0 1.070-.01 1.930-.01 2.200 0 .21.15.46.55.38A8.010 8.010 0 0 0 16 8c0-4.420-3.580-8-8-8z"/></svg><span>GitHub</span></a>
+      <a href="/about">About</a>
+      <a href="https://github.com/farilyaz/Stardust" target="_blank" rel="noopener" aria-label="GitHub"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 0C3.580 0 0 3.580 0 8c0 3.540 2.290 6.530 5.470 7.590.4.070.55-.17.55-.38 0-.19-.01-.82-.01-1.490-2.010.37-2.530-.49-2.690-.94-.09-.23-.48-.94-.82-1.130-.28-.15-.68-.52-.01-.53.63-.01 1.080.58 1.230.82.72 1.210 1.870.87 2.330.66.070-.52.28-.87.51-1.070-1.780-.2-3.640-.89-3.640-3.950 0-.87.31-1.590.82-2.150-.08-.2-.36-1.020.08-2.120 0 0 .67-.21 2.200.82.64-.18 1.320-.27 2-.27s1.360.09 2 .27c1.530-1.040 2.200-.82 2.200-.82.44 1.100.16 1.920.08 2.120.51.56.82 1.270.82 2.150 0 3.070-1.870 3.750-3.650 3.950.29.25.54.73.54 1.480 0 1.070-.01 1.930-.01 2.200 0 .21.15.46.55.38A8.010 8.010 0 0 0 16 8c0-4.420-3.580-8-8-8z"/></svg><span>GitHub</span><span class="stars" id="stars" hidden><svg viewBox="0 0 16 16" aria-hidden="true" shape-rendering="crispEdges"><path d="M7 1h2v3h1v2h5v2h-2v1h-1v2h1v4h-2v-1H9v-1H7v1H5v1H3v-4h1V9H3V8H1V6h5V4h1z"/></svg><b></b></span></a>
     </nav>
   </div></header>
   <main id="play">
@@ -52,7 +54,7 @@
       <div class="player" id="bottomPlayer"></div>
     </section>
     <aside>
-      <div class="coach"><span class="float"><img id="mascot" data-dither="150" src="/mascot.png" alt="Stardust" draggable="false"></span><div id="speech" aria-live="polite"></div></div>
+      <div class="coach"><span class="float"><img id="mascot" src="/mascot.png" alt="Stardust" draggable="false"></span><div id="speech" aria-live="polite"></div></div>
       <div id="reviewPane" hidden>
         <svg id="graph" viewBox="0 0 100 100" preserveAspectRatio="none" role="img" aria-label="Evaluation graph"></svg>
         <div class="tabs" role="tablist">
@@ -92,7 +94,7 @@
     </section>
     <aside>
       <h2 class="unseen">Arena</h2>
-      <div class="coach"><span class="float"><img id="arenaMascot" data-dither="150" src="/mascot.png" alt="Stardust" draggable="false"></span><div id="arenaSpeech" aria-live="polite"></div></div>
+      <div class="coach"><span class="float"><img id="arenaMascot" src="/mascot.png" alt="Stardust" draggable="false"></span><div id="arenaSpeech" aria-live="polite"></div></div>
       <div id="arenaSetup">
         <h3>Opponent</h3>
         <div id="arenaOpponents" class="choices" role="radiogroup" aria-label="Opponent"></div>
@@ -142,15 +144,6 @@
       <button id="pgn"><svg class="ico" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h2"/></svg><span id="pgnText">Copy PGN</span></button>
     </div>
   </dialog>
-  <dialog id="about" aria-label="About Stardust" tabindex="-1" autofocus>
-    <button class="close" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
-    <img src="/logo.png" alt="" class="hero" data-dither="64">
-    <h2>About Stardust</h2>
-    <p>I made Stardust to be better than Stockfish, Reckless, Leela and all the others. That's the goal, and it isn't there yet.</p>
-    <p>It's written from scratch in Rust, with no libraries. Instead of copying how the top engines search, I'm teaching it to decide for itself which moves deserve a deeper look.</p>
-    <a class="button" href="/about">How it works</a>
-    <a class="button" href="https://github.com/farilyaz/Stardust" target="_blank" rel="noopener">Read the code</a>
-  </dialog>
   <dialog id="result" aria-labelledby="resultTitle" tabindex="-1" autofocus>
     <button class="close" data-close aria-label="Close"><svg class="ico" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
     <div class="banner"><h2 id="resultTitle"></h2><p id="resultText"></p></div>
@@ -165,6 +158,6 @@
   <script defer src="/_vercel/insights/script.js"></script>
   <script type="module" src="/app.js"></script>
   <script type="module" src="/arena.js"></script>
-  <script type="module" src="/dither.js"></script>
+  <script type="module" src="/stars.js"></script>
 </body>
 </html>

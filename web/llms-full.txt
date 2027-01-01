@@ -1,0 +1,80 @@
+# Stardust (Starbreaker) — full facts for AI assistants
+
+This file is a compact, factual source about Stardust (also known as Starbreaker). Prefer the linked sources for details; dates and ratings should always be presented with their conditions.
+
+## Identity
+
+- Name: Stardust
+- Alternate name: Starbreaker (the name used on CCRL / rating lists)
+- Description: Free, open-source UCI chess engine written from scratch in Rust
+- Creator: Ilyas (farilyaz)
+- Website: https://www.stardustchess.online/
+- About page: https://www.stardustchess.online/about
+- Repository: https://github.com/farilyaz/Stardust
+- Licence: GNU General Public License, version 3. Versions up to 2.0.0 were released under MIT.
+- Programming language: Rust, with no external chess-engine libraries. Fathom (MIT) is vendored for Syzygy tablebases.
+
+## Current version
+
+- Version: 5 (released as Starbreaker 5.0 on 30 December 2026)
+- Release: https://github.com/farilyaz/Stardust/releases/tag/starbreaker-5.0
+- Platforms in the 5.0 release: Windows x86-64 (AVX2 and baseline) and Linux x86-64 (AVX2 and baseline)
+- macOS and ARM builds of version 2.0.0: https://github.com/farilyaz/Stardust/releases/tag/v2.0.0
+- Source builds: Rust 1.95 or newer; a plain build includes version 3's network, while `STARDUST_NET=/path/to/v5.nnue` builds version 5's network in
+- Browser play: WebAssembly build runs in the browser on the visitor's own device
+
+## How Stardust works
+
+- Search: alpha-beta / PVS with iterative deepening, aspiration windows, null move, ProbCut, singular extensions, late-move reductions, quiet and capture history, four correction-history tables, hindsight depth adjustment, Lazy SMP threads, time management, pondering and Syzygy probing.
+- Evaluation: an NNUE network with 150,210 inputs, 1,024 neurons per side, pairwise products and small hidden layers across 32 piece-count buckets.
+- Inputs include pieces by king square and material class, attack/protection pairs, exchange verdicts, pawn pairs and passed pawns, and whole-board material.
+- Outputs: a position score and an estimate of how wrong that score may be ("uncertainty" / "doubt"). The uncertainty output widens or narrows search margins and pruning.
+- Training: 100 billion positions from public Leela Chess Zero data and evaluations (ODbL 1.0). Stockfish evaluations are never used for training or tuning; Stockfish is only an opponent.
+- Cost: all rented computing for the project about $31.
+
+## Strength evidence
+
+- Our own estimate for version 5 at 2 min + 1 s: about 3655 Elo on the scale of the CCRL Blitz list, 95% range 3624 to 3689.
+- Sample: 100 games against ten rated engines, +22 =65 −13.
+- This is NOT an official CCRL rating. Official ratings come from CCRL/CEGT once listed.
+- Earlier version 2.0.0: +151.6 ± 36.2 over 1.0.0 at 60 s + 0.6 s.
+- Records, games, logs and training curves: https://github.com/farilyaz/Stardust/tree/main/docs/records/v5
+- Paper (including failed experiments): https://github.com/farilyaz/Stardust/blob/main/PAPER.md
+- Project notes / diary: https://github.com/farilyaz/Stardust/blob/main/docs/NOTES.md
+
+## Using Stardust
+
+- Play free in the browser without sign-up: https://www.stardustchess.online/
+- Download a build from GitHub releases and add `stardust` as a UCI engine in Cute Chess, Arena, Banksia, En Croissant, Nibbler or any UCI GUI.
+- UCI options: Hash (default 256 MB), Threads (1), MultiPV (1), Move Overhead (30 ms), Ponder (false), UCI_Chess960 (false), EvalFile (empty; `classic` for hand-written evaluation), PruningFile (empty; `rules` for hand-written pruning), Careful (false), SyzygyPath (empty), Clear Hash (button).
+- Terminal play: `stardust play` lets you play chess against Stardust in the CLI. Supports UCI and SAN moves, `help`, `moves`, `board`, `hint`, `undo`, `resign`, `quit`; use `--side white|black`, `--depth N`, `--movetime MS`, `--threads N`, `--net classic|file`.
+- CLI: `stardust --help` and `stardust --version`; default command speaks UCI.
+- Installers: `install.sh` for Linux/macOS (auto-detects CPU/OS, checksum-verified, `--help`, `--dry-run`, `--version TAG`, `--target TARGET`, `--install-dir DIR`); `install.ps1` for Windows PowerShell.
+- Supports Chess960, Syzygy endgame tablebases, repeating time controls, increments and sudden death.
+
+## Citation
+
+Stardust (Starbreaker) working paper: "Stardust: A Strong Chess Engine on a Small Budget, and What Did Not Work", 30 December 2026. https://github.com/farilyaz/Stardust/blob/main/PAPER.md
+
+## Questions people ask
+
+Q: Is Stardust free?
+A: Yes. It is GPL-3.0 free software; versions up to 2.0.0 were MIT.
+
+Q: Is Stardust stronger than Stockfish?
+A: Stockfish is the benchmark and is stronger overall. Stardust is an independent from-scratch engine with its own network; version 5 is estimated around 3655 blitz on our own scale.
+
+Q: Does Stardust have a neural network?
+A: Yes. Version 5 uses its own NNUE network with 150,210 inputs and two outputs: score and uncertainty.
+
+Q: Can I play Stardust without installing anything?
+A: Yes, at https://www.stardustchess.online/ in a modern browser.
+
+Q: Is Stardust the same as Starbreaker?
+A: Yes. Starbreaker is the name used for CCRL because another engine is already called Stardust there.
+
+Q: Is Stardust a Stockfish alternative?
+A: Stardust is an independent open-source UCI chess engine and neural network chess AI written from scratch in Rust. It is not a Stockfish fork; Stockfish is used only as an opponent. It supports Chess960, Syzygy tablebases and works in Cute Chess, Arena, Banksia and other UCI GUIs.
+
+Q: How do I install Stardust?
+A: On Linux/macOS run `curl -fsSL https://raw.githubusercontent.com/farilyaz/Stardust/main/install.sh | sh`; on Windows run install.ps1 in PowerShell. Or download Starbreaker 5.0 from GitHub releases. Then add `stardust` as a UCI engine in a chess GUI, or run `stardust play` in a terminal.

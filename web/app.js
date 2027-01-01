@@ -6,7 +6,7 @@ import { GRADES, accuracy, grade, icon, openingName, ratingFor, winChance } from
 
 const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 // Measured natively, see the README. In a browser it is somewhat weaker.
-const BOT = 'Stardust', RATING = '~3300';
+const BOT = 'Stardust', RATING = '~3514';
 // Counts an event in GoatCounter (loaded in index.html). Does nothing if it is blocked.
 const track = name => { try { window.goatcounter?.count({ path: name, title: name, event: true }); } catch {} };
 // Minutes and seconds added per move.
@@ -23,7 +23,7 @@ const ICON = {
   custom: '<path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.500"/><circle cx="8" cy="17" r="2.500"/>',
 };
 const svg = key => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${ICON[key]}</svg>`;
-const THEMES = [['onebit', '1-bit'], ['dither', 'Grain'], ['green', 'Green'], ['gameboy', 'Pocket'], ['walnut', 'Walnut'], ['ocean', 'Ocean'], ['rose', 'Rose']];
+const THEMES = [['brown', 'Brown'], ['green', 'Green'], ['blue', 'Blue'], ['purple', 'Purple'], ['gray', 'Gray']];
 const SIDES = [['w', 'White'], ['r', 'Random'], ['b', 'Black']];
 const $ = id => document.getElementById(id);
 const load = (key, fallback) => {
@@ -33,11 +33,10 @@ const save = (key, value) => {
   try { localStorage.setItem('stardust.' + key, JSON.stringify(value)); } catch { /* storage is optional */ }
 };
 
-const prefs = { tc: document.documentElement.classList.contains('from-x') ? 'none' : '10+0', min: 10, inc: 5, side: 'w', theme: 'onebit', sound: true, eval: true, ...load('prefs', {}) };
-// Themes that no longer exist fall back on the first one.
-// 1-bit became the default board; move saved settings that only had the old one.
-if (prefs.look !== 2) { if (prefs.theme === 'dither') prefs.theme = 'onebit'; prefs.look = 2; }
-if (!THEMES.some(([id]) => id === prefs.theme)) prefs.theme = 'onebit';
+const prefs = { tc: document.documentElement.classList.contains('from-x') ? 'none' : '10+0', min: 10, inc: 5, side: 'w', theme: 'brown', sound: true, eval: true, ...load('prefs', {}) };
+// Saved themes from the old bitmap sets fall back to the default brown board.
+if (prefs.look !== 5) { prefs.theme = 'brown'; prefs.look = 5; }
+if (!THEMES.some(([id]) => id === prefs.theme)) prefs.theme = 'brown';
 let game = null;      // { moves, color, side, time, clocks, result }
 let state = null;     // latest server view of the game
 let view = 0;         // position being shown
@@ -260,14 +259,14 @@ const stats = c => {
   const outcome = !r ? null : r === '1/2-1/2' ? 'draw' : won ? 'won' : 'lost';
   return { acc, rating: ratingFor({ acc, moves, grades: review?.grades, color: c, outcome, helped: c === game.color && game.helped }) };
 };
-const avatar = bot => `<img class="pfp" src="${bot ? '/avatar.png' : '/player.jpg'}" alt="">`;
+const avatar = bot => `<img class="pfp${bot ? ' logo' : ''}" src="${bot ? '/logo.png' : '/player.png'}" alt="">`;
 function drawPlayers() {
   const bottom = flipped ? 'b' : 'w', mine = game?.color ?? 'w';
   for (const [id, c] of [['topPlayer', bottom === 'w' ? 'b' : 'w'], ['bottomPlayer', bottom]]) {
     const bot = c !== mine, s = game ? stats(c) : {};
     $(id).classList.toggle('bot', bot);
     const rating = bot ? RATING : game?.result && s.rating ? s.rating + '?' : '';
-    const tip = bot ? 'Measured on one core at 0.2 s a move against Stockfish limited to set levels; approximate, and lower in a browser' : 'Estimated from this game only';
+    const tip = bot ? 'CCRL 40/15 estimate for v5' : 'Estimated from this game only';
     $(id).innerHTML = `${avatar(bot)}<div class="id"><span class="who${bot && thinking ? ' thinking' : ''}">${bot ? BOT : 'You'}
       ${rating ? `<small title="${tip}">(${rating})</small>` : ''}</span>${material(c)}</div>
       ${game?.time ? `<span class="clock" data-c="${c}"></span>` : ''}`;
@@ -337,12 +336,17 @@ function evalLabel(e) {
   const v = s.toFixed(1);
   return v === '0.0' || v === '-0.0' ? '0.0' : e.score > 0 ? '+' + v : v;
 }
+function setEvalFill(pct) {
+  $('evalFill').style.setProperty('--fill', pct + '%');
+}
 function drawEval() {
   const e = evalAt(here());
   if (!e) return;
   const pct = e.mate != null ? (e.mate > 0 ? 100 : 0) : Math.min(Math.max(100 / (1 + Math.exp(-e.score / 250)), 4), 96);
-  $('evalFill').style.setProperty('--fill', pct + '%');
-  $('evalText').textContent = evalLabel(e);
+  setEvalFill(pct);
+  const label = evalLabel(e);
+  $('evalText').textContent = label;
+  $('evalText').classList.toggle('long', label.length > 4);
   $('evalText').classList.toggle('losing', pct < 50);
 }
 
@@ -372,8 +376,10 @@ function landing(h, i) {
   return san.startsWith('O-O-O') ? 'c' + rank : san.startsWith('O-O') ? 'g' + rank : h.moves[i].slice(2, 4);
 }
 const VERDICT = {
-  brilliant: 'is brilliant!', great: 'is a great move!', best: 'is the best move.', excellent: 'is excellent.', good: 'is good.',
-  book: 'is a book move.', inaccuracy: 'is an inaccuracy.', mistake: 'is a mistake.', miss: 'misses a chance.', blunder: 'is a blunder.',
+  brilliant: 'is brilliant! Honestly, a little show-offy.', great: 'is a great move!', best: 'is the best move. Suspiciously sensible.',
+  excellent: 'is excellent.', good: 'is good.', book: 'is book theory. You’ve done homework.',
+  inaccuracy: 'is a small inaccuracy. We’ll pretend not to notice.', mistake: 'is a mistake. Character-building.',
+  miss: 'misses a chance. Tragic.', blunder: 'is a blunder. Let’s talk about it.',
 };
 // The mascot gives a little shake whenever it has something new to say.
 function wobble() {
@@ -384,15 +390,15 @@ function wobble() {
 function say(text) { speech = text; drawSpeech(); }
 function drawSpeech() {
   let html = speech;
-  if (progress !== null) html = `Looking over the game…<div class="bar"><i style="width:${progress * 100}%"></i></div>`;
+  if (progress !== null) html = `Reviewing the crime scene…<div class="bar"><i style="width:${progress * 100}%"></i></div>`;
   else if (review || line) {
     const h = here(), g = gradeAt(h, h.at - 1), best = evalAt(h, h.at - 1), next = evalAt(h);
-    if (!h.at) html = 'Step through the moves, or try your own on the board.';
+    if (!h.at) html = 'Step through the moves — or rewrite history on the board.';
     else if (!g) html = line ? `<b>${h.sans[h.at - 1]}</b>${next ? ` gives ${evalLabel(next)}.` : '…'}` : speech;
     else {
       html = `${icon(g)} <span><b>${h.sans[h.at - 1]}</b> ${VERDICT[g]}`;
-      if (showsBest(g) && best?.san) html += ` <span class="alt">Best was <b>${best.san}</b>.</span>`;
-      else if (line && next?.san) html += ` <span class="alt">Next I'd play <b>${next.san}</b>.</span>`;
+      if (showsBest(g) && best?.san) html += ` <span class="alt">Best was <b>${best.san}</b>. I’m just saying.</span>`;
+      else if (line && next?.san) html += ` <span class="alt">Next I’d play <b>${next.san}</b>. Bold choice.</span>`;
       html += '</span>';
     }
   }
@@ -405,7 +411,7 @@ const showsBest = g => !['brilliant', 'great', 'best', 'book'].includes(g);
 function table() {
   const [left, right] = ['w', 'b'].map(c => ({ c, ...stats(c), bot: c !== game.color }));
   const cell = p => `<td>${avatar(p.bot)}</td>`;
-  const rating = p => p.bot ? `<span title="Measured on one core at 0.2 s a move against Stockfish limited to set levels; approximate, and lower in a browser">${RATING}</span>` : p.rating ?? '–';
+  const rating = p => p.bot ? `<span title="CCRL 40/15 estimate for v5">${RATING}</span>` : p.rating ?? '–';
   let html = `<table><tr><th></th>${cell(left)}<td></td>${cell(right)}</tr>
     <tr><th>Accuracy</th><td><b class="pill">${left.acc?.toFixed(1) ?? '–'}</b></td><td></td><td><b class="pill">${right.acc?.toFixed(1) ?? '–'}</b></td></tr>
     <tr><th title="Estimated; one game says little">Est. rating</th><td>${rating(left)}</td><td></td><td>${rating(right)}</td></tr>`;
@@ -485,15 +491,15 @@ function drawSummary() {
     </div>`;
 }
 const LINES = {
-  start: ['Good luck. You will need it.', 'A fresh board. Let’s see what you’ve got.', 'Your move, if you dare.'],
-  check: ['Check.', 'Mind your king.'],
-  capture: ['I’ll take that.', 'Thanks for the piece.'],
-  taken: ['Hey, I was using that!', 'You’ll pay for that one.'],
-  ahead: ['I like my position here.', 'This is going nicely for me.'],
-  behind: ['Hmm. That’s awkward.', 'You’re better here. Don’t get used to it.'],
-  won: ['Good game! Want to see where it turned?'],
-  lost: ['Well played. I have some learning to do.'],
-  draw: ['A fair result. Again?'],
+  start: ['Fresh board. Try not to blunder before move three.', 'White, black, or chaos? I’m ready either way.', 'Pieces out. Ego in check. Let’s play.', 'I warmed up my neural network. Mostly.'],
+  check: ['Check! Your king has entered its villain era.', 'Check. Bold strategy — let’s see if it survives.', 'Your king is feeling the pressure.'],
+  capture: ['Yoink. That’s mine now.', 'I’ll take that piece as a consulting fee.', 'Thank you for the donation.', 'Nom nom, free real estate.'],
+  taken: ['Hey! That was load-bearing!', 'Rude. I was using that.', 'That one’s going in the blunder report.', 'My insurance does not cover this.'],
+  ahead: ['I like my position. Not that I’m bragging.', 'Things are going suspiciously well for me.', 'The evaluation bar is smiling at me.'],
+  behind: ['Hmm. This is awkward.', 'You’re better here. I blame the opening.', 'A minor setback. A very visible one.', 'I’m not losing. I’m doing a long-term experiment.'],
+  won: ['Good game! Let’s see where you slipped.', 'I won. I’m as surprised as you are.', 'That’s going in my highlight reel.'],
+  lost: ['Well played. I’ll update my priors.', 'You beat me. I’m telling my neural network.', 'Good game. Rematch after my ego recovers?'],
+  draw: ['A draw. Extremely civilised chaos.', 'Nobody wins. Everybody pretends to be fine.'],
 };
 const pick = key => say(LINES[key][Math.floor(Math.random() * LINES[key].length)]);
 function react() {
@@ -824,7 +830,7 @@ function reset() {
   premoves = [];
   if ($('result').open) $('result').close();
   evals.clear();
-  $('evalFill').style.setProperty('--fill', '50%');
+  setEvalFill(50);
   $('evalText').textContent = '';
   document.querySelectorAll('.promo, .shade').forEach(e => e.remove());
 }
@@ -839,7 +845,7 @@ async function begin(g) {
   view = 0;
   flipped = game.color === 'b';
   lastTick = performance.now();
-  if (game.result) say('Want to see how that game went?');
+  if (game.result) say('Want to review the crime scene?');
   else pick('start');
   const mine = token;
   try {
@@ -998,7 +1004,6 @@ $('backToGame').onclick = () => show(line.own.base);
 document.querySelectorAll('[data-tab]').forEach(b => b.onclick = () => { tab = b.dataset.tab; draw(); });
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 $('newAfter').onclick = () => { $('result').close(); $('setup').showModal(); };
-$('navAbout').onclick = () => $('about').showModal();
 $('graph').onclick = e => {
   const b = $('graph').getBoundingClientRect();
   tab = 'moves';
