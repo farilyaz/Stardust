@@ -25,6 +25,7 @@ Not yet tested in long games on a clock. Benchmark 166,475, from 228,498.
 **Stardust in the terminal.** Typing `stardust` now opens a board; a chess program that starts it gets UCI as before. Same benchmark (228,498). The version is now 3.0.0, after the network a plain build has inside.
 
 - **A board to play on**, against Stardust at eight levels or between two people: pixel-art pieces, an evaluation bar, the engine's lines, hints, clocks, game review, puzzles, famous games and 17 boards. macOS and Linux.
+- **Every piece has a border** on every square; only boards in windows under 30 rows or so are too small for one.
 - **Commands for testing:** `analyze`, `eval`, `show`, `moves`, `review`, `check`, `doctor`, `engines`, `completions`, and `versus stockfish --games 10` without the long options. `stardust help` lists them; `--json` is there for programs. The old options still work.
 - **Mistyped options are refused** in these commands instead of silently ignored.
 - **`cargo build --profile quick`** rebuilds in seconds after a change. Use release builds to measure.
