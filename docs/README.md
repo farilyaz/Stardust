@@ -18,4 +18,4 @@ Start with the [project notes](NOTES.md): where Stardust stands today, what is r
 | Match results, games and training logs | [records](records/README.md) |
 | Licences of parts and older versions | [licenses](licenses) |
 
-**Older documents**, kept for the record in [archive](archive): the [first](archive/PAPER-DRAFT-1.md) and [second](archive/PAPER-DRAFT-2.md) paper drafts, the [Nova network](archive/ARCHITECTURE.md), the [roadmap before version 5](archive/ROADMAP.md), [research on the top engines' networks](archive/LEARNINGS.md), [the learned move pruner](archive/MOVE-PRUNER.md), [every branch up to 26 December](archive/BRANCHES.md) and [untested ideas](archive/IDEAS.md).
+**Older documents**, kept for the record in [archive](archive): the [first](archive/PAPER-DRAFT-1.md) and [second](archive/PAPER-DRAFT-2.md) paper drafts, the [Nova network](archive/ARCHITECTURE.md), [research on the top engines' networks](archive/LEARNINGS.md), [the learned move pruner](archive/MOVE-PRUNER.md) and [every branch up to 26 December](archive/BRANCHES.md).

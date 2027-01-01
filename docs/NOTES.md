@@ -115,6 +115,9 @@ On 30 December at 09:00 IST: **$80.00 paid in; about $36.10 spent on Stardust**,
 
 ### 1 January 2027
 
+- Places our estimates would take on CCRL's lists of 25 and 29 December (best versions only, our count): blitz 3655 about 66th, 40/15 3514 about 90th, Chess960 3850 about 47th. First places: 3805, 3649 and 4116.
+- CCRL shows much less than engines gain against themselves: two Stockfish versions, each announced as up to 44 and 46 Elo stronger, added 16 in blitz and 10 at 40/15 together.
+- Battle Chess is gone from the website and the local server. The old roadmap and the list of untested ideas left `docs/archive`; both are in the history before this day.
 - The wide network reached 50 billion positions at 23:24 IST on 31 December; error 0.00441 at the end, 0.00436 at its lowest. State, network and log are in `data/lean-2048/50b`, sums compared.
 - Blitz against the ten engines, 100 games each: 3632 (3607 to 3658) at 40 billion, 3640 (3612 to 3671) at 45 and 3667 (3635 to 3700) at 50, with +21 =70 -9. Against v5 at 100 billion: +6 =67 -7 (-4 ± 31) at 40, +8 =65 -7 (+4 ± 26) at 45, and +4 =107 -8 at 50 (about -12 ± 20; 119 of 120 games came home before the machine stopped). The network of 30 billion, over 400 games: +37 =323 -40 (-3 ± 12).
 - The small network's true 30 billion: 3624 (3593 to 3657) in blitz and +11 =171 -18 (-12 ± 16) against v5 at 100 billion.

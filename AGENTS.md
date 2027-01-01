@@ -89,4 +89,4 @@ Playing strength is the only measure that counts.
 
 ## History
 
-What worked and what did not, test by test: [docs/HISTORY.md](docs/HISTORY.md). Look there before trying an idea again. Untested ideas are in [docs/archive/IDEAS.md](docs/archive/IDEAS.md).
+What worked and what did not, test by test: [docs/HISTORY.md](docs/HISTORY.md). Look there before trying an idea again.
