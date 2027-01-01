@@ -1261,6 +1261,62 @@ class Uploader:
             self.thread = None
 
 
+def polar(x, rounds=5):
+    """Each matrix with all its singular values near 1: what is left of a step when no direction may shout
+    down the others. Newton-Schulz steps with the usual quintic of Muon (Jordan and others, 2024)."""
+    x = x / x.flatten(-2).norm(dim=-1).clamp_min(1e-12)[..., None, None]
+    tall = x.shape[-2] > x.shape[-1]
+    x = x.mT if tall else x
+    for _ in range(rounds):
+        y = x @ x.mT
+        x = 3.4445 * x + (-4.7750 * y + 2.0315 * (y @ y)) @ x
+    return x.mT if tall else x
+
+
+class Muon(torch.optim.Optimizer):
+    """Muon for the dense middle layers, one matrix for each bucket. Steps are scaled to the size of
+    Adam's (0.2 of the learning rate an entry, as in arXiv 2502.16982), so both share one learning rate."""
+
+    def __init__(self, groups, lr, momentum=0.95):
+        super().__init__(groups, dict(lr=lr, momentum=momentum))
+
+    @torch.no_grad()
+    def step(self):
+        for g in self.param_groups:
+            for p in g["params"]:
+                if p.grad is None:
+                    continue
+                m = self.state[p].setdefault("m", torch.zeros_like(p))
+                m.mul_(g["momentum"]).add_(p.grad)
+                move = polar(p.grad + g["momentum"] * m) * 0.2 * max(p.shape[-2:]) ** 0.5
+                met = p.grad.flatten(-2).abs().amax(-1) > 0  # a bucket without positions in this batch rests
+                p.sub_(move * met[..., None, None], alpha=g["lr"])
+
+
+class Both:
+    """Two optimisers that look like one to the training loop."""
+
+    def __init__(self, *parts):
+        self.parts = parts
+        self.param_groups = [g for o in parts for g in o.param_groups]
+
+    def zero_grad(self, set_to_none=True):
+        for o in self.parts:
+            o.zero_grad(set_to_none=set_to_none)
+
+    def step(self):
+        for o in self.parts:
+            o.step()
+
+    def state_dict(self):
+        return [o.state_dict() for o in self.parts]
+
+    def load_state_dict(self, states):
+        for o, s in zip(self.parts, states):
+            o.load_state_dict(s)
+        self.param_groups = [g for o in self.parts for g in o.param_groups]
+
+
 def main():
     global LEAK, START, U, NOVA_L2, NOVA_L3
     ap = argparse.ArgumentParser()
@@ -1330,6 +1386,7 @@ def main():
     ap.add_argument("--warmup", type=float, default=0, help="share of the training in which the learning rate rises from almost nothing")
     ap.add_argument("--ema", type=float, default=0.9995,
                     help="decay of the weight average kept beside the weights (0: none)")
+    ap.add_argument("--muon", action="store_true", help="nova: train the hidden layers' weights with Muon, the rest with Adam as always")
     ap.add_argument("--threads", type=int, default=0, help="CPU threads for PyTorch (0: its default)")
     args = ap.parse_args()
     if args.threads:
@@ -1502,9 +1559,14 @@ def main():
     reads = args.hidden / getattr(net, "panels", 1) if isinstance(net, Nova) and args.width_lr else 0
     slow = min(1, 1024 / reads) if reads else 1
     share = {"w2": slow, "ft": slow**0.5, "factor": slow**0.5, "fb": slow**0.5, "step": slow**0.5}
-    groups = [{"params": [p for n, p in net.named_parameters() if p.requires_grad and share.get(n, 1) == k], "share": k}
+    dense = {n for n, p in net.named_parameters() if args.muon and n in ("w2", "w3", "w5") and p.requires_grad}
+    groups = [{"params": [p for n, p in net.named_parameters() if p.requires_grad and n not in dense and share.get(n, 1) == k], "share": k}
               for k in sorted({share.get(n, 1) for n, _ in net.named_parameters()}, reverse=True)]
     opt = torch.optim.Adam(groups, lr=args.lr, betas=(0.9, 0.999), eps=1e-8, fused=dev == "cuda")
+    if dense:
+        print("Muon for " + ", ".join(sorted(dense)), flush=True)
+        named = dict(net.named_parameters())
+        opt = Both(opt, Muon([{"params": [named[n]], "share": share.get(n, 1)} for n in sorted(dense)], args.lr))
 
     # Weight averaging: an exponential moving average of the weights, which sits
     # nearer the middle of the valley than the last step does. Each epoch both are
