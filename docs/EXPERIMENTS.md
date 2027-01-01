@@ -527,11 +527,36 @@ Version 5 at 100 billion positions, one core of a Mac, positions met inside its 
 | How good is the rule that cuts a position without searching it? | At 1% errors it settles 51% by the score alone, 59% with the doubt, 60% with the whole last layer, and 60% with a real one-ply search. Nearly nothing is left to win there |
 | How well are quiet moves ranked? (the remembered move left out) | The best one is first in 23% by history, 24% with threats and 48% if every reply is evaluated; among the first three in 43, 45 and 76% |
 | Can one evaluation rank all replies? | Not from the present layers: first in 26%, first three in 47%. Not tried yet: a network trained for it |
-| Evaluating every reply at depth 8 or more, each counted as a position | Tree ×1.05 ± 0.08. In games at 15,000 positions a move −7 ± 34 and −3 ± 39 after 154 and 124 games; not finished |
+| Evaluating every reply at depth 8 or more, each counted as a position | Tree ×1.05 ± 0.08. In games at 15,000 positions a move, 600 each: −3.5 ± 16.1 for ordering only, +10.4 ± 16.1 with reductions. Level |
 | How many lessons does a search leave in its table? | About 13,800 a second from depth 4 or more. A search of 20,000 positions confirms 86 to 92% of them; where the network disagrees, 81 to 86% |
 | Would larger endgame tables help? | 88 endgames of five pieces from our own games: the network alone is right in 84, after 4,000 positions in 87, after 100,000 in all |
 
 The judge is the engine itself with a longer search, so blind spots it shares with the network do not show.
+
+**Second part, the same evening.**
+
+| Question | Answer |
+|---|---|
+| Can a small, fast network keep up? | Version 3's network searches 2.6 times as many positions a second as version 5's on one Mac core (1,360,000 and 526,000; the 704-neuron network 665,000). At equal time, 52,000 positions a move against 20,000: +71 =73 −82, −17 ± 29, unfinished. Short searches favour speed, so a real clock has to confirm it |
+| What is twice the speed worth? | At 40,000 against 20,000 positions: +29 =27 −4, about +150. Stopped early because it was clear, so a little too high |
+| Do stronger rivals show more mistakes? | Yes. In 1,680 blitz games, version 5's own score fell by 0.4 pawns or more between two of its moves 2.6 times in 100 moves against Stockfish 19 and 2.7 against Reckless, 0.5 to 0.7 against the three weakest |
+| Would seven-piece tables win points? | No. 678 of those games reached seven pieces with a clear answer in the public tables; 677 ended as perfect play says, and the other favoured version 5 |
+| Does a learned choice between small expert layers beat piece count? | Not shown. 36,000 positions: one expert chosen by a learned router has 17 to 23% more error than one chosen by piece count; all blended, 2 to 4% less. The router was not trained to choose only one |
+| What does the wide layer know that the engine never asks? | Whether the best move is a capture: 0.87 (area under the curve) against 0.70 from score and doubt. About the size of its own errors it adds almost nothing to the doubt |
+
+**Pruning errors on version 5**: 629,000 cuts from 60 searches of 600,000 positions, each searched fully afterwards. Counted anew, so compare only roughly with the table of 26 December in [SEARCH.md](SEARCH.md).
+
+| Rule | 1–3 plies left | 4–6 | 7–9 | 10–16 |
+|---|---:|---:|---:|---:|
+| Reverse futility | 1.8% | 0.2% | 0.1% | |
+| Null move | 2.6% | 1.2% | 0.4% | 0.2% |
+| Quiet moves skipped by count | 6.2% | 0.4% | | |
+| Skipped by history | 5.1% | 1.0% | | |
+| Futility of quiet moves | 0.8% | 0.4% | | |
+| Losing exchanges | 0.6% | 0.1% | | |
+| Late moves reduced | 1.0% | 0.7% | 0.3% | 0.2% |
+
+In almost every rule the mistakes sit close to the limit. For reverse futility, 62% of them are in the riskiest 5% of cuts. Trying more quiet moves near the limit left the tree no larger (×0.93 to depth 14, 50 positions), but shows no gain in games so far: +42 =53 −51, −21 ± 33, unfinished. A minimum margin for reverse futility cost ×1.26, one more ply off late moves from 7 plies on saved nothing (×1.01).
 
 ## What we have learned
 
