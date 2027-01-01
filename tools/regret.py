@@ -5,7 +5,7 @@ to see 5 Elo. Here both versions pick a move in the same positions at a fixed nu
 where they differ, a search many times deeper scores both moves. The mean difference in expected
 score a move is the measure: every move counts, and equal choices add no noise.
 
-    regret.py positions ENGINE --book books/varied.txt --count 4000 --out pos.txt
+    regret.py positions ENGINE --book books/fair.txt --count 4000 --out pos.txt
     regret.py pick NAME ENGINE pos.txt --nodes 100000 --dir lab       # writes lab/NAME.picks
     regret.py judge ENGINE pos.txt --nodes 1000000 --dir lab          # scores every picked move once
     regret.py report pos.txt --dir lab BASE                          # each version against BASE
@@ -199,7 +199,7 @@ for f, args in ((positions, ["engine"]), (pick, ["name", "engine", "positions"])
     s.add_argument("--nodes", type=int, default=100000)
     s.add_argument("--dir", default="lab")
     if f is positions:
-        s.add_argument("--book", default="books/varied.txt")
+        s.add_argument("--book", default="books/fair.txt")
         s.add_argument("--count", type=int, default=4000)
         s.add_argument("--every", type=int, default=6)
         s.add_argument("--play-nodes", type=int, default=20000)

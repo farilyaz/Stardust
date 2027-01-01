@@ -2,7 +2,7 @@
 
 Start here. This page says where Stardust stands, how it is built, what every training cost and gave, what we learned, and which file holds the details. It is kept up to date with every result; the diary at the end only grows.
 
-**Last updated:** 30 December 2026, morning.
+**Last updated:** 2 January 2027.
 
 ## Where things are written down
 
@@ -28,8 +28,8 @@ Start here. This page says where Stardust stands, how it is built, what every tr
 - **Name on CCRL: Starbreaker.** Another engine there is already called Stardust.
 - **Licence:** GNU GPL, version 3, since 29 December 2026. Versions up to 2.0.0 were MIT. We still take no code or numbers from other engines.
 - **Direction since 28 December: v5 only.** No more work on version 3 or version 4.
-- **Goal:** stand level with Stockfish at full strength.
-- **v5 is finished** (30 December): 100 billion positions. It is released for Windows and Linux as **Starbreaker 5.0**; the author submits it to CCRL. Next: single-processor speed and the use of the clock, then a new architecture trained in one planned run.
+- **Goals:** the strongest engine in blitz, and a research paper about how it was built.
+- **v5 is finished** (30 December): 100 billion positions. It is released for Windows and Linux as **Starbreaker 5.0**; the entry to CCRL waits for a better search. Next: many small experiments, then a new architecture trained in one planned run.
 
 | Our own estimate on CCRL's scale | Rating | From |
 |---|---:|---|
@@ -109,12 +109,20 @@ On 30 December at 09:00 IST: **$80.00 paid in; about $36.10 spent on Stardust**,
 |---|---|---|
 | Nothing | | The rented machine is gone since 1 January |
 
-**Next:** single-processor speed and the clock, the entry to CCRL, then research for a new architecture.
+**Next:** free experiments at home, then small pilot networks, then one final training.
 
 ## Diary
 
 ### 1 January 2027
 
+- **Decision: a new kind of engine, aimed at 4000 in blitz.** The network shall learn from the engine's own search trees and judge all replies in one look. $20 is set aside for experiments; nothing paid has started. The measurements behind it are under "Headroom" in [EXPERIMENTS.md](EXPERIMENTS.md).
+- **Decision, in the evening: experiments first.** No new network is planned or trained for real until they are done; then one final training. Kaggle is no longer used. Chess960 is no longer a goal: blitz comes first, then 40 moves in 15 and in 2 minutes with ordinary chess.
+- **Two goals from now on:** the best engine, and a research paper. Every experiment is recorded with its question, expectation, pass mark, code version, result and raw data, failures too.
+- **First priority: search and pruning made for version 5;** the network stays as it is for now. Running since the evening of 1 January (E17, branch `nudge`, `tools/nudge/run.py`): one dial for each of 18 hand-written rules, all nudged at random in rounds of ten games against the exact opposite, 20,000 positions a move. Pass mark, set beforehand: the final dials beat the present search with the whole margin above zero in 2,000 fresh games.
+- **E18, Muon for the hidden layers** (branch `nudge`, `--muon`): expected a small gain, because these layers are a tiny part of the network and the first layer keeps Adam. Pass mark, set beforehand: the error on unseen positions is at least 1% lower than Adam's at the same number of positions, more than twice the distance between two Adam runs with different seeds, and training is at most 5% slower. Then games decide.
+- **Matches play `books/level.txt`** since 2 January: openings that v5 and Stockfish both call level. The old `varied.txt` was lopsided in four of five lines and is gone. Tuning uses `books/fair.txt`, chosen by v5 alone.
+- **The CCRL entry waits** until the search is better; the next check is on 8 January. The terminal board, the installer and the website go on beside the experiments.
+- Measured the same evening, for nothing: version 3's fast network is slightly weaker than version 5 at equal time in short searches (−30.5 ± 21.7); strong rivals show version 5 its mistakes about four times as often as weak ones; seven-piece tables would have saved no point in 678 endgames; and the pruning errors of version 5, rule by rule.
 - Places our estimates would take on CCRL's lists of 25 and 29 December (best versions only, our count): blitz 3655 about 66th, 40/15 3514 about 90th, Chess960 3850 about 47th. First places: 3805, 3649 and 4116.
 - CCRL shows much less than engines gain against themselves: two Stockfish versions, each announced as up to 44 and 46 Elo stronger, added 16 in blitz and 10 at 40/15 together.
 - Battle Chess is gone from the website and the local server. The old roadmap and the list of untested ideas left `docs/archive`; both are in the history before this day.

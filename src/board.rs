@@ -531,6 +531,26 @@ impl Board {
         (n | b).count_ones() <= 1 || (n == 0 && (b & DARK == 0 || b & !DARK == 0))
     }
 
+    /// Bishop and knight against a bare king: a win, but only in a corner of the bishop's colour,
+    /// which networks do not know. Scored by how near that corner the lone king is, and then how
+    /// near it our king is. For the side to move; `None` in any other ending.
+    pub fn bishop_and_knight(&self) -> Option<i32> {
+        if self.occ().count_ones() != 4 || self.pieces[1] == 0 || self.pieces[2] == 0 {
+            return None;
+        }
+        let strong = Color::ALL.into_iter().find(|&c| self.color(!c).count_ones() == 1)?;
+        let (bishop, hunted) = (Squares(self.pieces[2]).next()?, self.king(!strong));
+        let steps = |a: u8, b: u8| a.abs_diff(b) as i32;
+        // A1 and h8 are dark; seen in a mirror, a8 and h1 are where they were.
+        let light = (bishop.file() + bishop.rank()) % 2;
+        let file = if light == 1 { 7 - hunted.file() } else { hunted.file() };
+        let corner = (file + hunted.rank()).min(14 - file - hunted.rank()) as i32;
+        let king = self.king(strong);
+        let apart = steps(king.file(), hunted.file()).max(steps(king.rank(), hunted.rank()));
+        let score = 1000 - 45 * corner - 20 * apart;
+        Some(if self.stm == strong { score } else { -score })
+    }
+
     /// Pieces of the side to move that would be lost where they stand: attacked by something
     /// cheaper, or attacked and not defended.
     pub fn hanging(&self) -> Bitboard {
@@ -652,6 +672,22 @@ mod tests {
         }
         assert!(found > 500, "{found}");
         assert!(barred * 20 < found, "{barred} of {found}");
+    }
+
+    #[test]
+    fn bishop_and_knight_want_the_right_corner() {
+        let score = |fen: &str| Board::from_fen(fen).unwrap().bishop_and_knight();
+        // A dark-squared bishop on c1: a1 and h8 are the corners, a8 and h1 are not.
+        let right = score("7k/8/5K2/8/8/8/8/2B1N3 w - - 0 1").unwrap();
+        let wrong = score("k7/8/2K5/8/8/8/8/2B1N3 w - - 0 1").unwrap();
+        assert!(right > wrong + 200, "{right} {wrong}");
+        // The same seen by the lone king, and with the colours and the bishop changed.
+        assert_eq!(score("7k/8/5K2/8/8/8/8/2B1N3 b - - 0 1"), Some(-right));
+        assert_eq!(score("4nb2/8/8/8/8/5k2/8/7K b - - 0 1").map(|s| s > 700), Some(false));
+        assert_eq!(score("4n1b1/8/8/8/8/5k2/8/7K b - - 0 1"), Some(right));
+        assert_eq!(score("7k/8/5K2/8/8/8/p7/2B1N3 w - - 0 1"), None);
+        assert_eq!(score("7k/8/5K2/8/8/8/8/2B2b2 w - - 0 1"), None);
+        assert_eq!(score("7k/8/5K2/8/8/8/8/2B2n2 w - - 0 1"), None);
     }
 
     #[test]

@@ -18,14 +18,14 @@ Helper scripts for training, matches and checks. Run them from the repository ro
 
 ## Books
 
-- [`make_book.py`](make_book.py): a book of varied, slightly unbalanced openings, as in `books/varied.txt`. The engine plays both sides for 8 to 12 plies, picking at random among moves close to its best, and a line is kept if one side then stands better by `LOW` to `HIGH` centipawns (50 to 110 by default).
-  `python3 tools/make_book.py ENGINE COUNT OUT [SEED] [LOW] [HIGH]`
+- [`fair_book.py`](fair_book.py): makes, checks and cleans books of fair openings. Every opening in a book for matches must be level; `check` names those that are not. `books/level.txt` (2,685 openings on which v5 and Stockfish 19 agree) is for matches, `books/fair.txt` (v5's word alone) for tuning, where Stockfish may have no say.
+  `OPTIONS="EvalFile=v5.nnue;Hash=32" python3 tools/fair_book.py check ENGINE books/level.txt`
 - [`natural_book.py`](natural_book.py): a book of natural, level openings, as in `books/natural.txt`. Each line starts from an opening in `books/openings.txt`, is carried on to 6 to 10 moves a side, and is kept if a deeper search gives White between -40 and +60 centipawns.
   `python3 tools/natural_book.py ENGINE PER_LINE OUT [SEED]`
 
 ## Matches and ratings
 
-- [`quick.sh`](quick.sh): the standard strength check. All cores, CCRL-like games (40 moves a minute, `books/natural.txt`, 256 MB of hash), stopping as soon as the SPRT decides. `BASE` picks another baseline network, `THREADS` limits the cores, `TC` changes the clock, `MS` plays a fixed time a move for a fast screen, and `SF` plays Stockfish at that Elo.
+- [`quick.sh`](quick.sh): the standard strength check. All cores, CCRL-like games (40 moves a minute, `books/level.txt`, 256 MB of hash), stopping as soon as the SPRT decides. `BASE` picks another baseline network, `THREADS` limits the cores, `TC` changes the clock, `MS` plays a fixed time a move for a fast screen, and `SF` plays Stockfish at that Elo.
   `tools/quick.sh new.nnue` or `SF=3190 tools/quick.sh new.nnue`
 - [`v5_games.py`](v5_games.py): games of v5 copies against other engines on the rented machine, one game to a core, and a report of the results. Its paths are those of that machine (`/workspace/...`).
   `python3 tools/v5_games.py play DIR NET MINUTES foe:kind:pairs...` and `python3 tools/v5_games.py report DIR`
@@ -43,11 +43,11 @@ Helper scripts for training, matches and checks. Run them from the repository ro
 - [`ladder.py`](ladder.py): positions needed to finish each depth next to a reference engine (the first one given), and the depth each engine reaches after a given number of positions.
   `python3 tools/ladder.py POSITIONS COUNT DEPTH REFERENCE ENGINE[,Option=Value]...`
 - [`regret.py`](regret.py): how good the moves a search picks are. Both versions pick a move in the same positions, and where they differ a much deeper search judges both moves.
-  `python3 tools/regret.py positions ENGINE --book books/varied.txt --count 4000 --out pos.txt`, then `pick NAME ENGINE pos.txt`, `judge ENGINE pos.txt --nodes 1000000` and `report pos.txt BASE`
+  `python3 tools/regret.py positions ENGINE --book books/fair.txt --count 4000 --out pos.txt`, then `pick NAME ENGINE pos.txt`, `judge ENGINE pos.txt --nodes 1000000` and `report pos.txt BASE`
 - [`regret_tune.py`](regret_tune.py): tunes search settings by the moves they pick, with SPSA on paired positions, using `regret.py`'s judge. It sets them through a UCI option `Knobs`, which the present engine does not have.
   `python3 tools/regret_tune.py ENGINE JUDGE pos.txt params.txt --dir lab --hours 11 --nodes 50000`
-- [`tune.sh`](tune.sh): retunes the 41 learned search settings for the current network with `stardust learn-pruning`, and writes `data/tuned.prune`. Run after installing a new network, and test the result before installing it.
-  `tools/tune.sh 40000`
+- [`tune.sh`](tune.sh): measures which way each of the 41 learned search settings should go for a network, and takes one careful step. Run it for every new network. It was not run for v5 until January 2027.
+  `tools/tune.sh v5.nnue 2`
 - [`pruning_step.py`](pruning_step.py): new pruning weights from the files of `stardust pruning-slopes`, added up.
   `python3 tools/pruning_step.py nets/stardust.prune NUDGE STEP slopes*.txt > new.prune`
 
@@ -77,3 +77,14 @@ Helper scripts for training, matches and checks. Run them from the repository ro
   `python3 tools/net_cost.py NODES FENS ENGINE[,ENGINE] NAME=FILE [NAME=FILE ...]`
 - [`speed-cpu.py`](speed-cpu.py): positions searched per second of processor time against Stockfish, one thread each, first alone and then with a copy on every core. It reads its positions from `tools/visited-sample.txt`, which is not in the repository, and uses `/proc`, so it runs on Linux.
   `python3 tools/speed-cpu.py ENGINE STOCKFISH NET.nnue...`
+
+## Attacks on the engine
+
+`checks/` tries to break the program; run them all before a release. They found most of the faults mended on 2 January 2027. Each prints only what is wrong. Two need another engine as referee (`REFEREE=stockfish`).
+
+- `python3 tools/checks/fuzz.py ENGINE`: odd input, tiny clocks, `stop` and new options in the middle of a search.
+- `python3 tools/checks/truth.py ENGINE NET 9 1`: are the lines it prints legal, and the mates it announces real? Chess960 included.
+- `python3 tools/checks/tables.py ENGINE NET SYZYGY_FOLDER`: no answer before `stop` or `ponderhit`; won endings are won in every mode.
+- `python3 tools/checks/perft.py ENGINE 60 1`: the same legal moves as the referee in random positions, for 60 seconds.
+- `python3 tools/checks/pgn.py GAMES.pgn`: is every saved move legal, and does each result fit the last position?
+- `python3 tools/checks/state.py STATE.pt NET.nnue`: is every number in a network's file the one in its training state?

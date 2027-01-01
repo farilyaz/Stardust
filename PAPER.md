@@ -274,7 +274,7 @@ Version 5 trains on to 50 and then 100 billion positions, with older and newer L
 
 ## Reproducing the results
 
-- **Engine and tools:** build with `cargo build --release`. `stardust versus` plays matches, `stardust depth-check` compares pruners, and `stardust learn-pruning` learns the settings.
+- **Engine and tools:** build with `cargo build --release`. `stardust versus` plays matches, `stardust depth-check` compares pruners, and `stardust pruning-slopes` measures the settings (the ones in the paper came from `learn-pruning`, up to commit `b7729e1`).
 - **Version 5:** the engine code is on branch [`attack-pairs`](https://github.com/farilyaz/Stardust/tree/attack-pairs). The network file is larger than GitHub allows and is not in the repository.
 - **Logs and games:** [docs/records](docs/records/README.md). Match totals of the early experiments: [matches.csv](assets/paper/matches.csv). Reduction counts: [reduction-trials.csv](assets/paper/reduction-trials.csv).
 - **Every experiment in detail:** [networks](docs/EXPERIMENTS.md), [search](docs/SEARCH.md), [all tests up to 27 December](docs/HISTORY.md), [lost games](docs/LOSSES.md), [version 5's design](docs/NETWORK-5.md), [costs](docs/SPENDING.md).

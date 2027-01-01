@@ -1,0 +1,3 @@
+wins 114 draws 126 losses 148
+pairs scoring 0, 1/2, 1, 3/2, 2: 10 59 86 33 6
+elo -30.5 +/- 21.7 (95%, from the pair scores), llr -2.95: not stronger (SPRT failed)

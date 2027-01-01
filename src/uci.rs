@@ -59,6 +59,16 @@ const GO_WORDS: [&str; 12] = [
     "infinite",
 ];
 
+/// The number after `name` in a `go` command. Some programs send fractions, and a clock that
+/// cannot be read must not become a search without end: fractions are cut, anything below
+/// zero is zero, and anything huge is a day (or as many positions).
+fn number(words: &[&str], name: &str) -> Option<u64> {
+    let text = words.get(words.iter().position(|w| *w == name)? + 1)?;
+    let n = text.parse::<f64>().ok().filter(|n| !n.is_nan())?;
+    let most = if name == "nodes" { 1e15 } else { 86_400_000.0 };
+    Some(n.clamp(0.0, most) as u64)
+}
+
 /// The legal moves listed after `searchmoves` in a `go` command. Illegal or
 /// unreadable moves are skipped, so an empty result means "all moves".
 fn search_moves(board: &Board, words: &[&str]) -> Vec<Move> {
@@ -98,7 +108,12 @@ pub fn run() {
         worker: None,
     };
     for line in std::io::stdin().lock().lines() {
-        let Ok(line) = line else { break };
+        let line = match line {
+            Ok(line) => line,
+            // Not readable as text, such as a file name in another encoding: skip it.
+            Err(e) if e.kind() == std::io::ErrorKind::InvalidData => continue,
+            Err(_) => break,
+        };
         let words: Vec<&str> = line.split_whitespace().collect();
         match words.first().copied().unwrap_or("") {
             "uci" => {
@@ -156,7 +171,8 @@ impl Uci {
         let value = value.trim();
         let unset = value.is_empty() || value == "<empty>";
         let mut s = self.searcher.lock().unwrap();
-        let result = match name.trim().to_ascii_lowercase().as_str() {
+        let name = name.trim().to_ascii_lowercase();
+        let result = match name.as_str() {
             "hash" => value.parse().map_err(|_| "bad hash size".to_string()).map(|mb: usize| {
                 s.set_hash(mb.clamp(1, 65_536));
             }),
@@ -211,7 +227,10 @@ impl Uci {
             }),
             _ => Err(format!("unknown option {name}")),
         };
-        s.tt.clear();
+        // Results found with another network or other rules no longer hold; the rest stays.
+        if ["evalfile", "pruningfile", "careful", "syzygypath"].contains(&name.as_str()) {
+            s.tt.clear();
+        }
         if let Err(e) = result {
             say(&format!("info string error: {e}"));
         }
@@ -266,10 +285,7 @@ impl Uci {
             self.perft(args);
             return;
         }
-        let get = |name: &str| -> Option<u64> {
-            let i = words.iter().position(|w| *w == name)?;
-            words.get(i + 1)?.parse::<i64>().ok().map(|v| v.max(0) as u64)
-        };
+        let get = |name: &str| number(words, name);
         let (time, inc) = match self.board.stm {
             Color::White => (get("wtime"), get("winc")),
             Color::Black => (get("btime"), get("binc")),
@@ -279,9 +295,12 @@ impl Uci {
                 let t = Some(Duration::from_millis(ms.saturating_sub(5).max(1)));
                 Limits { soft: None, hard: t, ..Default::default() }
             }
-            (None, Some(t)) => {
-                Limits::clock(t, inc.unwrap_or(0), get("movestogo"), self.move_overhead)
-            }
+            (None, Some(t)) => Limits::clock(
+                t,
+                inc.unwrap_or(0),
+                get("movestogo").filter(|&n| n > 0),
+                self.move_overhead,
+            ),
             _ => Limits::default(),
         };
         limits.depth = get("depth").map(|d| d.min(100) as i32);
@@ -325,6 +344,16 @@ mod tests {
         let expected: Vec<_> =
             ["e2e4", "d2d4"].iter().map(|m| board.parse_uci(m).unwrap()).collect();
         assert_eq!(moves, expected);
+    }
+
+    #[test]
+    fn reads_every_clock() {
+        let read = |text: &str| number(&["wtime", text], "wtime");
+        assert_eq!(read("1500"), Some(1500));
+        assert_eq!(read("1500.75"), Some(1500));
+        assert_eq!(read("-20"), Some(0));
+        assert_eq!(read("99999999999999999999"), Some(86_400_000));
+        assert_eq!((read("soon"), number(&["wtime"], "wtime")), (None, None));
     }
 
     #[test]

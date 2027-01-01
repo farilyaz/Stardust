@@ -1,0 +1,269 @@
+device cuda
+/workspace/shards/000001.bin: 17,453,456 positions
+17,453,456 positions (0.5 GiB, on disk, growing shards), 200,000 held out
+/workspace/code/kaggle/train_room.py:279: UserWarning: Sparse CSR tensor support is in beta state. If you miss a functionality in the sparse tensor support, please submit a feature request to https://github.com/pytorch/pytorch/issues. (Triggered internally at ../aten/src/ATen/SparseCsrTensorImpl.cpp:53.)
+  return torch.sparse_csr_tensor(starts, rows.int(), ones, (size, len(table)), check_invariants=False) @ table
+  held-out, score alone 0.010758, expected error 0.17829
+share of L2 inputs in use: 0.683; hidden neurons awake: 100% and 99%
+start: held-out loss 0.01967
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004656, expected error 0.02345
+  held-out, score alone 0.008200, expected error 0.07940
+epoch 1: held-out loss 0.00583, lr 0.002055, 69 s, 0.02 h, 0.05 of 1.5 billion positions, 808,040 positions a second, best so far
+  share of L2 inputs in use: 0.324; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.007%, material 0.025%
+  19 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004507, expected error 0.02314
+  held-out, score alone 0.006518, expected error 0.05450
+epoch 2: held-out loss 0.00566, lr 0.002040, 69 s, 0.03 h, 0.10 of 1.5 billion positions, 806,835 positions a second, best so far
+  share of L2 inputs in use: 0.180; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.038%, material 0.116%
+  1 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004421, expected error 0.02244
+  held-out, score alone 0.005370, expected error 0.03851
+epoch 3: held-out loss 0.00554, lr 0.002014, 71 s, 0.05 h, 0.15 of 1.5 billion positions, 781,191 positions a second, best so far
+  share of L2 inputs in use: 0.123; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.002%, pawns 0.001%, passed 0.073%, material 0.207%
+  1 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004311, expected error 0.02178
+  held-out, score alone 0.004676, expected error 0.02935
+epoch 4: held-out loss 0.00540, lr 0.001977, 69 s, 0.07 h, 0.20 of 1.5 billion positions, 809,783 positions a second, best so far
+  share of L2 inputs in use: 0.098; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.006%, pawns 0.003%, passed 0.107%, material 0.285%
+  2 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004298, expected error 0.02166
+  held-out, score alone 0.004322, expected error 0.02470
+epoch 5: held-out loss 0.00538, lr 0.001930, 68 s, 0.09 h, 0.25 of 1.5 billion positions, 808,610 positions a second, best so far
+  share of L2 inputs in use: 0.086; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.007%, pawns 0.005%, passed 0.132%, material 0.352%
+  4 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004264, expected error 0.02174
+  held-out, score alone 0.004138, expected error 0.02216
+epoch 6: averaged weights 0.00525 beat the last step's 0.00535
+epoch 6: held-out loss 0.00525, lr 0.001874, 69 s, 0.10 h, 0.30 of 1.5 billion positions, 809,849 positions a second, best so far
+  share of L2 inputs in use: 0.080; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  7 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004287, expected error 0.02184
+  held-out, score alone 0.004063, expected error 0.02090
+epoch 7: averaged weights 0.00511 beat the last step's 0.00538
+epoch 7: held-out loss 0.00511, lr 0.001809, 69 s, 0.12 h, 0.35 of 1.5 billion positions, 798,812 positions a second, best so far
+  share of L2 inputs in use: 0.082; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  1 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004254, expected error 0.02171
+  held-out, score alone 0.004004, expected error 0.02007
+epoch 8: averaged weights 0.00501 beat the last step's 0.00534
+epoch 8: held-out loss 0.00501, lr 0.001736, 69 s, 0.14 h, 0.40 of 1.5 billion positions, 802,837 positions a second, best so far
+  share of L2 inputs in use: 0.083; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  4 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004203, expected error 0.02148
+  held-out, score alone 0.003963, expected error 0.01957
+epoch 9: averaged weights 0.00494 beat the last step's 0.00528
+epoch 9: held-out loss 0.00494, lr 0.001655, 69 s, 0.16 h, 0.45 of 1.5 billion positions, 804,872 positions a second, best so far
+  share of L2 inputs in use: 0.085; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  2 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004169, expected error 0.02111
+  held-out, score alone 0.003930, expected error 0.01929
+epoch 10: averaged weights 0.00489 beat the last step's 0.00522
+epoch 10: held-out loss 0.00489, lr 0.001568, 69 s, 0.17 h, 0.50 of 1.5 billion positions, 803,767 positions a second, best so far
+  share of L2 inputs in use: 0.086; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  2 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+0% of this epoch's positions were used before
+  held-out, score alone 0.004147, expected error 0.02103
+  held-out, score alone 0.003907, expected error 0.01909
+epoch 11: averaged weights 0.00486 beat the last step's 0.00520
+epoch 11: held-out loss 0.00486, lr 0.001475, 69 s, 0.19 h, 0.55 of 1.5 billion positions, 803,025 positions a second, best so far
+  share of L2 inputs in use: 0.088; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  3 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+74% of this epoch's positions were used before
+  held-out, score alone 0.004176, expected error 0.02151
+  held-out, score alone 0.003901, expected error 0.01913
+epoch 12: averaged weights 0.00486 beat the last step's 0.00525
+epoch 12: held-out loss 0.00486, lr 0.001377, 69 s, 0.21 h, 0.60 of 1.5 billion positions, 805,097 positions a second, best so far
+  share of L2 inputs in use: 0.089; hidden neurons awake: 100% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  6 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.004127, expected error 0.02122
+  held-out, score alone 0.003885, expected error 0.01905
+epoch 13: averaged weights 0.00484 beat the last step's 0.00519
+epoch 13: held-out loss 0.00484, lr 0.001277, 68 s, 0.22 h, 0.65 of 1.5 billion positions, 806,714 positions a second, best so far
+  share of L2 inputs in use: 0.091; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  1 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.004119, expected error 0.02117
+  held-out, score alone 0.003874, expected error 0.01913
+epoch 14: averaged weights 0.00483 beat the last step's 0.00518
+epoch 14: held-out loss 0.00483, lr 0.001173, 69 s, 0.24 h, 0.70 of 1.5 billion positions, 806,372 positions a second, best so far
+  share of L2 inputs in use: 0.092; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  5 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.004087, expected error 0.02099
+  held-out, score alone 0.003864, expected error 0.01908
+epoch 15: averaged weights 0.00482 beat the last step's 0.00514
+epoch 15: held-out loss 0.00482, lr 0.001069, 69 s, 0.26 h, 0.75 of 1.5 billion positions, 810,180 positions a second, best so far
+  share of L2 inputs in use: 0.094; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  2 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.004067, expected error 0.02090
+  held-out, score alone 0.003855, expected error 0.01906
+epoch 16: averaged weights 0.00481 beat the last step's 0.00511
+epoch 16: held-out loss 0.00481, lr 0.000964, 69 s, 0.28 h, 0.80 of 1.5 billion positions, 809,956 positions a second, best so far
+  share of L2 inputs in use: 0.096; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+  1 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.004065, expected error 0.02086
+  held-out, score alone 0.003855, expected error 0.01912
+epoch 17: averaged weights 0.00481 beat the last step's 0.00511
+epoch 17: held-out loss 0.00481, lr 0.000861, 64 s, 0.29 h, 0.85 of 1.5 billion positions, 810,062 positions a second, no better for 1
+  share of L2 inputs in use: 0.098; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.000%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003984, expected error 0.02009
+  held-out, score alone 0.003852, expected error 0.01909
+epoch 18: averaged weights 0.00481 beat the last step's 0.00499
+epoch 18: held-out loss 0.00481, lr 0.000759, 68 s, 0.31 h, 0.90 of 1.5 billion positions, 808,003 positions a second, best so far
+  share of L2 inputs in use: 0.100; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.002%
+  4 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.004010, expected error 0.02055
+  held-out, score alone 0.003852, expected error 0.01915
+epoch 19: averaged weights 0.00481 beat the last step's 0.00504
+epoch 19: held-out loss 0.00481, lr 0.000661, 64 s, 0.33 h, 0.95 of 1.5 billion positions, 809,870 positions a second, no better for 1
+  share of L2 inputs in use: 0.101; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.005%
+  2 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003943, expected error 0.01985
+  held-out, score alone 0.003852, expected error 0.01920
+epoch 20: averaged weights 0.00481 beat the last step's 0.00494
+epoch 20: held-out loss 0.00481, lr 0.000568, 65 s, 0.34 h, 1.00 of 1.5 billion positions, 806,922 positions a second, no better for 2
+  share of L2 inputs in use: 0.103; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.009%
+  1 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003938, expected error 0.01991
+  held-out, score alone 0.003850, expected error 0.01919
+epoch 21: averaged weights 0.00481 beat the last step's 0.00493
+epoch 21: held-out loss 0.00481, lr 0.000479, 65 s, 0.36 h, 1.05 of 1.5 billion positions, 809,142 positions a second, no better for 3
+  share of L2 inputs in use: 0.105; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.001%, material 0.012%
+  3 times a silent neuron was woken
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003916, expected error 0.01983
+  held-out, score alone 0.003843, expected error 0.01913
+epoch 22: averaged weights 0.00480 beat the last step's 0.00491
+epoch 22: held-out loss 0.00480, lr 0.000398, 72 s, 0.38 h, 1.10 of 1.5 billion positions, 799,918 positions a second, best so far
+  share of L2 inputs in use: 0.107; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.001%, material 0.016%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003929, expected error 0.01990
+  held-out, score alone 0.003845, expected error 0.01919
+epoch 23: averaged weights 0.00480 beat the last step's 0.00492
+epoch 23: held-out loss 0.00480, lr 0.000323, 65 s, 0.40 h, 1.15 of 1.5 billion positions, 807,070 positions a second, no better for 1
+  share of L2 inputs in use: 0.108; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.002%, material 0.020%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003921, expected error 0.02007
+  held-out, score alone 0.003849, expected error 0.01929
+epoch 24: averaged weights 0.00481 beat the last step's 0.00493
+epoch 24: held-out loss 0.00481, lr 0.000256, 67 s, 0.41 h, 1.20 of 1.5 billion positions, 806,885 positions a second, no better for 2
+  share of L2 inputs in use: 0.110; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.000%, material 0.025%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003880, expected error 0.01959
+  held-out, score alone 0.003848, expected error 0.01930
+epoch 25: averaged weights 0.00481 beat the last step's 0.00486
+epoch 25: held-out loss 0.00481, lr 0.000199, 65 s, 0.43 h, 1.25 of 1.5 billion positions, 809,105 positions a second, no better for 3
+  share of L2 inputs in use: 0.111; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.002%, material 0.031%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003872, expected error 0.01947
+  held-out, score alone 0.003851, expected error 0.01934
+epoch 26: averaged weights 0.00482 beat the last step's 0.00485
+epoch 26: held-out loss 0.00482, lr 0.000150, 67 s, 0.45 h, 1.30 of 1.5 billion positions, 810,735 positions a second, no better for 4
+  share of L2 inputs in use: 0.113; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.004%, material 0.035%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003869, expected error 0.01957
+  held-out, score alone 0.003849, expected error 0.01933
+epoch 27: averaged weights 0.00482 beat the last step's 0.00485
+epoch 27: held-out loss 0.00482, lr 0.000112, 64 s, 0.47 h, 1.35 of 1.5 billion positions, 810,308 positions a second, no better for 5
+  share of L2 inputs in use: 0.113; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.007%, material 0.041%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003866, expected error 0.01951
+  held-out, score alone 0.003855, expected error 0.01941
+epoch 28: averaged weights 0.00483 beat the last step's 0.00484
+epoch 28: held-out loss 0.00483, lr 0.000084, 67 s, 0.48 h, 1.40 of 1.5 billion positions, 788,260 positions a second, no better for 6
+  share of L2 inputs in use: 0.114; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.007%, material 0.046%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003847, expected error 0.01933
+  held-out, score alone 0.003852, expected error 0.01938
+epoch 29: held-out loss 0.00481, lr 0.000066, 66 s, 0.50 h, 1.45 of 1.5 billion positions, 795,600 positions a second, no better for 7
+  share of L2 inputs in use: 0.114; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.014%, material 0.068%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003868, expected error 0.01947
+  held-out, score alone 0.003851, expected error 0.01938
+epoch 30: averaged weights 0.00482 beat the last step's 0.00484
+epoch 30: held-out loss 0.00482, lr 0.000060, 66 s, 0.52 h, 1.50 of 1.5 billion positions, 796,796 positions a second, no better for 8
+  share of L2 inputs in use: 0.115; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.009%, material 0.058%
+33 shards, 562,924,961 positions so far
+100% of this epoch's positions were used before
+  held-out, score alone 0.003849, expected error 0.01933
+  held-out, score alone 0.003851, expected error 0.01938
+epoch 31: held-out loss 0.00482, lr 0.000060, 12 s, 0.52 h, 1.51 of 1.5 billion positions, 747,168 positions a second, no better for 9
+  share of L2 inputs in use: 0.115; hidden neurons awake: 99% and 99%
+  at the limit of a byte: pieces 0.000%, attacks 0.000%, verdicts 0.000%, pawns 0.000%, passed 0.008%, material 0.060%

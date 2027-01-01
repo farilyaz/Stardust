@@ -107,4 +107,4 @@ tools/quick.sh new.nnue                       # vs the base network, 60+0.6, SPR
 SF=3190 tools/quick.sh                        # vs Stockfish at UCI_Elo 3190
 ```
 
-Install a winner as `nets/stardust.nnue`, commit and push. After a new network, `tools/tune.sh` (or `launch.py tune`) retunes the 41 search settings in `nets/stardust.prune`.
+Install a winner as `nets/stardust.nnue`, commit and push. After a new network, `tools/tune.sh` retunes the 41 search settings in `nets/stardust.prune`.

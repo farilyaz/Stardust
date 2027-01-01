@@ -39,6 +39,10 @@ fn sees_repetition_as_a_draw() {
     }
     let mut s = Searcher::new(8, Evaluator::Classic);
     let limits = Limits { depth: Some(3), ..Default::default() };
+    // Seen once before, a position may still come again; seen twice, it is a draw.
+    assert!(s.search(&board, &history, limits.clone(), |_| {}).score > 300);
+    history.splice(0..0, history.clone());
+    s.clear();
     assert_eq!(s.search(&board, &history, limits.clone(), |_| {}).score, 0);
     s.clear();
     assert!(s.search(&board, &[], limits, |_| {}).score > 300);
@@ -57,6 +61,26 @@ fn clock_respects_move_overhead() {
     assert!(unreserved.hard > standard.hard);
     // An overhead beyond the remaining time still yields a minimal budget.
     assert_eq!(Limits::clock(100, 0, None, 5000).hard, Some(Duration::from_millis(1)));
+}
+
+#[test]
+fn looks_at_every_move_even_without_time() {
+    // The queen hangs and the first legal moves listed are poor: no time is no excuse.
+    let board = Board::from_fen("4k3/8/8/3q4/8/4N3/8/4K3 w - - 0 1").unwrap();
+    let mut s = Searcher::new(8, Evaluator::Classic);
+    s.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    let limits =
+        Limits { soft: Some(Duration::ZERO), hard: Some(Duration::ZERO), ..Default::default() };
+    assert_eq!(s.search(&board, &[], limits, |_| {}).best, board.parse_uci("e3d5").unwrap());
+}
+
+#[test]
+fn a_forced_move_takes_little_time() {
+    let board = Board::from_fen("k7/8/1K6/8/8/8/8/1R6 b - - 0 1").unwrap();
+    assert_eq!(board.legal_moves().len(), 1);
+    let mut s = Searcher::new(8, Evaluator::Classic);
+    let r = s.search(&board, &[], Limits::clock(600_000, 0, None, 30), |_| {});
+    assert!(r.time < Duration::from_secs(5), "{:?}", r.time);
 }
 
 #[test]

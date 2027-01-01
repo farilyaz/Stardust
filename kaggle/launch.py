@@ -4,7 +4,7 @@
     python3 kaggle/launch.py gen    SEED...      # start one self-play notebook per seed (CPU)
     python3 kaggle/launch.py games  SEED...      # score a month of Lichess games with Stardust (CPU)
     python3 kaggle/launch.py leela N REPO FILE   # convert one Leela-scored binpack from Hugging Face (CPU)
-    python3 kaggle/launch.py tune                # retune the 41 search settings (CPU)
+    python3 kaggle/launch.py slopes SEED [HOURS] [NODES] [REF]  # which way each of the 41 search settings should go (CPU)
     python3 kaggle/launch.py train  [HOURS]      # train on the dataset and every finished
                                                  # self-play notebook (GPU)
     python3 kaggle/launch.py match TEST [BASE] [TC] [SEED]  # a search change by games: TEST vs BASE (its parent) under CCRL-like conditions, 40/60 (TC 40/900 is CCRL's own), SPRT (CPU)
@@ -132,7 +132,7 @@ elif what == "slopes":
            f"!cd /tmp/sd && git checkout -q {ref} && RUSTFLAGS='-C target-cpu=native' ~/.cargo/bin/cargo build --release -q --bin stardust"
            f" && ./target/release/stardust pruning-slopes --out /kaggle/working/slopes{seed}.txt --seed {seed} --hours {hours} --nodes {nodes} --threads 4"
            f" && cut -c1-200 /kaggle/working/slopes{seed}.txt")
-    book = notebook("tune.ipynb", {})
+    book = notebook("match.ipynb", {})
     push(f"stardust-slopes-{seed}", f"stardust-slopes-{seed}",
          {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": run}],
           "metadata": book["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
@@ -148,7 +148,7 @@ elif what == "speed":
            f"!PATH=$HOME/.cargo/bin:$PATH python3 -u /kaggle/working/speed.py {' '.join(sides)} 2>&1 | tee /kaggle/working/speed.txt"]
     push(f"stardust-speed-{name}", f"stardust-speed-{name}",
          {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": "".join(run)}],
-          "metadata": notebook("tune.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4},
+          "metadata": notebook("match.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4},
          gpu=False, kernels=[f"{USER}/{kernel}"] if kernel else [])
 elif what == "gauntlet":
     # A version's rating on CCRL's scale, from games against engines CCRL has rated (kaggle/gauntlet.py).
@@ -159,7 +159,7 @@ elif what == "gauntlet":
            f"!cd /tmp && PATH=$HOME/.cargo/bin:$PATH python3 -u gauntlet.py {ref} 11 2>&1\n"]
     push(f"stardust-gauntlet-{ref}", f"stardust-gauntlet-{ref}",
          {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": "".join(run)}],
-          "metadata": notebook("tune.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
+          "metadata": notebook("match.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
 elif what == "moves":
     name, spec = sys.argv[2], open(sys.argv[3]).read()
     code = open(os.path.join(HERE, "moves.py")).read()
@@ -168,7 +168,7 @@ elif what == "moves":
            "!cd /tmp && PATH=$HOME/.cargo/bin:$PATH python3 -u moves.py spec.txt 11 2>&1\n"]
     push(f"stardust-moves-{name}", f"stardust-moves-{name}",
          {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": "".join(run)}],
-          "metadata": notebook("tune.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
+          "metadata": notebook("match.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
 elif what == "movetune":
     name, spec = sys.argv[2], open(sys.argv[3]).read()
     given = sys.argv[4:]
@@ -179,13 +179,7 @@ elif what == "movetune":
            f"!cd /tmp && PATH=$HOME/.cargo/bin:$PATH python3 -u movetune.py params.txt {rest} 11 2>&1\n"]
     push(f"stardust-movetune-{name}", f"stardust-movetune-{name}",
          {"cells": [{"cell_type": "code", "metadata": {}, "execution_count": None, "outputs": [], "source": "".join(run)}],
-          "metadata": notebook("tune.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
-elif what == "tune":
-    # tune [KERNEL]: tune for the network in that notebook's output (nova-1024.nnue or v3-1024.nnue,
-    # e.g. stardust-v3-train-2)
-    src = sys.argv[2] if len(sys.argv) > 2 else ""
-    push("stardust-tune" + ("-nova" if src else ""), "stardust-tune" + ("-nova" if src else ""),
-         notebook("tune.ipynb", {}), gpu=False, kernels=[f"{USER}/{src}"] if src else [])
+          "metadata": notebook("match.ipynb", {})["metadata"], "nbformat": 4, "nbformat_minor": 4}, gpu=False)
 elif what == "match":
     # One search change judged by games: TEST against BASE (default TEST's parent) at TC.
     named = {k: v for k, v in (a.split("=", 1) for a in sys.argv[2:] if a.startswith(("net=", "basenet=", "test=", "base=")))}

@@ -26,5 +26,5 @@ fi
 echo "A: stardust $A"
 echo "B: $B_BIN $B"
 ./target/release/stardust versus --a ./target/release/stardust --a-options "$A" \
-  --b "$B_BIN" --b-options "$B" $LIMIT --pairs 2000 --book books/natural.txt \
+  --b "$B_BIN" --b-options "$B" $LIMIT --pairs 2000 --book books/level.txt \
   --threads "$THREADS" --elo0 -10 --elo1 10 --seed "$(date +%s)"

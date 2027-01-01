@@ -4,6 +4,68 @@ Every network shape and training idea we have tried, what came out, and why we t
 
 **How to read it.** "Error" is the held-out loss on game positions no network trained on; lower is better. Errors are only comparable within one table, because the test positions differ. Margins are 95%. Games at a fixed number of positions a move ignore speed, so a slow network does better in them than on a clock. A shape marked *paused* lost under the conditions given; it was not trained long enough to say what it could become.
 
+
+## Faults and speed, 2 January 2027
+
+**How unfair were our openings?** v5's score after 100,000 positions, for every opening:
+
+| Book | Openings | Average distance from level | Over 50 | Over 100 | Over 200 |
+|---|---:|---:|---:|---:|---:|
+| `varied.txt` (retired) | 1,000 | 75 centipawns | 80% | 16% | 1% |
+| `natural.txt`, before cleaning | 1,000 | 16 | 4% | 0% | 0% |
+| `openings.txt` (the Arena) | 50 | 11 | 0% | 0% | 0% |
+
+Every opening was played with both colours, so earlier results lean to neither engine; but pairs that one colour won twice said nothing. One judge is not enough: of 4,000 openings that v5 called level to within 40 centipawns, Stockfish 19 put 14% more than 75 away. `books/level.txt` holds the 2,685 on which both agree.
+
+**Speed ideas that change no move, v5's network, least processor time of several runs on an M2.** None is adopted.
+
+| Idea | Middlegame | Endgame |
+|---|---:|---:|
+| Four times more remembered scores (16 MB a thread) | +1.1% | |
+| Eight times more | +1.7% | |
+| Update the first layer straight to the position wanted, leaving out those in between | −31% | |
+| The same, but always through the parent position | −1.9% | −2.0% |
+
+Leaving out the parent is slow because all its other moves then start from far away. 36% of v5's time goes into these updates: about 17 rows a side for a move, and full rebuilds are only 6% of the rows.
+
+**Attacks that found nothing.** 248,654 random positions from ordinary and Chess960 games: the same legal moves and the same counts as Stockfish, 368 million moves in all. 3,620 printed lines of v5 with 1 and 3 threads: every move legal, every announced mate real. 8,850 moves of 64 saved games: all legal, all results right.
+
+## Do the old search settings suit v5? (2 January 2027)
+
+The 41 numbers in `nets/stardust.prune` bend the hand-written pruning rules. They were learned in December with version 3's network, and nobody had checked them with v5. v5 with them against v5 with the plain rules, 10,000 positions a move, `books/level.txt`:
+
+| Games | Score for the 41 settings | Elo |
+|---:|---|---:|
+| 600 | +212 =316 −72 | +82.6 ± 18.3 |
+
+They carry over well and stay. They are also worth a lot, so measuring them again for v5 is worthwhile; that is running.
+
+**The nudging had a fault of its own.** After 4,000 games the largest effect among 18 dials was 1.3 standard errors, which chance alone gives. The script still moved seven dials, as anything beyond one error counted, and kept the new set although it scored −8.7 ± 20. Now a dial moves only beyond 2.5 errors, and the new set stays only if it scores better. The 4,000 games are kept: held still, the rounds add up.
+
+## Is v5's file what was trained? (2 January 2027)
+
+Saving faults once cost the compact networks 40.7 ± 19.5 Elo and version 3 22.4 ± 10.1, so v5's file was compared with its training state, number by number (`tools/checks/state.py`). All 154,939,104 numbers are equal after the intended rounding. There is no such fault in v5.
+
+One thing stands out: **5.9% of the second layer's weights sit at their limit**, ±1.98, which is all a byte in steps of 1/64 can hold. Training wanted them larger. Whether a wider range helps (coarser steps, or a scale for each neuron) is open, and cheap to try in a small training.
+
+## One night on a rented card (2 January 2027)
+
+One RTX 4090 for about $1.01. Raw data in [records/2027-01-02-rented](records/2027-01-02-rented).
+
+**Muon and a wider second layer (E18, E21).** Four trainings of v5's design, 1.5 billion positions each, the same data:
+
+| Training | Error at the end | Error at its best |
+|---|---:|---:|
+| Adam, seed 1 | 0.00482 | 0.00481 |
+| Adam, seed 2 | 0.00480 | 0.00477 |
+| **Muon on the hidden layers, seed 1** | **0.00472** | **0.00472** |
+| Adam, seed 1, second layer up to ±3.96 instead of ±1.98 | 0.00482 | 0.00481 |
+
+- *Muon passes the mark set beforehand:* 1.9% below the two Adams, over four times the distance between them, about 1% slower. At each one's best point it is 1.5%, a little under twice the distance there, and it is one run. Games against the better Adam decide and are being played.
+- *More room fails.* The same error as Adam with the same seed. That 5.9% of the weights sit at their limit does no measurable harm in a training this short; v5 itself trained 67 times longer.
+
+**The 41 settings for v5 (E20).** 2,940 pairs at 20,000 positions a move from `books/fair.txt`, all settings nudged by 2 at once. The squared effects add up to 77 errors where chance gives 41 ± 9, so some are real; 8 lie beyond two errors, where chance gives 2. Most say that v5 wants to cut less. A half step along all 20 effects beyond one error, against the present settings, 20,000 positions a move: **+62 =328 −62, 0.0 ± 17.8 Elo** in 452 games before the machine's time was up. No gain shown; 2,000 more games follow.
+
 ## v5 while it trains (28 December 2026)
 
 Every match with its depth and speed, every rating, all games and the training curve are in [records/v5](records/v5).
@@ -515,6 +577,48 @@ All the speedups of 25 December: +54.0 ± 18.7. The engine ported to Blood: +3.5
 ### Against Stockfish
 
 Version 1.0.0 scored +134 ± 59 against Stockfish limited to 3190. Against full strength, Basic's predecessor scored 0 wins, 18 draws and 32 losses in 50 games at 20 s + 0.2 s, while searching about twice as many positions a second. Speed alone does not close that gap.
+
+### Headroom: what an idea could win, measured before building it (1 January 2027)
+
+Version 5 at 100 billion positions, one core of a Mac, positions met inside its own searches. Fits were always tested on trees they had not seen. The code is on the branch `headroom`.
+
+| Question | Answer |
+|---|---|
+| Are the network's errors shared within one search tree, so that it could be retuned for every move? | Hardly. Tuning to the tree removes 25% of the squared error, a fix learned from other trees 30%; among calm positions 2 to 3% |
+| Does the last layer know what the search will find? | A linear readout removes 32% of the error, but a constant alone removes 19% and the doubt 28%. For the decision to cut it is worse than the plain score: 62% of positions against 66% at 2% errors |
+| How good is the rule that cuts a position without searching it? | At 1% errors it settles 51% by the score alone, 59% with the doubt, 60% with the whole last layer, and 60% with a real one-ply search. Nearly nothing is left to win there |
+| How well are quiet moves ranked? (the remembered move left out) | The best one is first in 23% by history, 24% with threats and 48% if every reply is evaluated; among the first three in 43, 45 and 76% |
+| Can one evaluation rank all replies? | Not from the present layers: first in 26%, first three in 47%. Not tried yet: a network trained for it |
+| Evaluating every reply at depth 8 or more, each counted as a position | Tree ×1.05 ± 0.08. In games at 15,000 positions a move, 600 each: −3.5 ± 16.1 for ordering only, +10.4 ± 16.1 with reductions. Level |
+| How many lessons does a search leave in its table? | About 13,800 a second from depth 4 or more. A search of 20,000 positions confirms 86 to 92% of them; where the network disagrees, 81 to 86% |
+| Would larger endgame tables help? | 88 endgames of five pieces from our own games: the network alone is right in 84, after 4,000 positions in 87, after 100,000 in all |
+
+The judge is the engine itself with a longer search, so blind spots it shares with the network do not show.
+
+**Second part, the same evening.** Raw data: [records/headroom](records/headroom).
+
+| Question | Answer |
+|---|---|
+| Can a small, fast network keep up? | Version 3's network searches 2.6 times as many positions a second as version 5's on one Mac core (1,360,000 and 526,000; the 704-neuron network 665,000). At equal time, 52,000 positions a move against 20,000: +114 =126 −148, −30.5 ± 21.7, so slightly weaker. Short searches favour speed, so on a real clock it would probably do no better |
+| What is twice the speed worth? | At 40,000 against 20,000 positions: +29 =27 −4, +154 ± 48. Stopped early because it was clear, so a little too high |
+| Do stronger rivals show more mistakes? | Yes. In 1,680 blitz games, version 5's own score fell by 0.4 pawns or more between two of its moves 2.6 times in 100 moves against Stockfish 19 and 2.7 against Reckless, 0.5 to 0.7 against the three weakest |
+| Would seven-piece tables win points? | No. 678 of those games reached seven pieces with a clear answer in the public tables; 677 ended as perfect play says, and the other favoured version 5 |
+| Does a learned choice between small expert layers beat piece count? | Not shown. 36,000 positions: one expert chosen by a learned router has 17 to 23% more error than one chosen by piece count; all blended, 2 to 4% less. The router was not trained to choose only one |
+| What does the wide layer know that the engine never asks? | Whether the best move is a capture: 0.87 (area under the curve) against 0.70 from score and doubt. About the size of its own errors it adds almost nothing to the doubt |
+
+**Pruning errors on version 5**: 629,000 cuts from 60 searches of 600,000 positions, each searched fully afterwards. Counted anew, so compare only roughly with the table of 26 December in [SEARCH.md](SEARCH.md).
+
+| Rule | 1–3 plies left | 4–6 | 7–9 | 10–16 |
+|---|---:|---:|---:|---:|
+| Reverse futility | 1.8% | 0.2% | 0.1% | |
+| Null move | 2.6% | 1.2% | 0.4% | 0.2% |
+| Quiet moves skipped by count | 6.2% | 0.4% | | |
+| Skipped by history | 5.1% | 1.0% | | |
+| Futility of quiet moves | 0.8% | 0.4% | | |
+| Losing exchanges | 0.6% | 0.1% | | |
+| Late moves reduced | 1.0% | 0.7% | 0.3% | 0.2% |
+
+In almost every rule the mistakes sit close to the limit. For reverse futility, 62% of them are in the riskiest 5% of cuts. Trying more quiet moves near the limit left the tree no larger (×0.93 to depth 14, 50 positions), but shows no proven gain in games: +192 =223 −185, +4.1 ± 16.6 at 20,000 positions a move. A minimum margin for reverse futility cost ×1.26, one more ply off late moves from 7 plies on saved nothing (×1.01).
 
 ## What we have learned
 

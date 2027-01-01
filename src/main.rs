@@ -4,7 +4,6 @@ use stardust::eval::Evaluator;
 use stardust::game;
 use stardust::movegen::perft;
 use stardust::nnue::Network;
-use stardust::pruning::Pruning;
 use stardust::search::{Limits, Searcher};
 use stardust::selfplay::{self, DataOptions, MatchOptions, Player, Tally};
 use stardust::train;
@@ -37,8 +36,6 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   attack-pairs-list   list attack inputs for both sides: --positions
   inputs              count active and changed network inputs: --positions
   inputs-list         list network inputs for both sides: --positions --wide yes|no
-  learn-pruning       as gen-positions, plus --rate; --games counts pairs
-                      (--net classic is the hand-written evaluation)
   pruning-slopes      measure pruning weights: --book --nudge --hours --out
                       --nodes --threads --seed --net --syzygy
   match               --pairs --movetime (ms) or --nodes --threads --seed --elo0 --elo1
@@ -46,7 +43,7 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   versus              two UCI programs: --a --a-options --b --b-options, rest as above;
                       --tc 10+0.1 plays with clocks instead, --tc 40/900 as CCRL does;
                       --pgn FILE saves the games; --book FILE plays other openings
-                      (books/natural.txt: level; books/varied.txt: lopsided)
+                      (books/level.txt)
                       (options look like Threads=1,UCI_Elo=2000)";
 
 type CliResult = Result<(), String>;
@@ -154,13 +151,8 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         "convert" => {
             train::convert(&o.text("data", "positions.txt"), &o.text("out", "positions.bin"))
         }
-        "learn-pruning" => {
-            let rate = o.get("rate", 0.008)?;
-            selfplay::learn_pruning(&data("stardust.prune")?, Pruning::builtin(), rate)
-                .map_err(|e| e.to_string())
-        }
         "pruning-slopes" => {
-            let book = selfplay::load_book(&o.text("book", "books/varied.txt"))?;
+            let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
             let (nudge, hours) = (o.get("nudge", 2.0)?, o.get("hours", 1.0)?);
             selfplay::pruning_slopes(&data("slopes.txt")?, &book, nudge, hours)
                 .map_err(|e| e.to_string())
@@ -189,14 +181,14 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             Ok(())
         }
         // How many attack inputs positions switch on and moves change: src/pairs.rs.
-        "attack-pairs" => stardust::pairs::measure(&o.text("positions", "books/varied.txt")),
+        "attack-pairs" => stardust::pairs::measure(&o.text("positions", "books/fair.txt")),
         // The same for every input of the v5 network: src/inputs.rs.
         "inputs" => stardust::inputs::measure(&o.text("positions", "books/natural.txt")),
         "inputs-list" => stardust::inputs::print(
             &o.text("positions", "books/natural.txt"),
             o.text("wide", "no") == "yes",
         ),
-        "attack-pairs-list" => stardust::pairs::print(&o.text("positions", "books/varied.txt")),
+        "attack-pairs-list" => stardust::pairs::print(&o.text("positions", "books/fair.txt")),
         "nnue-eval" => {
             // Static evaluation of each FEN on standard input (`fen` or `fen|...`):
             // score and uncertainty in centipawns, from the side to move.
@@ -242,8 +234,15 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 0 => Limits::movetime(o.get("movetime", 50)?),
                 n => Limits { nodes: Some(n), ..Default::default() },
             };
+            let pairs = o.get("pairs", 100)?;
+            let book = o.0.get("book").map(|p| selfplay::load_book(p)).transpose()?;
+            if limits.nodes.is_some() {
+                let openings = book.as_ref().map_or(selfplay::book_len(), Vec::len);
+                selfplay::enough_openings(pairs, openings)?;
+            }
             let options = MatchOptions {
-                pairs: o.get("pairs", 100)?,
+                pairs,
+                book,
                 limits,
                 threads,
                 seed: o.get("seed", 1)?,
@@ -265,9 +264,9 @@ fn report(t: &Tally, elo0: f64, elo1: f64) {
     let (elo, err) = t.elo();
     let llr = t.llr(elo0, elo1);
     let verdict = match llr {
-        l if l >= 2.944 => "stronger (SPRT passed)",
-        l if l <= -2.944 => "not stronger (SPRT failed)",
-        _ => "inconclusive",
+        l if l >= 2.944 => format!("passed, {elo1:+} Elo fits far better than {elo0:+}"),
+        l if l <= -2.944 => format!("failed, {elo0:+} Elo fits far better than {elo1:+}"),
+        _ => "undecided".to_string(),
     };
     println!("wins {} draws {} losses {}", t.wins, t.draws, t.losses);
     let [p0, p1, p2, p3, p4] = t.pairs;
