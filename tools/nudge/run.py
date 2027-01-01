@@ -9,7 +9,7 @@ Everything is in this folder; run it again to go on where it stopped. A file STO
   python3 run.py --report           prints the table
   python3 run.py --test             checks the arithmetic on made-up games
 """
-import json, math, os, random, re, subprocess, sys
+import json, math, os, random, re, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # One core at home by default; more on a rented machine, for example
@@ -17,6 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 env = lambda name, default: int(os.environ.get(name, default))
 NODES, STAGE, CHUNK = env("NODES", 20000), env("STAGE", 300), env("CHUNK", 10)
 CHECK, LAST, THREADS, PROOF = env("CHECK", 150), env("LAST", 12), env("THREADS", 1), env("PROOF", 0)
+UNTIL = env("UNTIL", 0)  # seconds since 1970: no more learning after this, only the proof
+late = lambda: UNTIL and time.time() > UNTIL
 RULES = ["far above, 1-3 plies", "far above, 4+ plies", "far below", "passing, how much",
          "passing almost held", "capture clears by far", "shallow old result", "nothing happened",
          "move count, 1-3 plies", "move count, 4+ plies", "hopeless, 1-3 plies", "hopeless, 4+ plies",
@@ -104,17 +106,21 @@ def match(new, old, net, pairs, book, seed, log):
 
 def main(net):
     s = load()
-    while s["stage"] <= LAST:
+    while s["stage"] <= LAST and not late():
         out = at(f"stage{s['stage']}.txt")
         while (done := len(rounds(s["stage"]))) < STAGE:
             if os.path.exists(at("STOP")):
                 return
+            if late():
+                break
             subprocess.run(["nice", at("engine"), "nudge-rules", "--net", net, "--book", at("varied.txt"),
                             "--nodes", str(NODES), "--threads", str(THREADS),
                             "--games", str(10 * min(CHUNK, STAGE - done)),
                             "--seed", str(s["stage"] * 10000 + done), "--dials", " ".join(map(str, s["middle"])),
                             "--out", out], check=True)
             open(at("REPORT.txt"), "w").write(report(s))
+        if late():
+            break
         new = move(s["middle"], effects(rounds(s["stage"])))
         if os.path.exists(at("STOP")):
             return
