@@ -30,8 +30,8 @@ knobs! {
     /// Quiet moves are judged by the depth they would really get. 0 keeps the older rules.
     real = 1.0;
     /// Futility: this far below alpha at no depth, more for each ply, and for the network's doubt.
-    fut_base = 55.0;
-    fut_ply = 60.0;
+    fut_base = 0.0;
+    fut_ply = 35.0;
     fut_doubt = 1.0;
     fut_reach = 8.0;
     /// Quiet moves with a history below this times the depth are skipped.
@@ -44,15 +44,15 @@ knobs! {
     count = 0.4;
     /// Captures: below alpha at no depth, per ply, and the share of capture history.
     cap = 1.0;
-    cap_base = 120.0;
-    cap_ply = 110.0;
+    cap_base = 40.0;
+    cap_ply = 60.0;
     cap_hist = 0.01;
     cap_reach = 6.0;
     /// Reductions, in plies: from the second move on, and captures too.
     early = 1.0;
     cap_red = 0.7;
     red_add = 0.0;
-    red_mul = 1.0;
+    red_mul = 1.15;
     red_cut = 0.0;
     red_hist = 0.0;
     red_doubt = 0.0;
@@ -65,25 +65,25 @@ knobs! {
     more = 40.0;
     less = 6.0;
     /// Weight of older moves (4 plies back) and of the pawn structure in the history.
-    old = 0.5;
+    old = 0.0;
     pawns = 0.5;
     /// A reward is this much larger where the network had not seen the result coming.
     surprise = 0.3;
     /// The move before is rewarded when nothing here beats alpha.
-    prior = 0.5;
+    prior = 0.0;
     /// Far above beta: the margin's share of the older one, its share of doubt, how deep.
     far = 0.6;
-    far_reach = 0.0;
+    far_reach = 5.0;
     /// How much of a score above beta is kept when the position is not searched.
     keep = 1.0;
     /// Null move: more plies less, and points above beta for one more.
-    null_add = 0.0;
+    null_add = 1.0;
     null_step = 120.0;
     /// Singular moves: margin and what makes two plies.
     single = 1.0;
     twice = 17.0;
     /// Late history learns this much faster.
-    learn = 1.0;
+    learn = 2.0;
     /// Corrections of the network's score: the weight of all, and of the opponent's last two moves.
     trust = 1.0;
     plan = 0.0;
@@ -91,13 +91,13 @@ knobs! {
     stored = 0.0;
     /// Quiescence: stands on stored scores (1), stops at the first quiet answer to a check that
     /// holds (1), and the share of the margin for captures that win too little.
-    q_stored = 0.0;
+    q_stored = 1.0;
     q_evade = 0.0;
     q_delta = 1.0;
     /// Positions once on the main line are reduced this much less, and not skipped as far above beta.
     line = 0.0;
     /// Passing the turn is tried only where a cutoff is expected (1).
-    null_cut = 0.0;
+    null_cut = 1.0;
     /// Plies more for a side in check.
     check = 0.0;
     /// A stored result against what is expected here must be this many plies deeper.
@@ -137,7 +137,7 @@ knobs! {
     /// Its first ply also tries quiet checks that lose nothing (1).
     q_checks = 0.0;
     /// History: points for each ply of depth on top of the reward, so that shallow cutoffs teach too.
-    quick = 0.0;
+    quick = 60.0;
     /// Passing the turn needs this share of the network's doubt above beta.
     null_doubt = 0.0;
     /// One ply more where at most this many moves are legal.
@@ -147,13 +147,13 @@ knobs! {
     /// Less reduction where the score has just moved much, per 100 points over two plies.
     swing = 0.0;
     /// Less reduction for the other good moves: where the stored search came close to alpha (1).
-    close = 0.0;
+    close = 1.0;
     /// Weight of the score corrections in how sure the margins are: adds their size to the doubt.
     unsure = 0.0;
     /// Order: captures that only trade evenly come after the killers (1).
     even = 0.0;
     /// Order: killers are quiet moves with this much on top of their history (0: always before them).
-    killer = 0.0;
+    killer = 8000.0;
     /// A stored move that others match is searched this many plies shorter.
     other = 2.0;
     /// A late move the rules like may be searched up to this many plies deeper than the first.
