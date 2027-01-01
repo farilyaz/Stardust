@@ -48,6 +48,24 @@ Saving faults once cost the compact networks 40.7 ± 19.5 Elo and version 3 22.4
 
 One thing stands out: **5.9% of the second layer's weights sit at their limit**, ±1.98, which is all a byte in steps of 1/64 can hold. Training wanted them larger. Whether a wider range helps (coarser steps, or a scale for each neuron) is open, and cheap to try in a small training.
 
+## One night on a rented card (2 January 2027)
+
+One RTX 4090 for about $1.01. Raw data in [records/2027-01-02-rented](records/2027-01-02-rented).
+
+**Muon and a wider second layer (E18, E21).** Four trainings of v5's design, 1.5 billion positions each, the same data:
+
+| Training | Error at the end | Error at its best |
+|---|---:|---:|
+| Adam, seed 1 | 0.00482 | 0.00481 |
+| Adam, seed 2 | 0.00480 | 0.00477 |
+| **Muon on the hidden layers, seed 1** | **0.00472** | **0.00472** |
+| Adam, seed 1, second layer up to ±3.96 instead of ±1.98 | 0.00482 | 0.00481 |
+
+- *Muon passes the mark set beforehand:* 1.9% below the two Adams, over four times the distance between them, about 1% slower. At each one's best point it is 1.5%, a little under twice the distance there, and it is one run. Games against the better Adam decide and are being played.
+- *More room fails.* The same error as Adam with the same seed. That 5.9% of the weights sit at their limit does no measurable harm in a training this short; v5 itself trained 67 times longer.
+
+**The 41 settings for v5 (E20).** 2,940 pairs at 20,000 positions a move from `books/fair.txt`, all settings nudged by 2 at once. The squared effects add up to 77 errors where chance gives 41 ± 9, so some are real; 8 lie beyond two errors, where chance gives 2. Most say that v5 wants to cut less. A half step along all 20 effects beyond one error, against the present settings, 20,000 positions a move: **+62 =328 −62, 0.0 ± 17.8 Elo** in 452 games before the machine's time was up. No gain shown; 2,000 more games follow.
+
 ## v5 while it trains (28 December 2026)
 
 Every match with its depth and speed, every rating, all games and the training curve are in [records/v5](records/v5).
