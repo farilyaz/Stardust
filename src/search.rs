@@ -558,6 +558,9 @@ impl Searcher {
     }
 
     fn evaluate(&mut self, board: &Board, ply: usize) -> Eval {
+        if let Some(score) = board.bishop_and_knight() {
+            return Eval { score, uncertainty: 0 };
+        }
         // Positions recur through transpositions and every iteration, so raw
         // network scores are kept by hash: a hit skips the network entirely.
         let slot = board.hash as usize & (EVAL_CACHE - 1);
@@ -574,6 +577,9 @@ impl Searcher {
 
     /// The score of `evaluate`, for quiescence, which has no use for the uncertainty.
     fn evaluate_score(&mut self, board: &Board, ply: usize) -> i32 {
+        if let Some(score) = board.bishop_and_knight() {
+            return score;
+        }
         let slot = board.hash as usize & (EVAL_CACHE - 1);
         let score = match self.eval_cache[slot] {
             (key, e) if key == board.hash => e.score,
