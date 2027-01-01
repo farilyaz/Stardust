@@ -154,6 +154,24 @@ knobs! {
     even = 0.0;
     /// Order: killers are quiet moves with this much on top of their history (0: always before them).
     killer = 0.0;
+    /// A stored move that others match is searched this many plies shorter.
+    other = 2.0;
+    /// A late move the rules like may be searched up to this many plies deeper than the first.
+    past = 0.0;
+    /// A side in check takes over its score from its last turn, to tell whether things improve (1).
+    inherit = 0.0;
+    /// In check, only this many quiet answers are tried at up to 4 plies once one holds (0: all).
+    answers = 0.0;
+    /// Futility: points for each 1,000 of the move's history.
+    fut_hist = 0.0;
+    /// Plies less for the moves after one that raised alpha.
+    rise = 0.0;
+    /// Things count as improving where the score is already above beta (1).
+    better = 0.0;
+    /// A reduced move that holds up at full depth is rewarded this share at once.
+    seen = 0.0;
+    /// Far above beta: not where a quiet move is stored (1), which deserves a look.
+    far_quiet = 0.0;
 }
 
 impl Knobs {

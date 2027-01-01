@@ -1015,7 +1015,11 @@ impl Searcher {
             self.evaluate(board, ply)
         };
         self.evals[ply] = if in_check { -INF } else { eval.score };
-        let improving = !in_check && ply >= 2 && eval.score > self.evals[ply - 2];
+        if in_check && self.knobs.inherit > 0.0 && ply >= 2 {
+            self.evals[ply] = self.evals[ply - 2];
+        }
+        let improving = !in_check && ply >= 2 && eval.score > self.evals[ply - 2]
+            || self.knobs.better > 0.0 && !in_check && eval.score >= beta;
         // How many more plies may come off this node as a whole.
         let mut shorter = self.knobs.shorter as i32;
         // Hindsight: the parent reduced this node, and the static scores now say
@@ -1092,6 +1096,7 @@ impl Searcher {
             if self.pruning.reaches(depth - set.far_reach as i32, 0)
                 && eval.score - margin >= beta
                 && (set.line == 0.0 || !main_line)
+                && (set.far_quiet == 0.0 || tt_move.is_none() || !tt_move.is_quiet())
             {
                 why!(self, 2);
                 return beta + ((eval.score - beta) as f32 * set.keep) as i32;
@@ -1234,6 +1239,7 @@ impl Searcher {
         let (mut tried, mut n_tried) = ([Move::NONE; 64], 0);
         let (mut tried_captures, mut n_captures) = ([Move::NONE; 32], 0);
         let mut index = 0;
+        let mut raised = false;
         #[cfg(feature = "audit")]
         let mut first_quiet = false;
         let mut checks = None;
@@ -1270,6 +1276,16 @@ impl Searcher {
             // What the reduction rules want for this move: it says how deep the move would really
             // be searched, and the rules that skip moves go by that depth.
             let mut wanted = None;
+            if knobs.answers > 0.0
+                && in_check
+                && quiet
+                && depth <= 4
+                && ply > 0
+                && n_tried >= knobs.answers as usize
+                && best > -MATE_BOUND
+            {
+                continue;
+            }
             if fresh && index > 0 {
                 let info = checks.get_or_insert_with(|| board.check_info());
                 let gives_check = board.gives_check(m, info);
@@ -1303,6 +1319,9 @@ impl Searcher {
                     r += knobs.red_cut;
                 }
                 r -= knobs.swing * swing;
+                if raised {
+                    r += knobs.rise;
+                }
                 if close {
                     r -= 0.5 * knobs.close;
                 }
@@ -1323,6 +1342,7 @@ impl Searcher {
                 if ply > 0 && best > -MATE_BOUND && !in_check && !gives_check {
                     let holds = best >= eval.score - (SCALE * 50.0) as i32;
                     let doubt = knobs.fut_doubt * eval.uncertainty as f32;
+                    let doubt = doubt + knobs.fut_hist * (h as f32 / 1000.0).clamp(-10.0, 10.0);
                     let below = |margin: f32| eval.score + (margin + doubt) as i32 <= alpha;
                     if quiet {
                         if holds
@@ -1459,7 +1479,7 @@ impl Searcher {
                         why!(self, 7);
                         return rest;
                     } else if s >= beta {
-                        extension = if careful { -1 } else { -2 };
+                        extension = if careful { -1 } else { -(knobs.other as i32) };
                     } else if !careful && cut_node {
                         extension = -1;
                     }
@@ -1493,7 +1513,10 @@ impl Searcher {
                 let first = if fresh && knobs.early > 0.0 { 1 } else { 2 };
                 if let Some(want) = wanted {
                     if depth >= 3 && index >= first {
-                        r = (want as i32).clamp(0, (new_depth - 1).max(0));
+                        r = (want.floor() as i32).max(-(knobs.past as i32)).min((new_depth - 1).max(0));
+                        if knobs.past == 0.0 {
+                            r = (want as i32).clamp(0, (new_depth - 1).max(0));
+                        }
                     }
                 } else if depth >= 3 && index >= 2 && (quiet || !board.see_ge(m, 0)) {
                     let history = history.unwrap_or(0);
@@ -1545,7 +1568,9 @@ impl Searcher {
                 if self.audit.on && asked_again && s > alpha {
                     self.audit.again[1] += 1;
                 }
-                let _ = asked_again;
+                if asked_again && quiet && knobs.seen > 0.0 && s > alpha {
+                    self.credit(ply, (self.pruning.bonus(depth) as f32 * knobs.seen) as i32);
+                }
                 if s > alpha && s < beta {
                     s = -self.negamax(&next, -beta, -alpha, new_depth, ply + 1, false);
                 }
@@ -1565,6 +1590,7 @@ impl Searcher {
                 if s > alpha {
                     best_move = m;
                     alpha = s;
+                    raised = true;
                     if pv_node {
                         let (head, tail) = self.pv.split_at_mut(ply + 1);
                         head[ply].clear();
