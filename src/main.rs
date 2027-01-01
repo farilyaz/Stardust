@@ -7,6 +7,7 @@ use stardust::nnue::Network;
 use stardust::search::{Limits, Searcher};
 use stardust::selfplay::{self, DataOptions, MatchOptions, Player, Tally};
 use stardust::train;
+use stardust::types::Rng;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
@@ -20,6 +21,9 @@ const USAGE: &str = "usage: stardust [command] [--option value ...]
   epd                 solve positions from --file <path> with --movetime (ms) --threads --net
   gen-positions       NNUE data: --out (.bin for binary) --games --nodes --threads --seed --net
                       --syzygy (tablebase folder: ends games early)
+  gen-lessons         what every search of self-play games found out about the positions inside
+                      it, for training: as gen-positions, plus --depth --most (for a move)
+  check-lessons       how often those are right: --net --count --nodes --depth --most --check
   score-games         score fen|result lines from standard input with Stardust's search:
                       --out --nodes --threads --net (quiet positions, binary)
   blame               the position each search took its score from, for fen|score lines from
@@ -130,6 +134,43 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         }
         "gen-positions" => {
             selfplay::generate_positions(&data("positions.txt")?).map_err(|e| e.to_string())
+        }
+        "gen-lessons" => {
+            let (depth, most) = (o.get("depth", 4)?, o.get("most", 100)?);
+            selfplay::lesson_games(&data("lessons.bin")?, depth, most).map_err(|e| e.to_string())
+        }
+        "check-lessons" => {
+            let evaluator = o.evaluator("net")?;
+            let mut rng = Rng(o.get("seed", 1)?);
+            let limits = Limits { nodes: Some(o.get("nodes", 300_000)?), ..Default::default() };
+            let (depth, count) = (o.get("depth", 4)?, o.get("count", 40)?);
+            let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
+            let mut s = Searcher::new(16, evaluator.clone());
+            let (mut all, mut found, mut time) = (Vec::new(), 0, 0.0);
+            for _ in 0..count {
+                // A few plies past the book, where games are really decided.
+                let mut board = book[rng.below(book.len())];
+                for _ in 0..rng.below(60) {
+                    let quick = Limits { nodes: Some(1000), ..Default::default() };
+                    let best = s.search(&board, &[], quick, |_| {}).best;
+                    if board.legal_moves().is_empty() {
+                        break;
+                    }
+                    board.make_move(best);
+                }
+                s.clear();
+                s.lessons = Some(Box::new(stardust::lessons::Lessons::new(depth)));
+                let start = std::time::Instant::now();
+                s.search(&board, &[], limits.clone(), |_| {});
+                time += start.elapsed().as_secs_f64();
+                let mut l = s.lessons.take().unwrap().take(usize::MAX, &mut rng);
+                found += l.len();
+                l.truncate(o.get("most", 50)?);
+                all.extend(l);
+            }
+            println!("{found} lessons from {count} searches, {:.0} a second", found as f64 / time);
+            stardust::lessons::check(&evaluator, &all, o.get("check", 20_000)?, std::io::stdout())
+                .map_err(|e| e.to_string())
         }
         "blame" => stardust::blame::run(
             &o.text("out", "blame.txt"),

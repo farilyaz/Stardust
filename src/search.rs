@@ -95,6 +95,8 @@ pub struct Searcher {
     pub multipv: usize,
     /// Root moves left out of the current MultiPV line: the earlier lines' moves.
     root_skip: Vec<Move>,
+    /// What the search found out about the positions inside it, for training (src/lessons.rs).
+    pub lessons: Option<Box<crate::lessons::Lessons>>,
     pub stop: Arc<AtomicBool>,
     /// Set while thinking on the opponent's time: time limits wait until it clears.
     pub ponder: Arc<AtomicBool>,
@@ -184,6 +186,7 @@ impl Searcher {
             stop: Arc::new(AtomicBool::new(false)),
             ponder: Arc::new(AtomicBool::new(false)),
             pondering: false,
+            lessons: None,
             history: Box::new([[[0; 64]; 64]; 2]),
             captures: vec![0; PLACES * 6],
             follow: filled(2 * PLACES * PLACES, 0),
@@ -1175,6 +1178,12 @@ impl Searcher {
             Bound::Upper => best < static_score,
             _ => true,
         };
+        if let Some(lessons) = &mut self.lessons {
+            // Scores from tablebases and mates are not for a network to guess.
+            if !in_check && quiet_best && depth >= lessons.depth && best.abs() < MAX_EVAL {
+                lessons.add(board, best, depth, bound);
+            }
+        }
         if !in_check && quiet_best && useful && !is_mate(best) {
             self.correct(board, ply, best - static_score, depth);
         }

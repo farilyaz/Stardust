@@ -257,6 +257,30 @@ pub fn generate_positions(o: &DataOptions) -> std::io::Result<()> {
     )
 }
 
+/// Self-play games that save what each search learned on the way (src/lessons.rs): at most
+/// `most` lessons for every move played.
+pub fn lesson_games(o: &DataOptions, depth: i32, most: usize) -> std::io::Result<()> {
+    data_games(
+        o,
+        |_| {
+            let mut s = Searcher::new(8, o.evaluator.clone());
+            s.lessons = Some(Box::new(crate::lessons::Lessons::new(depth)));
+            s
+        },
+        |(out, rng), s, result, plies| {
+            let found = s.lessons.as_mut().map(|l| l.take(most * plies.len(), rng));
+            let mut n = 0;
+            for r in found.iter().flatten().filter_map(|l| crate::lessons::record(l, result)) {
+                out.write_all(&r)?;
+                n += 1;
+            }
+            out.flush()?;
+            Ok(n)
+        },
+        (open(&o.output)?, Rng(o.seed)),
+    )
+}
+
 pub struct Player {
     pub evaluator: Evaluator,
 }
