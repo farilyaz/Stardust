@@ -1,8 +1,16 @@
 //! The board as pixel art: squares of `n` by `n` dots, and pieces drawn by hand for each `n`.
-use super::theme::{mix, Rgb, Theme, ALARM};
+use super::theme::{mix, Ground, Rgb, Theme, ALARM};
 use crate::types::*;
+use std::collections::HashMap;
 
 pub type Piece = (Color, Kind);
+
+/// Arrows and marked squares.
+const MARK: Rgb = [240, 128, 48];
+
+fn light(c: Rgb) -> bool {
+    c.iter().map(|&v| v as u32).sum::<u32>() > 330
+}
 
 /// A dot of a taken piece, flying off.
 pub struct Bit {
@@ -22,6 +30,20 @@ pub struct Scene {
     pub check: Option<usize>,
     /// Where a piece may go, and whether it takes there.
     pub dots: Vec<(usize, bool)>,
+    /// Squares and arrows somebody marked; an arrow onto its own square is a marked square.
+    pub marks: Vec<(usize, usize)>,
+    /// Pieces that can be won.
+    pub loose: Vec<usize>,
+    /// The square chosen with the keys.
+    pub cursor: Option<usize>,
+}
+
+/// How the pieces are drawn.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub enum Look {
+    #[default]
+    Shaded,
+    Flat,
 }
 
 pub struct Canvas {
@@ -30,6 +52,86 @@ pub struct Canvas {
     pub px: Vec<Rgb>,
     /// For each kind of piece, rows of '#', 'd', 'm', 'w' and '.'.
     sprites: Vec<Vec<u8>>,
+    pub look: Look,
+    /// The empty board of each theme, drawn once.
+    floor: HashMap<&'static str, Vec<Rgb>>,
+}
+
+/// A number that looks random but is always the same for the same place.
+fn noise(x: usize, y: usize) -> u32 {
+    let h = (x as u32).wrapping_mul(0x9E37_79B1) ^ (y as u32).wrapping_mul(0x85EB_CA77);
+    let h = (h ^ (h >> 15)).wrapping_mul(0xC2B2_AE3D);
+    h ^ (h >> 13)
+}
+
+/// Smooth noise from 0 to 1, with hills `size` dots wide.
+fn hills(x: usize, y: usize, size: usize) -> f32 {
+    let at = |i: usize, j: usize| (noise(x / size + i, y / size + j) % 1000) as f32 / 1000.0;
+    let (u, v) = ((x % size) as f32 / size as f32, (y % size) as f32 / size as f32);
+    let (u, v) = (u * u * (3.0 - 2.0 * u), v * v * (3.0 - 2.0 * v));
+    (at(0, 0) * (1.0 - u) + at(1, 0) * u) * (1.0 - v) + (at(0, 1) * (1.0 - u) + at(1, 1) * u) * v
+}
+
+/// Whether the height `of` a place crosses a multiple of `step` here: a line without gaps.
+fn border(x: usize, y: usize, of: impl Fn(usize, usize) -> f32, step: f32) -> bool {
+    let band = |x, y| (of(x, y) / step).floor();
+    band(x, y) != band(x + 1, y) || band(x, y) != band(x, y + 1)
+}
+
+/// How strongly the ground is marked at a dot, as if every square had 16 dots a side.
+fn grain(ground: Ground, dark: bool, sq: usize, i: usize, j: usize) -> f32 {
+    let (x, y) = (sq % 8 * 16 + i, sq / 8 * 16 + j);
+    // A small shape, at a place of its own in every quarter of a square.
+    let shape = |rows: [&[u8]; 3], odds: u32| {
+        let spot = noise(x / 8 + 31, y / 8 + 7);
+        let (a, b) = ((spot >> 4) as usize % 6, (spot >> 9) as usize % 6);
+        let (u, v) = ((x % 8).wrapping_sub(a), (y % 8).wrapping_sub(b));
+        spot % 100 < odds && u < 3 && v < 3 && rows[v].get(u) == Some(&b'#')
+    };
+    let strong = |yes: bool, v: f32| if yes { v } else { 0.0 };
+    match ground {
+        Ground::Flat => 0.0,
+        Ground::Wood => {
+            // Every square is its own plank: long lines that bend a little.
+            let bend = (hills(x + sq * 40, y / 3, 9) * 3.0) as usize;
+            let line = noise(sq, (j + bend) / 2) % 10;
+            [0.26, 0.14, 0.07].get(line as usize).copied().unwrap_or(0.0)
+        }
+        Ground::Dither => strong((x + y) % 2 == 0 && y % 16 >= 12, 0.10),
+        Ground::Waves => {
+            let (row, along) = (y / 4, x + noise(y / 4, 3) as usize % 16);
+            let crest = [1, 0, 0, 1, 2, 2, 2, 2][along % 8] == y % 4;
+            strong(crest && noise(along / 8, row) % 100 < 45, if dark { 0.34 } else { 0.5 })
+        }
+        Ground::Grass => strong(shape([b"#.#", b"#.#", b".#."], 42), 0.34),
+        Ground::Petals => strong(dark && shape([b".##", b"##.", b"#.."], 30), 0.42),
+        Ground::Marble => {
+            let line =
+                border(x, y, |x, y| x as f32 * 0.5 + y as f32 * 0.8 + 34.0 * hills(x, y, 21), 19.0);
+            strong(line, if dark { 0.42 } else { 0.6 }) + 0.12 * hills(x, y, 13)
+        }
+        Ground::Cracks => {
+            let heat = |x, y| x as f32 * 0.9 - y as f32 * 0.5 + 64.0 + 46.0 * hills(x, y, 17);
+            strong(dark && border(x, y, heat, 27.0), 0.45 + 0.5 * hills(x, y, 11))
+        }
+        Ground::Stars => {
+            let star = noise(x, y) % 1000;
+            strong(star < 9, 0.9) + strong((9..30).contains(&star), 0.32)
+        }
+        Ground::Frost => strong((i + 2 * j + sq * 5) % 21 < 2 && hills(x, y, 9) > 0.5, 0.6),
+        Ground::Dots => strong(dark && x % 2 == 0 && y % 2 == 0, 0.22),
+        Ground::Brick => {
+            let (row, shift) = (j / 4, (j / 4 % 2) * 4);
+            let seam = j % 4 == 3 || (i + shift) % 8 == 7;
+            let tone = noise(sq * 8 + row, (i + shift) / 8) % 4;
+            if seam {
+                0.34
+            } else {
+                tone as f32 * 0.04
+            }
+        }
+        Ground::Grid => strong(i == 0 || j == 0, 0.75),
+    }
 }
 
 fn sprites(n: usize) -> Vec<Vec<u8>> {
@@ -44,7 +146,13 @@ fn sprites(n: usize) -> Vec<Vec<u8>> {
 
 impl Canvas {
     pub fn new(n: usize) -> Self {
-        Canvas { n, px: vec![[0; 3]; 64 * n * n], sprites: sprites(n) }
+        Canvas {
+            n,
+            px: vec![[0; 3]; 64 * n * n],
+            sprites: sprites(n),
+            look: Look::Shaded,
+            floor: HashMap::new(),
+        }
     }
 
     /// Whether there is room for drawn pieces.
@@ -54,47 +162,79 @@ impl Canvas {
 
     fn color(&self, t: &Theme, (side, kind): Piece, i: usize) -> Option<Rgb> {
         let shades = &t.sides[side.idx()];
+        let black = (side == Color::Black) as usize;
         Some(match self.sprites[kind as usize][i] {
+            b'.' => return None,
+            // The smallest pieces are all one colour.
+            _ if self.n < 8 => t.ink(side),
             b'#' => shades[0],
+            _ if self.look == Look::Flat => shades[3 - black],
             b'd' => shades[1],
             b'm' => shades[2],
-            // The smallest pieces are all one colour: the side's extreme.
-            b'w' if self.n < 8 && side == Color::Black => shades[0],
             b'w' => shades[3],
             _ => return None,
         })
     }
 
+    /// An empty square's colour at a dot.
+    fn floor(&self, t: &Theme, sq: usize, i: usize, j: usize) -> Rgb {
+        let n = self.n;
+        let dark = (sq / 8 + sq % 8) % 2;
+        let down = (sq / 8 * n + j) as f32 / (8 * n - 1) as f32;
+        // In a few steps rather than smoothly, with a ragged edge between them.
+        let ragged = if (i + j).is_multiple_of(2) { 0.25 } else { -0.25 };
+        let down = ((down * 24.0 + ragged).round() / 24.0).clamp(0.0, 1.0);
+        let base = mix(t.squares[dark], t.low[dark], down);
+        if n < 8 {
+            // Too small for anything but the colour.
+            return base;
+        }
+        mix(base, t.fleck, grain(t.ground, dark == 1, sq, i * 16 / n, j * 16 / n).min(1.0))
+    }
+
     pub fn draw(&mut self, t: &Theme, scene: &Scene, bits: &[Bit], now: f64) {
         let n = self.n;
+        if !self.floor.contains_key(t.name) {
+            let at = |p: usize| {
+                let (x, y) = (p % (8 * n), p / (8 * n));
+                self.floor(t, y / n * 8 + x / n, x % n, y % n)
+            };
+            let floor = (0..64 * n * n).map(at).collect();
+            self.floor.insert(t.name, floor);
+        }
+        let ground = &self.floor[t.name];
         for sq in 0..64 {
-            let dark = (sq / 8 + sq % 8) % 2;
-            let mut base = t.squares[dark];
+            let mut tint: Vec<(Rgb, f32)> = Vec::new();
             if n < 8 {
                 // Without lines around them, both sides must stand out from the square.
-                base = mix(base, [20; 3], 0.25);
+                tint.push(([20; 3], 0.25));
             }
             if scene.last.contains(&sq) {
-                base = mix(base, t.hot, 0.5);
+                tint.push((t.hot, 0.5));
             }
             if scene.picked == Some(sq) {
-                base = mix(base, t.hot, 0.8);
+                tint.push((t.hot, 0.8));
+            }
+            if scene.marks.contains(&(sq, sq)) {
+                tint.push((MARK, 0.55));
             }
             if scene.check == Some(sq) {
-                base = mix(base, ALARM, 0.7);
+                tint.push((ALARM, 0.7));
             }
             let dot = scene.dots.iter().find(|d| d.0 == sq);
             if n < 8 && dot.is_some_and(|d| d.1) {
-                base = mix(base, ALARM, 0.45);
+                tint.push((ALARM, 0.45));
             }
-            let (bright, dim) = (mix(base, [255; 3], 0.16), mix(base, [0; 3], 0.08));
-            let mark = mix(base, [0; 3], 0.4);
             for j in 0..n {
                 for i in 0..n {
                     let (a, z) = (i.min(j), i.max(j));
+                    let floor = ground[(sq / 8 * n + j) * 8 * n + sq % 8 * n + i];
+                    let base = tint.iter().fold(floor, |c, &(to, much)| mix(c, to, much));
+                    let mark = mix(base, if light(base) { [0; 3] } else { [255; 3] }, 0.4);
                     let mut c = match () {
-                        _ if n >= 12 && a == 0 => bright,
-                        _ if n >= 12 && z == n - 1 => dim,
+                        _ if t.ground == Ground::Grid => base,
+                        _ if n >= 12 && a == 0 => mix(base, [255; 3], 0.16),
+                        _ if n >= 12 && z == n - 1 => mix(base, [0; 3], 0.08),
                         _ => base,
                     };
                     // How far from the middle, and from the nearest corner.
@@ -108,11 +248,30 @@ impl Canvas {
                     if marked {
                         c = mark;
                     }
+                    let corner = edge(i).min(edge(j)) < (n / 8).max(1)
+                        && edge(i).max(edge(j)) < (n / 3).max(2);
+                    if corner && scene.loose.contains(&sq) {
+                        c = ALARM;
+                    }
+                    if corner && scene.cursor == Some(sq) {
+                        c = if light(base) { [16, 20, 32] } else { [255; 3] };
+                    }
                     self.px[(sq / 8 * n + j) * 8 * n + sq % 8 * n + i] = c;
                 }
             }
         }
         if self.drawn() {
+            if n >= 10 {
+                // A short shadow to the right.
+                for &((_, kind), x, y) in &scene.pieces {
+                    for i in 0..n * n {
+                        if self.sprites[kind as usize][i] == b'.' {
+                            continue;
+                        }
+                        self.shade(x + (i % n) as i32 + 1, y + (i / n) as i32, [0; 3], 0.28);
+                    }
+                }
+            }
             for &(piece, x, y) in &scene.pieces {
                 for i in 0..n * n {
                     if let Some(c) = self.color(t, piece, i) {
@@ -120,6 +279,9 @@ impl Canvas {
                     }
                 }
             }
+        }
+        for &(a, z) in scene.marks.iter().filter(|m| m.0 != m.1) {
+            self.arrow(a, z);
         }
         for b in bits {
             let u = (now - b.born) as f32;
@@ -133,6 +295,36 @@ impl Canvas {
         let wide = 8 * self.n as i32;
         if (0..wide).contains(&x) && (0..wide).contains(&y) {
             self.px[(y * wide + x) as usize] = c;
+        }
+    }
+
+    fn shade(&mut self, x: i32, y: i32, c: Rgb, much: f32) {
+        let wide = 8 * self.n as i32;
+        if (0..wide).contains(&x) && (0..wide).contains(&y) {
+            let p = &mut self.px[(y * wide + x) as usize];
+            *p = mix(*p, c, much);
+        }
+    }
+
+    /// An arrow from the middle of one square to the middle of another.
+    fn arrow(&mut self, from: usize, to: usize) {
+        let n = self.n as f32;
+        let middle = |sq: usize| [(sq % 8) as f32 + 0.5, (sq / 8) as f32 + 0.5].map(|v| v * n);
+        let (a, z) = (middle(from), middle(to));
+        let long = (z[0] - a[0]).hypot(z[1] - a[1]);
+        let way = [(z[0] - a[0]) / long, (z[1] - a[1]) / long];
+        let (head, thick) = (n * 0.45, (n / 14.0).max(0.7));
+        for y in 0..8 * self.n as i32 {
+            for x in 0..8 * self.n as i32 {
+                let d = [x as f32 + 0.5 - a[0], y as f32 + 0.5 - a[1]];
+                let along = d[0] * way[0] + d[1] * way[1];
+                let off = (d[0] * way[1] - d[1] * way[0]).abs();
+                let shaft = along > n * 0.3 && along <= long - head && off <= thick;
+                let tip = along > long - head && along <= long && off <= (long - along) * 0.75;
+                if shaft || tip {
+                    self.shade(x, y, MARK, 0.85);
+                }
+            }
         }
     }
 

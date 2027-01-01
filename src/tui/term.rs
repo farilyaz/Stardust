@@ -36,6 +36,9 @@ pub enum Key {
     Drag(usize, usize),
     Release(usize, usize),
     Wheel(i32),
+    /// The right button goes down and up.
+    MarkFrom(usize, usize),
+    MarkTo(usize, usize),
     /// The terminal's name, and whether it shows kitty's pictures.
     Name(String),
     KittyPictures,
@@ -471,6 +474,8 @@ fn sequence(body: &str, end: u8) -> Option<Key> {
                 65 => Key::Wheel(1),
                 0 if end == b'm' => Key::Release(x, y),
                 0 => Key::Press(x, y),
+                2 if end == b'm' => Key::MarkTo(x, y),
+                2 => Key::MarkFrom(x, y),
                 32 => Key::Drag(x, y),
                 _ => return None,
             }
