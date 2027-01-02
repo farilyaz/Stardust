@@ -53,7 +53,7 @@ knobs! {
     cap_red = 0.7;
     red_add = 0.0;
     red_mul = 1.15;
-    red_cut = 0.0;
+    red_cut = 1.0;
     red_hist = 0.0;
     red_doubt = 0.0;
     /// Less where the table holds an exact score, more where the replies keep refuting.
@@ -73,7 +73,7 @@ knobs! {
     prior = 0.0;
     /// Far above beta: the margin's share of the older one, its share of doubt, how deep.
     far = 0.6;
-    far_reach = 5.0;
+    far_reach = 10.0;
     /// How much of a score above beta is kept when the position is not searched.
     keep = 1.0;
     /// Null move: more plies less, and points above beta for one more.
@@ -81,11 +81,11 @@ knobs! {
     null_step = 120.0;
     /// Singular moves: margin and what makes two plies.
     single = 1.0;
-    twice = 17.0;
+    twice = 12.0;
     /// Late history learns this much faster.
     learn = 2.0;
     /// Corrections of the network's score: the weight of all, and of the opponent's last two moves.
-    trust = 1.0;
+    trust = 1.4;
     plan = 0.0;
     /// A stored result that ends a node rewards its move this much.
     stored = 0.0;
@@ -95,7 +95,7 @@ knobs! {
     q_evade = 0.0;
     q_delta = 1.0;
     /// Positions once on the main line are reduced this much less, and not skipped as far above beta.
-    line = 0.0;
+    line = 1.0;
     /// Passing the turn is tried only where a cutoff is expected (1).
     null_cut = 1.0;
     /// Plies more for a side in check.
@@ -153,21 +153,21 @@ knobs! {
     /// Order: captures that only trade evenly come after the killers (1).
     even = 0.0;
     /// Order: killers are quiet moves with this much on top of their history (0: always before them).
-    killer = 8000.0;
+    killer = 6000.0;
     /// A stored move that others match is searched this many plies shorter.
     other = 2.0;
     /// A late move the rules like may be searched up to this many plies deeper than the first.
     past = 0.0;
     /// A side in check takes over its score from its last turn, to tell whether things improve (1).
-    inherit = 0.0;
+    inherit = 1.0;
     /// In check, only this many quiet answers are tried at up to 4 plies once one holds (0: all).
     answers = 0.0;
     /// Futility: points for each 1,000 of the move's history.
     fut_hist = 0.0;
     /// Plies less for the moves after one that raised alpha.
-    rise = 0.0;
+    rise = 0.5;
     /// Things count as improving where the score is already above beta (1).
-    better = 0.0;
+    better = 1.0;
     /// A reduced move that holds up at full depth is rewarded this share at once.
     seen = 0.0;
     /// Far above beta: not where a quiet move is stored (1), which deserves a look.

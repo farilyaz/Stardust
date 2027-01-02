@@ -1,0 +1,1 @@
+bundle2 real=1 far_reach=10;better=1;line=1;red_cut=1;trust=1.4;inherit=1;rise=0.5;killer=6000;twice=12

@@ -6,13 +6,20 @@ What changed in the engine, newest first. Elo is from matches at 60 s + 0.6 s ag
 
 ### 2027-01-02
 
+**The new search, second step: +18 Elo** (+5 to +31) against the first step below, 1,000 games at 10,000 positions a move, v5 on both sides, on openings that had no part in choosing it. Longer thinking is not tested yet. Benchmark 163,249, from 166,475.
+
+- Positions far above beta can be cut further from the end.
+- Positions once on the main line are reduced less, and those where a cutoff is expected more.
+- A position already above beta counts as improving.
+- What the search learned about its own scoring errors gets 1.4 times the weight.
+
 **A new search.** Against the one before, the same network on both sides:
 
 | Network | Positions a move | Games | Elo |
 |---|---:|---:|---|
 | v5 | 10,000 | 518 | **+55** (+38 to +74) |
-| v5 | 40,000 | so far | 100 games, 56.5%: +45.4 Elo, 95% from +10.4 to +81.4 |
-| v3, in a plain build | 10,000 | so far | 536 games, 54.7%: +32.5 Elo, 95% from +11.5 to +53.8 |
+| v5 | 40,000 | 118 | **+38** (+7 to +70) |
+| v3, in a plain build | 10,000 | 600 | **+31** (+12 to +51) |
 
 Not yet tested in long games on a clock. Benchmark 166,475, from 228,498.
 

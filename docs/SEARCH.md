@@ -309,4 +309,10 @@ What is left is needing fewer updates (fewer positions, or fewer scores a positi
 
 **The bundle.** Ten of the changes that leaned upwards, together, against the search before: +55 (+38 to +74) in 518 games. The match was planned for 1,200 games and ended early, with the lead six times its error. None of the ten is proven alone.
 
+**Against Stockfish's search again.** The new search, first step, with Stockfish 19's network on both sides at 10,000 positions a move: +17 =108 −75 in 200 games, **−104 ± 30** Elo. The older search's −130 ± 63 came from 56 games, so how much of the gap has closed is not known.
+
+**Round three and the second bundle.** 33 more switches on top of the first bundle, 2,414 games. Clearly good: cutting further from the end (far_reach 10) +18 ± 13 and counting a position already above beta as improving (better) +16 ± 13. Clearly bad: the history of moves in futility −23 ± 13, shorter memory of history −21 ± 13, learning still faster −20 ± 13. With 33 switches one or two would cross the line by luck. The nine settings that leaned upwards, together, against the first bundle: **+17.7 (+4.5 to +31.0)** in 1,000 new games, now the default. None is proven alone.
+
+**What one position costs** (v5, Apple M2, 5,700 cycles a position): adding changed rows 31%, the output layers 26%, finding which rows changed 15%, everything else about a quarter, of which making moves and finding them only a few percent. Of 100 positions entered, 52 ask the network and 64 bring its inputs up to date. Not clearing a 6 KB buffer before each output, which the profiler put at 4%, changed nothing (x1.001 cycles).
+
 Plans and results: [records/2027-01-02-search](records/2027-01-02-search).
