@@ -140,7 +140,6 @@ fn board(o: &Options, first: String) -> CliResult {
             open: o.text("open", ""),
             fen: o.text("fen", ""),
             side: o.text("side", ""),
-            level: o.map.get("level").map(|_| o.get("level", 0)).transpose()?,
             first,
             threads: o.get("threads", 1)?,
         },

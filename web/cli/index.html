@@ -54,9 +54,9 @@
     <img src="/cli/board.png" width="1400" height="1052" alt="The Stardust board in a terminal: pixel art pieces on black and white squares, an evaluation bar on the left, and the moves and the engine's best lines on the right">
 
     <h2>Play</h2>
-    <p>Type moves like <code>e4</code> or use the mouse. Eight levels, clocks, an evaluation bar, hints, take-backs, game review, mate-in-two puzzles, famous games and 17 boards.</p>
+    <p>Type moves like <code>e4</code> or use the mouse. You play Stardust at full strength, with an evaluation bar, hints, take-backs, clocks, game review, mate-in-two puzzles and famous games.</p>
 <pre>stardust                            <i>play</i>
-stardust play --level 3 --side black
+stardust play --side black --theme wood
 stardust daily                      <i>today's puzzle</i>
 stardust watch 4                    <i>a famous game</i>
 stardust demo                       <i>Stardust against itself</i></pre>
@@ -74,7 +74,7 @@ stardust perft 5                    <i>move generator</i>
 stardust epd positions.epd          <i>test suites</i>
 stardust engines                    <i>other engines found here</i>
 stardust versus stockfish --games 10 --tc 10+0.1</pre>
-    <p><code>stardust help</code> lists everything, and <code>stardust help versus</code> explains one command.</p>
+    <p><code>stardust help all</code> lists everything, and <code>stardust help versus</code> explains one command.</p>
 
     <h2>Use it in a chess program</h2>
     <p>Stardust speaks UCI. Add the <code>stardust</code> program as an engine in Cute Chess, Banksia, En Croissant or any other chess program; nothing else to set.</p>

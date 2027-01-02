@@ -8,19 +8,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::Arc;
 
-/// Its strength, from the weakest: how many positions it looks at for a move, how many moves it
-/// chooses from, and by how many centipawns it misjudges them. The last has no such limits.
-pub const LEVELS: [(&str, u64, usize, f32); 8] = [
-    ("speck", 200, 12, 260.0),
-    ("pebble", 500, 10, 150.0),
-    ("comet", 1_500, 8, 90.0),
-    ("moon", 5_000, 6, 55.0),
-    ("planet", 20_000, 5, 30.0),
-    ("star", 80_000, 3, 12.0),
-    ("nova", 400_000, 1, 0.0),
-    ("galaxy", 0, 1, 0.0),
-];
-
 /// What the engine is asked to do with a position.
 #[derive(Clone)]
 pub enum Job {
@@ -28,8 +15,8 @@ pub enum Job {
     Judge(u64),
     /// Judge it until something else comes, with several lines.
     Analyze,
-    /// Choose a move at a level. The clock is what is left and what each move adds, in milliseconds.
-    Move { level: usize, clock: Option<(u64, u64)> },
+    /// Choose a move. The clock is what is left and what each move adds, in milliseconds.
+    Move(Option<(u64, u64)>),
 }
 
 /// What the engine thinks of a position. Scores are White's, in centipawns.
@@ -101,13 +88,9 @@ impl Brain {
         let (latest, stop) = (Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false)));
         let (newest, halt) = (latest.clone(), stop.clone());
         std::thread::spawn(move || {
-            let mut strong = Searcher::new(64, evaluator.clone());
-            strong.set_threads(threads);
-            strong.stop = halt.clone();
-            // The weaker levels must not see what the strong one has found out.
-            let mut weak = Searcher::new(8, evaluator);
-            weak.stop = halt.clone();
-            let mut rng = Rng(crate::tui::train::chance(1 << 30) as u64 | 1);
+            let mut engine = Searcher::new(64, evaluator);
+            engine.set_threads(threads);
+            engine.stop = halt.clone();
             for order in inbox {
                 halt.store(false, Ordering::SeqCst);
                 // Asked for something else in the meantime: an order raises `latest` before `stop`.
@@ -115,13 +98,17 @@ impl Brain {
                     continue;
                 }
                 let hash = order.board.hash;
-                if let Job::Move { level, clock } = order.job {
-                    let m = choose(&mut strong, &mut weak, &order, level, clock, &mut rng);
+                if let Job::Move(clock) = order.job {
+                    let limits = match clock {
+                        Some((left, step)) => Limits::clock(left, step, None, 100),
+                        None => Limits::movetime(1000),
+                    };
+                    let m = engine.search(&order.board, &order.keys, limits, |_| {}).best;
                     if newest.load(Ordering::SeqCst) == order.id && !m.is_none() {
                         let _ = tell.send(Word::Played(hash, m));
                     }
                 } else {
-                    judge(&mut strong, &order, |v| drop(tell.send(Word::View(hash, v))));
+                    judge(&mut engine, &order, |v| drop(tell.send(Word::View(hash, v))));
                 }
                 if newest.load(Ordering::SeqCst) == order.id {
                     let _ = tell.send(Word::Done(hash));
@@ -173,45 +160,6 @@ fn judge(engine: &mut Searcher, order: &Order, mut tell: impl FnMut(View)) {
     engine.multipv = 1;
 }
 
-/// The move for a level: the best of its choice, after misjudging each a little.
-fn choose(
-    strong: &mut Searcher,
-    weak: &mut Searcher,
-    order: &Order,
-    level: usize,
-    clock: Option<(u64, u64)>,
-    rng: &mut Rng,
-) -> Move {
-    let (_, nodes, choice, blur) = LEVELS[level.min(LEVELS.len() - 1)];
-    if nodes == 0 {
-        let limits = match clock {
-            Some((left, step)) => Limits::clock(left, step, None, 100),
-            None => Limits::movetime(1500),
-        };
-        return strong.search(&order.board, &order.keys, limits, |_| {}).best;
-    }
-    weak.multipv = choice;
-    let mut found: Vec<(i32, Move)> = Vec::new();
-    let limits = Limits { nodes: Some(nodes), ..Default::default() };
-    let best = weak
-        .search(&order.board, &order.keys, limits, |r| {
-            if r.multipv <= 1 {
-                found.clear();
-            }
-            found.push((r.score, r.pv.first().copied().unwrap_or(r.best)));
-        })
-        .best;
-    let Some(top) = found.first().map(|f| f.0) else { return best };
-    let mut pick = (f32::MIN, best);
-    for (score, m) in found {
-        let guess = score as f32 + (rng.unit() + rng.unit() - 1.0) * blur * 1.5;
-        if (top - score) as f32 <= blur * 3.0 && guess > pick.0 {
-            pick = (guess, m);
-        }
-    }
-    pick.1
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -230,11 +178,11 @@ mod tests {
     }
 
     #[test]
-    fn every_level_plays_a_legal_move() {
+    fn it_plays_a_legal_move() {
         let brain = Brain::new(Evaluator::builtin(), 1);
         let board = Board::startpos();
-        for level in 0..LEVELS.len() {
-            brain.ask(&board, Vec::new(), Job::Move { level, clock: Some((3000, 0)) });
+        for clock in [None, Some((3000, 0))] {
+            brain.ask(&board, Vec::new(), Job::Move(clock));
             let words = wait(&brain);
             let played = words.iter().find_map(|w| match w {
                 Word::Played(h, m) => Some((*h, *m)),

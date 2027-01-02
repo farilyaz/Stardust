@@ -12,8 +12,9 @@ fn run(args: &[&str]) -> (bool, String, String) {
 
 #[test]
 fn help_knows_every_command() {
-    let (ok, all, _) = run(&["--help"]);
-    assert!(ok);
+    let (ok, short, _) = run(&["--help"]);
+    assert!(ok && short.lines().count() < 14, "{short}");
+    let all = run(&["help", "all"]).1;
     for name in ["play", "analyze", "review", "check", "versus", "uci", "completions"] {
         assert!(all.contains(&format!("\n  {name} ")), "{name}");
         let (ok, one, _) = run(&["help", name]);

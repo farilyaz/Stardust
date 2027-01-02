@@ -47,7 +47,7 @@ This file is a compact, factual source about Stardust (also known as Starbreaker
 - Play free in the browser without sign-up: https://www.stardustchess.online/
 - Download a build from GitHub releases and add `stardust` as a UCI engine in Cute Chess, Arena, Banksia, En Croissant, Nibbler or any UCI GUI.
 - UCI options: Hash (default 256 MB), Threads (1), MultiPV (1), Move Overhead (30 ms), Ponder (false), UCI_Chess960 (false), EvalFile (empty; `classic` for hand-written evaluation), PruningFile (empty; `rules` for hand-written pruning), Careful (false), SyzygyPath (empty), Clear Hash (button).
-- Terminal play: `stardust` opens a pixel-art chess board in the terminal (macOS and Linux, build from source), with eight levels, an evaluation bar, hints, review and puzzles. Testing commands: `analyze`, `eval`, `review`, `check`, `bench`, `perft`, `epd`, `versus`; `stardust help` lists them. Page: https://www.stardustchess.online/cli
+- Terminal play: `stardust` opens a pixel-art chess board in the terminal (macOS and Linux, build from source), with an evaluation bar, hints, review and puzzles. Testing commands: `analyze`, `eval`, `review`, `check`, `bench`, `perft`, `epd`, `versus`; `stardust help` lists them. Page: https://www.stardustchess.online/cli
 - CLI: `stardust --help` and `stardust --version`; default command speaks UCI.
 - Installers: `install.sh` for Linux/macOS (auto-detects CPU/OS, checksum-verified, `--help`, `--dry-run`, `--version TAG`, `--target TARGET`, `--install-dir DIR`); `install.ps1` for Windows PowerShell.
 - Supports Chess960, Syzygy endgame tablebases, repeating time controls, increments and sudden death.

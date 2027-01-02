@@ -74,23 +74,9 @@ fn hills(x: usize, y: usize, size: usize) -> f32 {
     (at(0, 0) * (1.0 - u) + at(1, 0) * u) * (1.0 - v) + (at(0, 1) * (1.0 - u) + at(1, 1) * u) * v
 }
 
-/// Whether the height `of` a place crosses a multiple of `step` here: a line without gaps.
-fn border(x: usize, y: usize, of: impl Fn(usize, usize) -> f32, step: f32) -> bool {
-    let band = |x, y| (of(x, y) / step).floor();
-    band(x, y) != band(x + 1, y) || band(x, y) != band(x, y + 1)
-}
-
 /// How strongly the ground is marked at a dot, as if every square had 16 dots a side.
 fn grain(ground: Ground, dark: bool, sq: usize, i: usize, j: usize) -> f32 {
     let (x, y) = (sq % 8 * 16 + i, sq / 8 * 16 + j);
-    // A small shape, at a place of its own in every quarter of a square.
-    let shape = |rows: [&[u8]; 3], odds: u32| {
-        let spot = noise(x / 8 + 31, y / 8 + 7);
-        let (a, b) = ((spot >> 4) as usize % 6, (spot >> 9) as usize % 6);
-        let (u, v) = ((x % 8).wrapping_sub(a), (y % 8).wrapping_sub(b));
-        spot % 100 < odds && u < 3 && v < 3 && rows[v].get(u) == Some(&b'#')
-    };
-    let strong = |yes: bool, v: f32| if yes { v } else { 0.0 };
     match ground {
         Ground::Flat => 0.0,
         Ground::Wood => {
@@ -99,40 +85,15 @@ fn grain(ground: Ground, dark: bool, sq: usize, i: usize, j: usize) -> f32 {
             let line = noise(sq, (j + bend) / 2) % 10;
             [0.26, 0.14, 0.07].get(line as usize).copied().unwrap_or(0.0)
         }
-        Ground::Dither => strong((x + y) % 2 == 0 && y % 16 >= 12, 0.10),
         Ground::Waves => {
             let (row, along) = (y / 4, x + noise(y / 4, 3) as usize % 16);
             let crest = [1, 0, 0, 1, 2, 2, 2, 2][along % 8] == y % 4;
-            strong(crest && noise(along / 8, row) % 100 < 45, if dark { 0.34 } else { 0.5 })
-        }
-        Ground::Grass => strong(shape([b"#.#", b"#.#", b".#."], 42), 0.34),
-        Ground::Petals => strong(dark && shape([b".##", b"##.", b"#.."], 30), 0.42),
-        Ground::Marble => {
-            let line =
-                border(x, y, |x, y| x as f32 * 0.5 + y as f32 * 0.8 + 34.0 * hills(x, y, 21), 19.0);
-            strong(line, if dark { 0.42 } else { 0.6 }) + 0.12 * hills(x, y, 13)
-        }
-        Ground::Cracks => {
-            let heat = |x, y| x as f32 * 0.9 - y as f32 * 0.5 + 64.0 + 46.0 * hills(x, y, 17);
-            strong(dark && border(x, y, heat, 27.0), 0.45 + 0.5 * hills(x, y, 11))
-        }
-        Ground::Stars => {
-            let star = noise(x, y) % 1000;
-            strong(star < 9, 0.9) + strong((9..30).contains(&star), 0.32)
-        }
-        Ground::Frost => strong((i + 2 * j + sq * 5) % 21 < 2 && hills(x, y, 9) > 0.5, 0.6),
-        Ground::Dots => strong(dark && x % 2 == 0 && y % 2 == 0, 0.22),
-        Ground::Brick => {
-            let (row, shift) = (j / 4, (j / 4 % 2) * 4);
-            let seam = j % 4 == 3 || (i + shift) % 8 == 7;
-            let tone = noise(sq * 8 + row, (i + shift) / 8) % 4;
-            if seam {
-                0.34
-            } else {
-                tone as f32 * 0.04
+            match crest && noise(along / 8, row) % 100 < 45 {
+                true if dark => 0.34,
+                true => 0.5,
+                false => 0.0,
             }
         }
-        Ground::Grid => strong(i == 0 || j == 0, 0.75),
     }
 }
 
@@ -197,12 +158,6 @@ impl Canvas {
         let black = (side == Color::Black) as usize;
         Some(match self.sprites[kind as usize][i] {
             b'.' => return None,
-            _ if self.n == 8 => t.ink(side),
-            _ if slim(self.n) => {
-                let fill = t.ink(side);
-                let rim = if fill == shades[0] { shades[3] } else { shades[0] };
-                return self.bordered(kind, i, false, fill, rim);
-            }
             b'#' => shades[0],
             _ if self.look == Look::Flat => shades[3 - black],
             b'd' => shades[1],
@@ -293,7 +248,7 @@ impl Canvas {
                         _ => mix(base, if light(base) { [0; 3] } else { [255; 3] }, 0.4),
                     };
                     let mut c = match () {
-                        _ if t.ground == Ground::Grid || t.frame.is_none() => base,
+                        _ if t.frame.is_none() => base,
                         _ if !slim(n) && a == 0 => mix(base, [255; 3], 0.16),
                         _ if !slim(n) && z == n - 1 => mix(base, [0; 3], 0.08),
                         _ => base,
@@ -344,8 +299,8 @@ impl Canvas {
             for &(piece, x, y) in &scene.pieces {
                 for i in 0..n * n {
                     let (x, y) = (x + (i % n) as i32, y + (i / n) as i32);
-                    let c = match t.open() {
-                        true => self.printed(piece, i, self.at(x, y)),
+                    let c = match slim(n) {
+                        true => self.slim(t, piece, i, self.at(x, y)),
                         false => self.color(t, piece, i),
                     };
                     if let Some(c) = c {
@@ -365,56 +320,24 @@ impl Canvas {
         }
     }
 
-    /// A dot of a piece on an open board: white or black, always with a border.
-    fn printed(&self, (side, kind): Piece, i: usize, under: Option<Rgb>) -> Option<Rgb> {
-        const GREY: Rgb = [136; 3];
-        let (fill, line) =
-            if side == Color::White { ([255; 3], [0; 3]) } else { ([0; 3], [255; 3]) };
-        // The border is grey where the other colour would not show.
-        let hidden = if side == Color::White { CLEAR } else { [255; 3] };
-        let rim = if under? == hidden { GREY } else { line };
-        if self.n == 8 {
-            // No room for a border: grey where the piece would not show.
-            let hidden = under? == fill || (under? == CLEAR && side == Color::Black);
-            let grey = if side == Color::White { [168; 3] } else { [112; 3] };
-            let solid = self.sprites[kind as usize][i] != b'.';
-            return solid.then_some(if hidden { grey } else { fill });
-        }
-        if slim(self.n) {
-            return self.bordered(kind, i, under? == fill, fill, rim);
-        }
-        match self.sprites[kind as usize][i] {
-            b'.' => None,
-            _ if self.outer(kind, i) => Some(rim),
-            b'#' => Some(line),
-            _ => Some(fill),
-        }
-    }
-
-    /// A dot of a slim piece. A character has only two colours, so where one shows the square
-    /// and the piece, the piece is all border there, unless it has the square's colour.
-    fn bordered(&self, kind: Kind, i: usize, same: bool, fill: Rgb, rim: Rgb) -> Option<Rgb> {
+    /// A dot of a slim piece: one colour inside and the same border everywhere. A character
+    /// has only two colours, so where one shows the square too, the piece is all border there.
+    fn slim(&self, t: &Theme, (side, kind): Piece, i: usize, under: Option<Rgb>) -> Option<Rgb> {
         let (n, sprite) = (self.n, &self.sprites[kind as usize]);
+        let [line, _, body, bright] = t.sides[side.idx()];
+        let fill = if side == Color::White { bright } else { body };
+        if n == 8 && sprite[i] != b'.' {
+            // No room for a border.
+            return Some(if under == Some(fill) { mix(fill, line, 0.35) } else { fill });
+        }
         match sprite[i] {
             b'.' => return None,
-            b'#' | b'x' => return Some(rim),
+            b'#' | b'x' => return Some(line),
             _ => {}
         }
         let (x, y) = (i % n / 2 * 2, i / n / 4 * 4);
         let edge = (0..8).any(|k| sprite[(y + k / 2) * n + x + k % 2] == b'.');
-        Some(if edge && !same { rim } else { fill })
-    }
-
-    /// Whether a dot of a piece lies on its rim.
-    fn outer(&self, kind: Kind, i: usize) -> bool {
-        let (n, sprite) = (self.n as i32, &self.sprites[kind as usize]);
-        let thick = if n < 24 { 1 } else { 2 };
-        let (x, y) = (i as i32 % n, i as i32 / n);
-        let out = |x: i32, y: i32| {
-            let inside = (0..n).contains(&x) && (0..n).contains(&y);
-            !inside || sprite[(y * n + x) as usize] == b'.'
-        };
-        [(-thick, 0), (thick, 0), (0, -thick), (0, thick)].iter().any(|d| out(x + d.0, y + d.1))
+        Some(if edge && under != Some(fill) { line } else { fill })
     }
 
     fn at(&self, x: i32, y: i32) -> Option<Rgb> {

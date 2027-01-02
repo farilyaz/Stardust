@@ -29,9 +29,8 @@ const NET: Opt = ("net", "<file>", "another network, or classic for none");
 const THREADS: Opt = ("threads", "<n>", "processor threads");
 const JSON: Opt = ("json", "", "for programs to read");
 const MOVES: Opt = ("moves", "<moves>", "moves played first, as \"e4 e5 Nf3\"");
-const BOARD: [Opt; 6] = [
-    ("theme", "<name>", "the board's colours, such as contrast or wood"),
-    ("level", "<1-8>", "how strong Stardust plays"),
+const BOARD: [Opt; 5] = [
+    ("theme", "<name>", "the board's colours, such as contrast or slate"),
     ("side", "<side>", "yours: white, black, or both for two people"),
     ("look", "<how>", "blocks, iterm or kitty; by itself it finds out"),
     THREADS,
@@ -62,16 +61,15 @@ pub const COMMANDS: [(&str, &[Command]); 4] = [
                     BOARD[2],
                     BOARD[3],
                     BOARD[4],
-                    BOARD[5],
                     ("open", "<file>", "a pgn to begin with"),
                     ("fen", "<fen>", "a position to begin with"),
                 ],
-                "play --level 3 --side black",
+                "play --side black --theme wood",
             ),
             cmd("puzzle", "[n]", "mate in two", &BOARD, "puzzle 12"),
             cmd("daily", "", "today's puzzle", &BOARD, "daily"),
             cmd("watch", "[n]", "a famous game", &BOARD, "watch 4"),
-            cmd("demo", "", "Stardust against itself", &BOARD, "demo --level 8"),
+            cmd("demo", "", "Stardust against itself", &BOARD, "demo"),
         ],
     ),
     (
@@ -188,7 +186,7 @@ pub const COMMANDS: [(&str, &[Command]); 4] = [
                 &[],
                 "completions zsh",
             ),
-            cmd("help", "[command]", "this, or more about one; help research", &[], "help versus"),
+            cmd("help", "[command]", "the main things, all, or one command", &[], "help versus"),
             cmd("version", "", "which version this is", &[], "version"),
         ],
     ),
@@ -248,8 +246,21 @@ fn bold(text: &str) -> String {
 pub fn help(name: Option<&str>) -> CliResult {
     let Some(name) = name else {
         println!("{}, a chess engine\n", env!("ENGINE_NAME"));
-        println!("stardust                      play, here in the terminal");
-        println!("stardust <command> [options]\n");
+        for (what, about) in [
+            ("stardust", "play, here in the terminal"),
+            ("stardust analyze \"<fen>\"", "think about a position"),
+            ("stardust review game.pgn", "find the mistakes in a game"),
+            ("stardust versus stockfish", "a match against another engine"),
+            ("stardust check", "test this build"),
+            ("stardust uci", "for chess programs"),
+        ] {
+            println!("  {what:<28}{about}");
+        }
+        println!("\nstardust help all          every command");
+        println!("stardust help <command>    its options");
+        return Ok(());
+    };
+    if name == "all" {
         for (group, commands) in COMMANDS {
             println!("{}", bold(group));
             for c in commands {
@@ -257,9 +268,9 @@ pub fn help(name: Option<&str>) -> CliResult {
             }
             println!();
         }
-        println!("stardust help <command> lists its options");
+        println!("stardust help research lists the commands for training");
         return Ok(());
-    };
+    }
     if name == "research" {
         println!("{}", crate::RESEARCH);
         return Ok(());

@@ -8,17 +8,7 @@ pub type Rgb = [u8; 3];
 pub enum Ground {
     Flat,
     Wood,
-    Dither,
     Waves,
-    Grass,
-    Petals,
-    Marble,
-    Cracks,
-    Stars,
-    Frost,
-    Dots,
-    Brick,
-    Grid,
 }
 
 pub struct Theme {
@@ -47,6 +37,9 @@ impl Theme {
     /// One colour for a side's small pieces: of its line and its light, what stands out more
     /// from both kinds of squares.
     pub fn ink(&self, side: Color) -> Rgb {
+        if self.open() {
+            return self.sides[side.idx()][if side == Color::White { 3 } else { 2 }];
+        }
         let light = |c: Rgb| c.iter().map(|&v| v as i32).sum::<i32>();
         let squares = [self.squares, self.low].concat();
         let far = |c: Rgb| squares.iter().map(|&s| (light(s) - light(c)).abs()).min();
@@ -67,16 +60,16 @@ const fn four(v: [u32; 4]) -> [Rgb; 4] {
     [rgb(v[0]), rgb(v[1]), rgb(v[2]), rgb(v[3])]
 }
 
-pub const THEMES: [Theme; 17] = [
-    // Only the light squares are painted. Each side is the other's negative, so that both show
-    // on paint and on any terminal's own ground.
+pub const THEMES: [Theme; 6] = [
+    // Only the light squares are painted. Black's pieces are grey, so that they and the border
+    // show on paint and on a dark terminal.
     Theme {
         name: "contrast",
         squares: [rgb(0xffffff), CLEAR],
         low: [rgb(0xffffff), CLEAR],
         sides: [
-            four([0x000000, 0xffffff, 0xffffff, 0xffffff]),
-            four([0xffffff, 0x000000, 0x000000, 0x000000]),
+            four([0x000000, 0xc4c4c4, 0xf0f0f0, 0xffffff]),
+            four([0x000000, 0x484848, 0x6e6e6e, 0xaaaaaa]),
         ],
         hot: rgb(0xffc400),
         ground: Ground::Flat,
@@ -136,32 +129,6 @@ pub const THEMES: [Theme; 17] = [
         frame: Some(rgb(0x1c2142)),
     },
     Theme {
-        name: "mono",
-        squares: [rgb(0xd0d0d0), rgb(0x808080)],
-        low: [rgb(0xd0d0d0), rgb(0x808080)],
-        sides: [
-            four([0x101010, 0xa8a8a8, 0xe4e4e4, 0xffffff]),
-            four([0x000000, 0x202020, 0x3c3c3c, 0x909090]),
-        ],
-        hot: rgb(0xffffff),
-        ground: Ground::Flat,
-        fleck: rgb(0xffffff),
-        frame: Some(rgb(0x303030)),
-    },
-    Theme {
-        name: "dusk",
-        squares: [rgb(0x8c6bb1), rgb(0x4b3b82)],
-        low: [rgb(0xffc48a), rgb(0xe06a5e)],
-        sides: [
-            four([0x3a1a3c, 0xe8a89c, 0xffe3cc, 0xffffff]),
-            four([0x140a24, 0x2e1a48, 0x4c2c66, 0xa070b0]),
-        ],
-        hot: rgb(0xffe066),
-        ground: Ground::Dither,
-        fleck: rgb(0xffffff),
-        frame: Some(rgb(0x2c1c4c)),
-    },
-    Theme {
         name: "ocean",
         squares: [rgb(0xa8e0e4), rgb(0x3a9cc0)],
         low: [rgb(0x5cb4d0), rgb(0x1c5c94)],
@@ -173,123 +140,6 @@ pub const THEMES: [Theme; 17] = [
         ground: Ground::Waves,
         fleck: rgb(0xffffff),
         frame: Some(rgb(0x12406c)),
-    },
-    Theme {
-        name: "meadow",
-        squares: [rgb(0xcfe48c), rgb(0x7cb850)],
-        low: [rgb(0xb8d878), rgb(0x5c9c44)],
-        sides: [
-            four([0x4a3420, 0xd0b890, 0xfff4dc, 0xffffff]),
-            four([0x1c1420, 0x4a2c3c, 0x74445a, 0xc088a0]),
-        ],
-        hot: rgb(0xffe45c),
-        ground: Ground::Grass,
-        fleck: rgb(0x2c6428),
-        frame: Some(rgb(0x3c6c30)),
-    },
-    Theme {
-        name: "sakura",
-        squares: [rgb(0xfff0f0), rgb(0xf0a8bc)],
-        low: [rgb(0xffe4ea), rgb(0xe08cac)],
-        sides: [
-            four([0x5c2c48, 0xd8b0c4, 0xfff4f8, 0xffffff]),
-            four([0x2a1024, 0x5c2448, 0x8c3c68, 0xd888b0]),
-        ],
-        hot: rgb(0xffd86c),
-        ground: Ground::Petals,
-        fleck: rgb(0xd84c80),
-        frame: Some(rgb(0x8c3c60)),
-    },
-    Theme {
-        name: "marble",
-        squares: [rgb(0xf0ede6), rgb(0x4c5c58)],
-        low: [rgb(0xf0ede6), rgb(0x3c4c48)],
-        sides: [
-            four([0x6c4c14, 0xd09c34, 0xf4cc5c, 0xfff4b8]),
-            four([0x080a0c, 0x1c2428, 0x38444a, 0x90a0a8]),
-        ],
-        hot: rgb(0xe8b848),
-        ground: Ground::Marble,
-        fleck: rgb(0x9ca09c),
-        frame: Some(rgb(0x23302d)),
-    },
-    Theme {
-        name: "ember",
-        squares: [rgb(0x6c5450), rgb(0x342a30)],
-        low: [rgb(0x80504a), rgb(0x3a262a)],
-        sides: [
-            four([0x4c1c08, 0xe08428, 0xffc04c, 0xfff4c0]),
-            four([0x0c0408, 0x581420, 0x982430, 0xf07858]),
-        ],
-        hot: rgb(0xff8c30),
-        ground: Ground::Cracks,
-        fleck: rgb(0xff6a1c),
-        frame: Some(rgb(0x1c1418)),
-    },
-    Theme {
-        name: "space",
-        squares: [rgb(0x4c4880), rgb(0x1c1c44)],
-        low: [rgb(0x6c4c90), rgb(0x281c50)],
-        sides: [
-            four([0x101030, 0x8cb4e8, 0xd4ecff, 0xffffff]),
-            four([0x08040c, 0x7c2878, 0xc04ca0, 0xffa4d8]),
-        ],
-        hot: rgb(0x6cf0d8),
-        ground: Ground::Stars,
-        fleck: rgb(0xffffff),
-        frame: Some(rgb(0x12102c)),
-    },
-    Theme {
-        name: "frost",
-        squares: [rgb(0xf4fbff), rgb(0xa4cce4)],
-        low: [rgb(0xe0f0fa), rgb(0x84b4d8)],
-        sides: [
-            four([0x3c5c84, 0xa8c8e0, 0xe8f6ff, 0xffffff]),
-            four([0x101c38, 0x243c6c, 0x3c60a0, 0x8cb8e8]),
-        ],
-        hot: rgb(0x7ce8e0),
-        ground: Ground::Frost,
-        fleck: rgb(0xffffff),
-        frame: Some(rgb(0x4c7ca4)),
-    },
-    Theme {
-        name: "handheld",
-        squares: [rgb(0xc4d060), rgb(0x88a038)],
-        low: [rgb(0xc4d060), rgb(0x88a038)],
-        sides: [
-            four([0x1c3418, 0x88a038, 0xdce878, 0xf0f8a8]),
-            four([0x0c2010, 0x1c3c1c, 0x305c28, 0x789c38]),
-        ],
-        hot: rgb(0xf0f8a8),
-        ground: Ground::Dots,
-        fleck: rgb(0x1c3418),
-        frame: Some(rgb(0x1c3418)),
-    },
-    Theme {
-        name: "castle",
-        squares: [rgb(0xc8c0b0), rgb(0x8c8478)],
-        low: [rgb(0xb8b0a0), rgb(0x787068)],
-        sides: [
-            four([0x1c2c50, 0x5c80b8, 0xa0c0e8, 0xf0f8ff]),
-            four([0x300c10, 0x701c24, 0xb03438, 0xf09080]),
-        ],
-        hot: rgb(0xf4c84c),
-        ground: Ground::Brick,
-        fleck: rgb(0x3c3830),
-        frame: Some(rgb(0x3c3834)),
-    },
-    Theme {
-        name: "neon",
-        squares: [rgb(0x28243c), rgb(0x14121f)],
-        low: [rgb(0x28243c), rgb(0x14121f)],
-        sides: [
-            four([0x00e0e8, 0x0a3c48, 0x105c68, 0xc0ffff]),
-            four([0xff3ca0, 0x48103c, 0x6c1854, 0xffc8e8]),
-        ],
-        hot: rgb(0xf8f050),
-        ground: Ground::Grid,
-        fleck: rgb(0x6450a0),
-        frame: Some(rgb(0x0c0a14)),
     },
 ];
 
