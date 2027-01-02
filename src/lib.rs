@@ -8,6 +8,7 @@ pub mod blame;
 pub mod board;
 pub mod clock;
 pub mod eval;
+pub mod fresh;
 pub mod game;
 pub mod inputs;
 pub mod knobs;

@@ -608,7 +608,7 @@ impl List {
 
 /// Rows of the v5 network, those of the pieces apart.
 #[derive(Clone)]
-struct Rows {
+pub(crate) struct Rows {
     pieces: List,
     rest: List,
 }
@@ -621,13 +621,13 @@ impl Default for Rows {
 
 impl Rows {
     #[inline]
-    fn push(&mut self, row: u32) {
+    pub(crate) fn push(&mut self, row: u32) {
         let piece = (row as usize) < crate::inputs::PAIRS;
         let list = if piece { &mut self.pieces } else { &mut self.rest };
         list.0[list.1] = row;
         list.1 += 1;
     }
-    fn clear(&mut self) {
+    pub(crate) fn clear(&mut self) {
         (self.pieces.1, self.rest.1) = (0, 0);
     }
 }
@@ -1162,7 +1162,7 @@ impl Network {
 
     /// Adds and takes away rows of the v5 network. A block of neurons stays in registers until
     /// every row has been through it. Piece rows are summed first, since they count in steps.
-    fn join(&self, from: &[i16], to: &mut [i16], adds: &Rows, subs: &Rows) {
+    pub(crate) fn join(&self, from: &[i16], to: &mut [i16], adds: &Rows, subs: &Rows) {
         let done = self.hidden / TILE * TILE;
         self.join_tiles::<TILE>(0..done, from, to, adds, subs);
         self.join_tiles::<HALF_TILE>(done..self.hidden, from, to, adds, subs);
@@ -1200,7 +1200,7 @@ impl Network {
     /// Asks the processor to bring the start of a row into its cache. It foresees the rest by
     /// itself: asking for all of a row costs a PC 8% of its time and gains an M2 nothing.
     #[inline(always)]
-    fn fetch(&self, row: u32) {
+    pub(crate) fn fetch(&self, row: u32) {
         crate::tt::prefetch(&self.big_row(row)[0]);
     }
 
@@ -1468,11 +1468,19 @@ impl Network {
         self.evaluate_with(acc, board, &mut TideCache::default())
     }
 
+    /// What a v5 network says of sums kept elsewhere, for a side to move and its set of layers.
+    pub(crate) fn judge(&self, acc: &Accumulator, stm: Color, stack: usize) -> Eval {
+        let head = self.head.as_ref().expect("a v5 network");
+        self.evaluate_nova(head, acc, stm, stack, None)
+    }
+
     /// `evaluate`, with the slow network's earlier answers at hand.
     pub fn evaluate_with(&self, acc: &Accumulator, board: &Board, cache: &mut TideCache) -> Eval {
         if let Some(head) = &self.head {
             let tide = self.tide.as_ref().map(|t| t.settings(board, cache));
-            return self.evaluate_nova(head, acc, board, tide);
+            let b =
+                if self.big.is_empty() { nova_bucket(board) } else { crate::inputs::stack(board) };
+            return self.evaluate_nova(head, acc, board.stm, b, tide);
         }
         // Both outputs share the activations, so each is computed once.
         let sums = self.output_sums(acc, board);
@@ -1560,11 +1568,11 @@ impl Network {
         &self,
         head: &Head,
         acc: &Accumulator,
-        board: &Board,
+        stm: Color,
+        b: usize,
         tide: Option<Settings>,
     ) -> Eval {
         let h = self.hidden / self.panels;
-        let b = if self.big.is_empty() { nova_bucket(board) } else { crate::inputs::stack(board) };
         let half = h / 2;
         // Where the products within a side end and those across begin, in a half.
         let own = if self.clash == Clash::Half { half / 2 } else { half };
@@ -1595,7 +1603,7 @@ impl Network {
                 count_products(side(a, lo), side(b, hi), out)
             };
             let (half, own) = (half / pool, own / pool);
-            for (i, view) in [board.stm, !board.stm].into_iter().enumerate() {
+            for (i, view) in [stm, !stm].into_iter().enumerate() {
                 if self.clash != Clash::None {
                     let first = if self.clash == Clash::Half { own } else { 0 };
                     multiply(view, view, 0, &mut prods[i * own..][..own]);
@@ -2799,7 +2807,15 @@ pub(crate) mod tests {
                 let acc = net.refresh(&board);
                 let fresh = net.evaluate(&acc, &board);
                 assert_eq!(net.evaluate_with(&acc, &board, &mut cache), fresh);
-                let plain = net.evaluate_nova(net.head.as_ref().unwrap(), &acc, &board, None);
+                let plain = net.judge(
+                    &acc,
+                    board.stm,
+                    if net.big.is_empty() {
+                        nova_bucket(&board)
+                    } else {
+                        crate::inputs::stack(&board)
+                    },
+                );
                 differ += (plain != fresh) as usize;
             }
         }

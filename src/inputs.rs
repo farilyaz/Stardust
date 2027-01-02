@@ -267,7 +267,7 @@ fn verdict(v: usize, view: Color, c: Color, k: Kind, seen: u8) -> u32 {
 }
 
 /// The pawns as a side sees them, its own first, and which of them are passed.
-struct Pawns {
+pub(crate) struct Pawns {
     set: [Bitboard; 2],
     passed: [Bitboard; 2],
 }
@@ -279,8 +279,12 @@ fn beside(files: Bitboard) -> Bitboard {
 
 impl Pawns {
     fn of(board: &Board, view: Color, flip: u8) -> Self {
-        let turned = |c| {
-            let x = board.bb(c, Kind::Pawn);
+        Pawns::seen([board.bb(view, Kind::Pawn), board.bb(!view, Kind::Pawn)], flip)
+    }
+
+    /// From a side's own pawns and the others.
+    pub(crate) fn seen(pawns: [Bitboard; 2], flip: u8) -> Self {
+        let turned = |x: Bitboard| {
             let x = if flip & 56 != 0 { x.swap_bytes() } else { x };
             if flip & 7 != 0 {
                 x.swap_bytes().reverse_bits()
@@ -288,7 +292,7 @@ impl Pawns {
                 x
             }
         };
-        let set = [turned(view), turned(!view)];
+        let set = pawns.map(turned);
         let passed = std::array::from_fn(|side| {
             // Files a rival pawn guards, from its rank on towards where it came from.
             let mut held = beside(set[1 - side]);
@@ -301,7 +305,7 @@ impl Pawns {
     }
 
     /// The rows on here and not in `other`: only pairs with a pawn that is not there.
-    fn unlike(&self, other: &Pawns, out: &mut impl FnMut(u32)) {
+    pub(crate) fn unlike(&self, other: &Pawns, out: &mut impl FnMut(u32)) {
         let table = &**PAWN_PAIRS;
         let mut left = self.set;
         for side in 0..2 {

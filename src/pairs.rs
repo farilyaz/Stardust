@@ -141,6 +141,12 @@ pub struct Pair {
 }
 
 impl Pair {
+    /// Pieces as side * 5 + kind.
+    #[inline(always)]
+    pub(crate) fn raw(by: u8, from: u8, on: u8, to: u8) -> Self {
+        Pair { by, from, on, to }
+    }
+
     fn new(by: (Color, Kind), from: Square, on: (Color, Kind), to: Square) -> Self {
         let piece = |(c, k): (Color, Kind)| (c.idx() * 5 + k.idx()) as u8;
         Pair { by: piece(by), from: from.0, on: piece(on), to: to.0 }
@@ -171,8 +177,8 @@ impl Default for Pairs {
 }
 
 impl Pairs {
-    #[inline]
-    fn push(&mut self, p: Pair) {
+    #[inline(always)]
+    pub(crate) fn push(&mut self, p: Pair) {
         self.items[self.len] = p;
         self.len += 1;
     }
