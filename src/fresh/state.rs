@@ -54,6 +54,11 @@ static KEYS: Keys = {
     k
 };
 
+/// What moving a piece between two squares, and the turn, does to the key.
+pub fn step_key(piece: usize, a: Square, b: Square) -> u64 {
+    KEYS.piece[piece][a.idx()] ^ KEYS.piece[piece][b.idx()] ^ KEYS.side
+}
+
 #[derive(Clone, Copy)]
 pub struct State {
     /// The piece on each square: side * 6 + kind, or `EMPTY`.

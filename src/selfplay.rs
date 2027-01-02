@@ -313,7 +313,7 @@ fn play_self(board: Board, s: &mut Searcher, limits: &Limits) -> (f32, Vec<Ply>)
 }
 
 /// Result for White if the game is over.
-fn finished(board: &Board, keys: &[u64], plies: usize) -> Option<f32> {
+pub(crate) fn finished(board: &Board, keys: &[u64], plies: usize) -> Option<f32> {
     if board.legal_moves().is_empty() {
         let white_wins = board.stm == Color::Black;
         return Some(if board.in_check() { f32::from(white_wins) } else { 0.5 });

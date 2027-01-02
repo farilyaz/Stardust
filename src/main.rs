@@ -252,6 +252,19 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             println!("{out}: ordered by {} positions", boards.len());
             std::fs::write(&out, net.to_bytes()).map_err(|e| format!("{out}: {e}"))
         }
+        "duel" => {
+            let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
+            let theirs = o.map.get("theirs").map(|s| s.as_str());
+            stardust::fresh::duel::duel(&data("duel.txt")?, &book, &o.text("ours", ""), theirs)
+        }
+        "fresh-bench" => {
+            let Evaluator::Nnue(net) = o.evaluator("net")? else {
+                return Err("needs a network".into());
+            };
+            let book = selfplay::load_book(&o.text("book", "books/natural.txt"))?;
+            let some: Vec<Board> = book.iter().step_by(book.len() / 12).copied().collect();
+            stardust::fresh::duel::bench(net, o.get("depth", 12)?, &some, &o.text("ours", ""))
+        }
         "mix" => {
             let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
             let plan = o.text("plan", "plan.txt");
