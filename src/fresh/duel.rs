@@ -10,6 +10,34 @@ use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+/// What a move may cost: nodes, or milliseconds, or a game's clock that counts nodes.
+#[derive(Clone, Copy, Default)]
+struct Limit {
+    nodes: Option<u64>,
+    soft_nodes: Option<u64>,
+    time: Option<u64>,
+    /// Nodes for the game, and more for each move.
+    bank: Option<(u64, u64)>,
+}
+
+impl Limit {
+    /// From a number of nodes, and from "60ms" or "400000+4000" if there is such a text.
+    fn read(nodes: u64, text: &str) -> Result<Self, String> {
+        let bad = |_| format!("bad limit: {text}");
+        Ok(match text.split_once('+') {
+            Some((a, b)) => {
+                let bank = (a.parse().map_err(bad)?, b.parse().map_err(bad)?);
+                Limit { bank: Some(bank), ..Default::default() }
+            }
+            None if text.is_empty() => Limit { nodes: Some(nodes), ..Default::default() },
+            None => {
+                let ms = text.trim_end_matches("ms").parse().map_err(bad)?;
+                Limit { time: Some(ms), ..Default::default() }
+            }
+        })
+    }
+}
+
 /// A player of a match.
 enum Player {
     Fresh(Box<Engine>),
@@ -27,26 +55,27 @@ impl Player {
         &mut self,
         board: &Board,
         keys: &[u64],
-        (nodes, ms): (u64, u64),
-    ) -> (crate::types::Move, i32) {
-        let time = (ms > 0).then(|| std::time::Duration::from_millis(ms));
-        let nodes = (ms == 0).then_some(nodes);
+        limit: Limit,
+    ) -> (crate::types::Move, i32, u64) {
+        let time = limit.time.map(std::time::Duration::from_millis);
+        let (nodes, soft_nodes) = (limit.nodes, limit.soft_nodes);
         match self {
             Player::Fresh(e) => {
-                let limits = Limits { nodes, hard: time, ..Default::default() };
+                let limits = Limits { nodes, soft_nodes, hard: time, ..Default::default() };
                 let r = e.search(&State::new(board), keys, limits, |_| {});
-                (r.best, r.score)
+                (r.best, r.score, r.nodes)
             }
             Player::First(s) => {
                 let limits = crate::search::Limits { nodes, hard: time, ..Default::default() };
                 let r = s.search(board, keys, limits, |_| {});
-                (r.best, r.score)
+                (r.best, r.score, r.nodes)
             }
         }
     }
 }
 
-fn game(mut board: Board, players: [&mut Player; 2], limit: (u64, u64)) -> f32 {
+fn game(mut board: Board, players: [&mut Player; 2], limit: Limit) -> f32 {
+    let mut left = limit.bank.map_or([0; 2], |b| [b.0; 2]);
     let [white, black] = players;
     let (mut won, mut level) = (0i32, 0);
     let mut keys = [Vec::new(), Vec::new()];
@@ -57,7 +86,18 @@ fn game(mut board: Board, players: [&mut Player; 2], limit: (u64, u64)) -> f32 {
         let white_moves = board.stm == Color::White;
         let p = if white_moves { &mut *white } else { &mut *black };
         let own = matches!(p, Player::Fresh(_)) as usize;
-        let (best, score) = p.think(&board, &keys[own], limit);
+        let mut now = limit;
+        if let Some((_, more)) = limit.bank {
+            // The same plan as on a real clock.
+            let plan = crate::search::Limits::clock(left[!white_moves as usize], more, None, 0);
+            let count = |t: Option<std::time::Duration>| t.map(|t| t.as_millis() as u64);
+            (now.soft_nodes, now.nodes) = (count(plan.soft), count(plan.hard));
+        }
+        let (best, score, used) = p.think(&board, &keys[own], now);
+        if let Some((_, more)) = limit.bank {
+            let left = &mut left[!white_moves as usize];
+            *left = left.saturating_sub(used) + more;
+        }
         // The same early endings as in every other match of ours.
         let score = if white_moves { score } else { -score };
         won = match score {
@@ -79,14 +119,15 @@ fn game(mut board: Board, players: [&mut Player; 2], limit: (u64, u64)) -> f32 {
 }
 
 /// Plays the fresh engine with settings `ours` against the first engine, or against itself with
-/// settings `theirs`, at `o.nodes` a move, or `ms` milliseconds if not 0. A line a pair: points out of 2 for `ours`.
+/// settings `theirs`, at `o.nodes` a move, or at `limit`. A line a pair: points out of 2 for `ours`.
 pub fn duel(
     o: &DataOptions,
     book: &[Board],
     ours: &str,
     theirs: Option<&str>,
-    ms: u64,
+    limit: &str,
 ) -> Result<(), String> {
+    let limit = Limit::read(o.nodes, limit)?;
     let net = match &o.evaluator {
         Evaluator::Nnue(n) => n.clone(),
         _ => return Err("needs a network".into()),
@@ -121,7 +162,7 @@ pub fn duel(
                             a.clear();
                             b.clear();
                             let players = if first { [&mut a, &mut b] } else { [&mut b, &mut a] };
-                            let white = game(opening, players, (o.nodes, ms));
+                            let white = game(opening, players, limit);
                             score += if first { white } else { 1.0 - white };
                         }
                         writeln!(out.lock().unwrap(), "{score} 1").map_err(fail)?;
@@ -139,6 +180,7 @@ pub fn duel(
 pub fn nudge(o: &DataOptions, book: &[Board], plan: &str, base: &str) -> Result<(), String> {
     let Evaluator::Nnue(net) = &o.evaluator else { return Err("needs a network".into()) };
     let base = Settings::default().with(base)?;
+    let limit = Limit::read(o.nodes, "")?;
     let mut steps = Vec::new();
     for line in plan.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
         let (name, step) = line.split_once(' ').ok_or("expected: name step")?;
@@ -183,7 +225,7 @@ pub fn nudge(o: &DataOptions, book: &[Board], plan: &str, base: &str) -> Result<
                             a.clear();
                             b.clear();
                             let players = if first { [&mut a, &mut b] } else { [&mut b, &mut a] };
-                            let white = game(opening, players, (o.nodes, 0));
+                            let white = game(opening, players, limit);
                             score += if first { white } else { 1.0 - white };
                         }
                         let way: Vec<_> = way.iter().map(|w| w.to_string()).collect();
@@ -213,7 +255,7 @@ pub fn bench(
     };
     let start = std::time::Instant::now();
     for board in positions {
-        p.think(board, &[], (nodes, 0));
+        p.think(board, &[], Limit { nodes: Some(nodes), ..Default::default() });
     }
     let all = nodes * positions.len() as u64;
     println!("{all} nodes {} nps", (all as f64 / start.elapsed().as_secs_f64()) as u64);

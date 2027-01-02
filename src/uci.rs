@@ -20,7 +20,7 @@ pub fn score_string(score: i32) -> String {
 }
 
 /// One search report as a UCI info line; `multipv` adds the line's rank.
-fn info_line(r: &Report, chess960: bool, multipv: bool) -> String {
+pub(crate) fn info_line(r: &Report, chess960: bool, multipv: bool) -> String {
     let ms = r.time.as_millis().max(1) as u64;
     let pv: Vec<String> = r.pv.iter().map(|m| m.uci(chess960)).collect();
     let rank = if multipv { format!(" multipv {}", r.multipv) } else { String::new() };
@@ -37,7 +37,7 @@ fn info_line(r: &Report, chess960: bool, multipv: bool) -> String {
 }
 
 /// Prints without panicking if the GUI has closed the pipe.
-fn say(line: &str) {
+pub(crate) fn say(line: &str) {
     let mut out = std::io::stdout().lock();
     let _ = writeln!(out, "{line}");
     let _ = out.flush();
@@ -62,7 +62,7 @@ const GO_WORDS: [&str; 12] = [
 /// The number after `name` in a `go` command. Some programs send fractions, and a clock that
 /// cannot be read must not become a search without end: fractions are cut, anything below
 /// zero is zero, and anything huge is a day (or as many positions).
-fn number(words: &[&str], name: &str) -> Option<u64> {
+pub(crate) fn number(words: &[&str], name: &str) -> Option<u64> {
     let text = words.get(words.iter().position(|w| *w == name)? + 1)?;
     let n = text.parse::<f64>().ok().filter(|n| !n.is_nan())?;
     let most = if name == "nodes" { 1e15 } else { 86_400_000.0 };

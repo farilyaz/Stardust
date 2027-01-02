@@ -260,9 +260,10 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 &book,
                 &o.text("ours", ""),
                 theirs,
-                o.get("ms", 0)?,
+                &o.text("limit", ""),
             )
         }
+        "fresh" => stardust::fresh::uci::run(o.evaluator("net")?),
         "nudge" => {
             let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
             let plan = o.text("plan", "tools/lab/steps.txt");

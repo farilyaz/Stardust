@@ -70,6 +70,12 @@ settings! {
     proven = 1.0;
     /// Share of the time and node rules for easy and hard positions.
     effort = 1.0;
+    /// Less time for a position where the best move took most of the nodes, more where it did not.
+    easy = 0.0;
+    /// More time where the network is in doubt, for each 100 points.
+    hard = 0.0;
+    /// Share of the planned time at which no new depth is begun.
+    enough = 0.6;
     /// Budget below which a position goes to quiescence, in plies.
     floor = 0.5;
     /// Far above beta: margin for each ply, plies off it when improving, share of the doubt, reach.
@@ -183,6 +189,8 @@ pub struct Limits {
     pub depth: Option<i32>,
     /// Aim for this, and never go beyond that.
     pub soft: Option<Duration>,
+    /// The same aim in nodes: a clock that runs alike on every machine.
+    pub soft_nodes: Option<u64>,
     pub hard: Option<Duration>,
 }
 
@@ -467,6 +475,8 @@ pub struct Engine {
     seldepth: usize,
     root_depth: i32,
     aborted: bool,
+    /// Nodes spent on each of the root's moves, by from and to.
+    spent: Vec<u64>,
     /// Logarithms of 1 to 255, for the reductions.
     logs: [f32; 256],
 }
@@ -494,6 +504,7 @@ impl Engine {
             seldepth: 0,
             root_depth: 0,
             aborted: false,
+            spent: vec![0; 4096],
             logs: std::array::from_fn(|i| (i.max(1) as f32).ln()),
             net,
         }
@@ -522,6 +533,7 @@ impl Engine {
         (self.nodes, self.seldepth, self.aborted) = (0, 0, false);
         self.table.new_search();
         self.steps.fill(BLANK);
+        self.spent.fill(0);
         self.twice = (0..before.len()).map(|i| before[..i].contains(&before[i])).collect();
         self.keys = before.to_vec();
         self.keys.push(root.key);
@@ -532,6 +544,7 @@ impl Engine {
         root.moves::<true>(&mut list);
         root.moves::<false>(&mut list);
         let mut report = Report::default();
+        let root_doubt = if self.settings.hard > 0.0 { self.ask(0).1 } else { 0 };
         let Some(&first) = list.first() else { return report };
         report.best = first;
         let (mut stable, mut before, mut last) = (0usize, Move::NONE, 0);
@@ -559,13 +572,20 @@ impl Engine {
             if depth >= 6 && self.settings.effort > 0.0 {
                 share = [1.6, 1.25, 1.0, 0.85, 0.75][stable.min(4)];
                 share *= 1.0 + ((last - report.score) as f64 / 60.0).clamp(0.0, 0.6);
+                let on_best = self.spent[(report.best.0 & 4095) as usize] as f64;
+                let easy = self.settings.easy as f64 * (on_best / self.nodes.max(1) as f64 - 0.6);
+                share *= (1.0 - easy).clamp(0.4, 1.8);
+                share *= 1.0 + self.settings.hard as f64 * (root_doubt as f64 - 50.0) / 100.0;
                 if list.len() == 1 {
                     share = 0.02;
                 }
             }
             last = report.score;
+            let enough = self.settings.enough as f64 * share;
             let spent = self.start.elapsed().as_secs_f64();
-            if self.limits.soft.is_some_and(|t| spent >= t.as_secs_f64() * 0.6 * share) {
+            if self.limits.soft.is_some_and(|t| spent >= t.as_secs_f64() * enough)
+                || self.limits.soft_nodes.is_some_and(|n| self.nodes as f64 >= n as f64 * enough)
+            {
                 break;
             }
             if is_mate(score) && MATE - score.abs() <= depth / 2 && self.limits.depth.is_none() {
@@ -1123,6 +1143,7 @@ impl Engine {
                 }
             }
 
+            let started = self.nodes;
             self.enter(ply, m);
             let mut next = depth - PLY + more;
             let mut t;
@@ -1155,6 +1176,9 @@ impl Engine {
             self.keys.pop();
             if self.aborted {
                 return 0;
+            }
+            if ply == 0 {
+                self.spent[(m.0 & 4095) as usize] += self.nodes - started;
             }
             index += 1;
             if t > best {
