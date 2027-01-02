@@ -620,6 +620,22 @@ The judge is the engine itself with a longer search, so blind spots it shares wi
 
 In almost every rule the mistakes sit close to the limit. For reverse futility, 62% of them are in the riskiest 5% of cuts. Trying more quiet moves near the limit left the tree no larger (×0.93 to depth 14, 50 positions), but shows no proven gain in games: +192 =223 −185, +4.1 ± 16.6 at 20,000 positions a move. A minimum margin for reverse futility cost ×1.26, one more ply off late moves from 7 plies on saved nothing (×1.01).
 
+## Questioning everything (2 January 2027)
+
+Every established part of the engine, asked whether it still deserves its place. Version 5 on an Apple M2 spends over 70% of its time in the network: adding changed rows 31%, the output layers 26%, finding which rows changed 15%. That decides what is worth rebuilding.
+
+| Question | Answer so far |
+|---|---|
+| A faster board than bitboards? | Cannot matter much: moves, captures and boards are well under a tenth of the time. The attack inputs need the same bitboards |
+| C or assembly instead of Rust? | C made moves 16 to 20% faster (December), a percent or two of the whole. The hot loops already use the processor's vector instructions directly |
+| Is most of the output layer wasted? | **Yes.** 88% of its inputs are zero, 61% of groups of four, about 72% once neurons are sorted by habit. Skipping them by a list, without branches: 3 to 8% faster, up to 9% with sorting. Merged |
+| Add two byte weights as one 16-bit number, without widening? | Exact, but slower on three of four PC machines (−3%, −3%, −1%, +2%, sorted network). Dropped. Processors like the i7-4770K widen only one register a cycle and might gain; not measured |
+| Sum rows in single bytes? | No. Piece rows would fit, but 95% of the blocks of attack rows use weights above 63 |
+| Is adding rows slow because of memory? | Partly. 16 rows take 276 ns a side from the nearest cache, 410 ns from 10,000 different rows, 662 ns from 100,000 |
+| Does clearing unused room cost 4%, as the profiler says? | No: x1.001 cycles without it |
+| Does memory between moves work? | Yes. Forgetting the move histories costs 62 ± 15 Elo and the table of results 80 ± 15; forgetting the score corrections shows no loss (+3 ± 15). 800 games |
+| Which processor does CCRL mean? | An Intel i7-4770K, one thread for "1CPU" entries: 2 min + 1 s in Blitz, 40 moves in 15 min in 40/15, no pondering. It has AVX2 and nothing newer |
+
 ## What we have learned
 
 1. Judge a network where the search uses it, then by games. Error on game positions misled us repeatedly.

@@ -223,17 +223,6 @@ pub const BIG_MAGIC: &[u8; 8] = b"SDNNUE20";
 const BIG_STACKS: usize = 32;
 /// Neurons a block of its rows is added up in.
 const TILE: usize = 128;
-/// Are two neighbouring weights added as one number of 16 bits? See `add_paired`.
-const PAIRED: bool = cfg!(all(target_arch = "x86_64", target_feature = "avx2", not(plain)));
-
-/// The byte weights as `add_paired` wants them, or from there back: 128 is added to every second.
-fn paired(mut bytes: Vec<u8>) -> Vec<u8> {
-    if PAIRED {
-        bytes.iter_mut().step_by(2).for_each(|b| *b ^= 128);
-    }
-    bytes
-}
-
 /// The last neurons of a first layer that is not a multiple of `TILE` wide.
 const HALF_TILE: usize = TILE / 2;
 
@@ -675,57 +664,6 @@ fn add_tiles<'a, const N: usize>(
     *acc = sums;
 }
 
-/// Adds and takes away one tile of each row, the way that suits the processor.
-#[inline(always)]
-fn add_rows_of<'a, const N: usize>(
-    acc: &mut [i16; N],
-    adds: &[u32],
-    subs: &[u32],
-    tile: impl Fn(u32) -> &'a [i8; N],
-) {
-    if PAIRED {
-        add_paired(acc, adds, subs, tile)
-    } else {
-        add_tiles(acc, adds, subs, tile)
-    }
-}
-
-/// `add_tiles` without making every byte 16 bits wide first, which on Intel and AMD takes as long
-/// as the adding. Two weights are read as one number: low + 256 * high. One sum adds these up and
-/// lets them overflow; the other adds only the high ones. 256 times the second, taken from the
-/// first, leaves the sum of the low ones, exact in 16 bits. The low weights are stored with 128
-/// added, so that they never borrow from the high ones.
-#[inline(always)]
-fn add_paired<'a, const N: usize>(
-    acc: &mut [i16; N],
-    adds: &[u32],
-    subs: &[u32],
-    tile: impl Fn(u32) -> &'a [i8; N],
-) {
-    let (mut whole, mut high) = ([0i16; N], [0i16; N]);
-    for &row in adds {
-        let row = tile(row).as_chunks::<2>().0;
-        for i in 0..N / 2 {
-            let x = i16::from_le_bytes(row[i].map(|b| b as u8));
-            whole[i] = whole[i].wrapping_add(x);
-            high[i] += x >> 8;
-        }
-    }
-    for &row in subs {
-        let row = tile(row).as_chunks::<2>().0;
-        for i in 0..N / 2 {
-            let x = i16::from_le_bytes(row[i].map(|b| b as u8));
-            whole[i] = whole[i].wrapping_sub(x);
-            high[i] -= x >> 8;
-        }
-    }
-    let added = 128 * (adds.len() as i16 - subs.len() as i16);
-    for (i, two) in acc.as_chunks_mut::<2>().0.iter_mut().enumerate() {
-        let low = whole[i].wrapping_sub(high[i] << 8).wrapping_sub(added);
-        *two = [two[0] + low, two[1] + high[i]];
-    }
-}
-
 /// Hidden layer values seen from White and from Black, stored back to back.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Accumulator(pub Aligned);
@@ -785,7 +723,7 @@ impl Network {
             out.extend(((<i8 as Lane>::of(&self.big).len() / self.hidden) as u32).to_le_bytes());
             out.extend([head.l2 as u8, L3 as u8, BIG_STACKS as u8, self.shift]);
             out.extend(self.feature_biases.iter().flat_map(|w| w.to_le_bytes()));
-            out.extend(paired(<i8 as Lane>::of(&self.big).iter().map(|&w| w as u8).collect()));
+            out.extend(<i8 as Lane>::of(&self.big).iter().map(|&w| w as u8));
             out.extend(head.w2.iter().map(|&w| w as u8));
             for part in [&head.b2, &head.w3, &head.b3, &head.w4, &head.b4] {
                 out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
@@ -965,7 +903,7 @@ impl Network {
         };
         let biases = take(sizes[0]).as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b));
         let feature_biases = biases.collect();
-        let big = packed(&paired(take(sizes[1]).to_vec())).into();
+        let big = packed(take(sizes[1])).into();
         let w2 = take(sizes[2]).iter().map(|&b| b as i8).collect();
         let [b2, w3, b3, w4, b4] = shapes.map(|n| -> Vec<f32> {
             take(4 * n).as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
@@ -1249,12 +1187,12 @@ impl Network {
             };
             if adds.pieces.1 + subs.pieces.1 > 0 {
                 let mut steps = [0i16; N];
-                add_rows_of(&mut steps, adds.pieces.all(), subs.pieces.all(), tile);
+                add_tiles(&mut steps, adds.pieces.all(), subs.pieces.all(), tile);
                 for i in 0..N {
                     acc[i] += steps[i] << self.shift;
                 }
             }
-            add_rows_of(&mut acc, adds.rest.all(), subs.rest.all(), tile);
+            add_tiles(&mut acc, adds.rest.all(), subs.rest.all(), tile);
             *to = acc;
         }
     }
@@ -1383,6 +1321,41 @@ impl Network {
             (adds, subs) = (&adds[a..], &subs[s..]);
         }
         acc.copy_from_slice(saved);
+    }
+
+    /// The same v5 network with its neurons in another order: those often above zero in `boards`
+    /// together, so that `listed` finds more groups of four without any. Scores stay the same.
+    pub fn arranged(mut self, boards: &[Board]) -> Result<Self, String> {
+        let (h, half) = (self.hidden, self.hidden / 2);
+        let Some(head) = self.head.take().filter(|_| !self.big.is_empty()) else {
+            return Err("only networks like version 5 can be rearranged".into());
+        };
+        let mut on = vec![0u32; half];
+        for board in boards {
+            for side in self.refresh(board).0.chunks_exact(h) {
+                let (lo, hi) = side.split_at(half);
+                for ((on, &a), &b) in on.iter_mut().zip(lo).zip(hi) {
+                    let (a, b) = ((a as i32).clamp(0, QA), (b as i32).clamp(0, QA));
+                    *on += ((a * b) >> 9 > 0) as u32;
+                }
+            }
+        }
+        let mut order: Vec<usize> = (0..half).collect();
+        order.sort_by_key(|&i| std::cmp::Reverse(on[i]));
+        order.extend_from_within(..);
+        order[half..].iter_mut().for_each(|i| *i += half);
+        self.feature_biases = order.iter().map(|&i| self.feature_biases[i]).collect();
+        let mut row = vec![0i8; h];
+        for weights in i8::of_mut(&mut self.big).chunks_exact_mut(h) {
+            order.iter().zip(&mut row).for_each(|(&i, w)| *w = weights[i]);
+            weights.copy_from_slice(&row);
+        }
+        // The products of the side to move, then the other side's: a half of a side's neurons each.
+        let bank = h * L2;
+        let moved = |at: usize| at / bank * bank + order[at % bank / L2] * L2 + at % L2;
+        let w2: Vec<i8> = (0..head.w2.len()).map(|at| head.w2[moved(at)]).collect();
+        self.head = Some(Box::new(Head { w2q: quads::arrange(&w2), w2, ..*head }));
+        Ok(self)
     }
 
     pub fn refresh(&self, board: &Board) -> Accumulator {
@@ -2000,6 +1973,7 @@ mod listed {
         let list = &list[..n];
         let fours = prods.as_chunks::<4>().0;
         let mut y = [[0i32; L2]; 2];
+        #[allow(clippy::needless_range_loop)]
         #[cfg(target_arch = "aarch64")]
         // SAFETY: NEON is always present, and only networks that `arrange` took (it looks for the
         // dot product) have weights here; the list holds groups below `SMALL_PANEL / 4`.
@@ -2093,7 +2067,7 @@ mod quads {
             .collect()
     }
 
-    /// Every group, zero or not: finding the zeros costs more than multiplying them.
+    /// Every group, zero or not. `listed` skips the zeros, for networks of v5's shape.
     #[cfg(target_arch = "aarch64")]
     #[inline]
     #[allow(clippy::needless_range_loop)]
@@ -2403,7 +2377,7 @@ pub(crate) mod tests {
         net.head = Some(Box::new(Head::new(w2, [b2, w3, b3], none, [w4, b4])));
         Network {
             shift: 3,
-            big: packed(&paired(bytes)).into(),
+            big: packed(&bytes).into(),
             feature_weights: Aligned::default(),
             kings: FLAT,
             ..net
@@ -2420,6 +2394,17 @@ pub(crate) mod tests {
     fn big_rows_follow_every_move() {
         follow_moves(random_big(crate::inputs::ROWS, TILE));
         follow_moves(random_big(crate::inputs::WIDE, HALF_TILE * 3));
+    }
+
+    #[test]
+    fn rearranged_networks_score_alike() {
+        let net = random_big(crate::inputs::ROWS, 1024);
+        let boards: Vec<Board> = (0..40).map(crate::selfplay::book_opening).collect();
+        let other = net.clone().arranged(&boards).unwrap();
+        assert!(net.feature_biases != other.feature_biases);
+        for b in &boards {
+            assert_eq!(net.evaluate(&net.refresh(b), b), other.evaluate(&other.refresh(b), b));
+        }
     }
 
     fn follow_moves(net: Network) {

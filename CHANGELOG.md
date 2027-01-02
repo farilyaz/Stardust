@@ -6,6 +6,8 @@ What changed in the engine, newest first. Elo is from matches at 60 s + 0.6 s ag
 
 ### 2027-01-02
 
+**Version 5 is 3 to 8% faster**, with the same moves. 88% of what its first small layer reads is zero, and the engine now skips most of that. The full engine, v5's benchmark, best of 12 runs on GitHub's build machines: AMD EPYC 7763 +4.1% and +3.0%, Intel Xeon 8573C +5.3%, AMD EPYC 9V45 +8.2%; 3% fewer cycles on an Apple M2. `stardust arrange --net IN --out OUT` also puts neurons that are often active side by side, which changes no score: then +8.1%, +7.8%, +8.9% and +6.6%, and 5% on the M2. The published network is not rearranged yet.
+
 **The new search, second step: +18 Elo** (+5 to +31) against the first step below, 1,000 games at 10,000 positions a move, v5 on both sides, on openings that had no part in choosing it. Longer thinking is not tested yet. Benchmark 163,249, from 166,475.
 
 - Positions far above beta can be cut further from the end.

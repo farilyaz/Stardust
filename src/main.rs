@@ -227,6 +227,31 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             selfplay::pruning_slopes(&data("slopes.txt")?, &book, nudge, hours)
                 .map_err(|e| e.to_string())
         }
+        // stardust arrange --net IN --out OUT: the same v5 network, its neurons in a faster order.
+        "arrange" => {
+            let path = o.text("net", "nets/stardust.nnue");
+            let evaluator = o.evaluator("net")?;
+            let mut s = Searcher::new(16, evaluator);
+            let mut boards = Vec::new();
+            for start in selfplay::load_book(&o.text("book", "books/level.txt"))?.iter().step_by(27)
+            {
+                let (mut board, mut keys) = (*start, Vec::new());
+                for _ in 0..60 {
+                    let limits = Limits { nodes: Some(500), ..Default::default() };
+                    let best = s.search(&board, &keys, limits, |_| {}).best;
+                    if best.is_none() {
+                        break;
+                    }
+                    keys.push(board.hash);
+                    board.make_move(best);
+                    boards.push(board);
+                }
+            }
+            let net = stardust::nnue::Network::load(&path)?.arranged(&boards)?;
+            let out = o.text("out", "arranged.nnue");
+            println!("{out}: ordered by {} positions", boards.len());
+            std::fs::write(&out, net.to_bytes()).map_err(|e| format!("{out}: {e}"))
+        }
         "mix" => {
             let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
             let plan = o.text("plan", "plan.txt");
