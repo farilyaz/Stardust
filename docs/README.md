@@ -5,6 +5,7 @@ Start with the [project notes](NOTES.md): where Stardust stands today, what is r
 | Subject | File |
 |:---|:---|
 | Present state, results and diary | [NOTES.md](NOTES.md) |
+| **What changed since January 2027, explained simply** | [EXPLAINER.md](EXPLAINER.md) |
 | How to set up and check Syzygy endgame tables | [SYZYGY.md](SYZYGY.md) |
 | Version 5's network: design and speed | [NETWORK-5.md](NETWORK-5.md) |
 | Every network and training experiment | [EXPERIMENTS.md](EXPERIMENTS.md) |

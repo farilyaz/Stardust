@@ -37,6 +37,8 @@ Tested on 4,886 positions not in check, where version 3's evaluation can be comp
 
 Quiet checks, trapped pieces and single quiet threats gave nothing either (−0.04% to −0.11% over the score, first test without margins). So the verdicts stay and the rest is left out. Limits: a linear fit; positions where our test versions disagreed about the move; the attack pairs may already carry part of what the verdicts say, which only the training test can show.
 
+A larger test on 3 January 2027, with the finished network and 1.6 million positions, is in [EXPERIMENTS.md](EXPERIMENTS.md#which-inputs-matter-to-version-5-3-january-2027): version 5 uses all its families, attacks on queens and rooks least, and sees neither empty squares nor how long nothing has been captured.
+
 ## Speed so far, and how weights are stored
 
 Same searches (40 of 40 alike), 50,000 positions each, Apple M2, zeros in the new rows, against the same weights without the new inputs (which also have 16 neurons in the first small layer instead of 32):

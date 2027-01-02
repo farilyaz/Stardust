@@ -663,6 +663,16 @@ How should time be used? Measured with a clock that counts positions, so that no
 | More time where the network doubts the position | −7 and −23 |
 | No new depth after 45%, or 80%, of the planned time, instead of 60% | −15 and −18 |
 
+### Which inputs matter to version 5? (3 January 2027)
+
+1,619,542 quiet positions from 23,996 games of the fresh engine against itself, 5,000 positions searched a move, random moves now and then, openings from `books/natural.txt`. Errors are squared differences of expected points, `1 / (1 + e^(-score / 200))`. Tables and reading: [EXPLAINER.md](EXPLAINER.md#7-which-inputs-matter-to-the-network).
+
+- **Hiding one family of inputs** (replaced by its mean for the same small layers; 55,852 positions; the network's error is 0.00207): pieces +2,299% ± 32, material +272% ± 9, all attack pairs +104% ± 6, passed pawns +73% ± 5, pawn pairs +53% ± 3, both verdicts +15% ± 2. Attack pairs by attacker: rooks +42%, pawns +29%, bishops +24%, queens +16%, knights +11%; by target: pawns +72%, knights +15%, bishops +9%, rooks +6%, queens +5%. This shows what version 5 relies on, not what a network trained without the family would lose.
+- **Offering 13 groups of new inputs** to a linear fit of the remaining error (1,149 features, 8 parts by game, always tested on games not fitted): all together explain 1.1% of the error against the search and 2.0% of that against the result. Left out of the whole, most is missed from moves without a capture (0.30% and 1.05%), forks (0.11% against the search) and free squares (0.06% and 0.08%). A linear fit cannot show what combinations would add.
+- **Fading of scores.** By the search the present rule, `score * (200 - quiet moves) / 200`, is the best of its kind. By the results it is too gentle: dividing by 100 instead of 200 leaves less error (0.10310 against 0.10442).
+
+Commands, on branch `fresh`: `stardust own-games`, `stardust weigh --data FILES`, `stardust weigh --data FILES --silence yes --net NET`.
+
 ## What we have learned
 
 1. Judge a network where the search uses it, then by games. Error on game positions misled us repeatedly.
