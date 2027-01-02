@@ -79,103 +79,109 @@ settings! {
     /// Budget below which a position goes to quiescence, in plies.
     floor = 0.5;
     /// Far above beta: margin for each ply, plies off it when improving, share of the doubt, reach.
-    far_ply = 39.2;
-    far_better = 1.0;
-    far_doubt = 0.142;
+    far_ply = 43.15;
+    far_better = 1.5;
+    /// And less margin for each point the score rose since our last turn.
+    far_rise = 0.0;
+    far_doubt = 0.2753;
     far_reach = 17.5;
     /// Far below alpha: the same.
-    low_ply = 141.0;
-    low_doubt = 1.0;
+    low_ply = 131.3;
+    low_doubt = 0.9336;
     low_reach = 3.5;
     /// Passing the turn: plies less, for each ply, and for this much above beta; almost held.
-    null_base = 6.04;
-    null_ply = 0.288;
-    null_step = 120.0;
-    near = 48.0;
+    null_base = 5.719;
+    null_ply = 0.3093;
+    null_step = 135.9;
+    near = 23.0;
     /// A capture this far above beta in a short search is believed.
-    high = 124.0;
+    high = 138.7;
     /// The last move lost this much more than expected; the line is flat below this.
-    hind = 36.0;
-    flat = 90.0;
+    hind = 29.53;
+    flat = 50.12;
     /// Quiet moves too far below alpha, with a bad history, or that lose material.
-    fut_base = 0.0;
-    fut_ply = 35.0;
-    fut_doubt = 1.0;
-    fut_reach = 8.0;
-    hist_ply = 3500.0;
-    hist_reach = 5.0;
-    see_quiet = 18.0;
-    see_loud = 139.0;
+    fut_base = 18.09;
+    fut_ply = 33.74;
+    fut_doubt = 0.8429;
+    fut_reach = 7.467;
+    hist_ply = 3330.0;
+    hist_reach = 4.359;
+    see_quiet = 23.0;
+    see_loud = 129.3;
     /// Captures too far below alpha.
-    cap_base = 40.0;
-    cap_ply = 60.0;
-    cap_gain = 0.6;
-    cap_hist = 0.01;
-    cap_reach = 6.0;
+    cap_base = 40.58;
+    cap_ply = 56.24;
+    cap_gain = 0.6164;
+    cap_hist = 0.008182;
+    cap_reach = 5.606;
     /// How many quiet moves are tried, and the share of it when not improving.
-    most_base = 0.933;
-    most_ply = 1.05;
-    most_worse = 0.5;
+    most_base = 1.308;
+    most_ply = 1.02;
+    most_worse = 0.4291;
     /// Reductions, in plies.
-    red_base = 1.296;
-    red_log = 0.5405;
-    red_hist = 2.271;
-    red_margin = 0.5693;
-    red_doubt = 0.422;
-    red_cut = 2.988;
-    red_wide = 0.783;
-    red_better = 0.174;
-    red_blank = 0.343;
-    red_taken = 0.969;
-    red_loud = 1.8055;
-    red_share = 0.7;
-    red_raised = 0.5;
-    red_close = 0.5;
-    red_line = 1.0;
-    close = 9.0;
+    red_base = 0.9608;
+    red_log = 0.5157;
+    red_hist = 2.55;
+    red_margin = 0.5832;
+    red_doubt = 0.4158;
+    red_cut = 2.64;
+    red_wide = 0.5222;
+    red_better = 0.1178;
+    red_blank = -0.007;
+    red_taken = 0.7177;
+    red_loud = 1.82;
+    red_share = 0.7081;
+    red_raised = 0.85;
+    red_close = 0.5693;
+    red_line = 0.7583;
+    close = 7.878;
     /// A move holds if it is at most this much below the static score.
-    holds = 30.0;
+    holds = 40.27;
     /// The only good move: margin for each ply, and for two plies.
-    single = 1.543;
-    twice = 12.0;
+    single = 1.512;
+    twice = 15.39;
     /// A reduced move that beats the best by much is searched deeper, by little less deep.
-    deeper = 40.0;
-    less = 6.0;
+    deeper = 40.62;
+    less = 6.916;
     /// Order of quiet moves.
-    killer = 6000.0;
-    killer2 = 4200.0;
-    flee = 20000.0;
-    weigh_pawns = 0.5;
-    weigh_one = 1.0;
-    weigh_two = 1.0;
+    killer = 6345.0;
+    killer2 = 4731.0;
+    flee = 25400.0;
+    weigh_pawns = 0.5676;
+    weigh_one = 1.095;
+    weigh_two = 0.9839;
     /// Order of captures: the share of history.
-    loud_hist = 0.0667;
+    loud_hist = 0.0615;
     /// Capture history knows whether the square is protected (1).
     guarded = 0.0;
     /// Learning: for each ply squared, each ply, at most, and more after a surprise.
-    learn = 59.5;
-    learn_flat = 120.0;
-    learn_top = 4800.0;
-    learn_loud = 29.75;
-    surprise = 0.3;
+    learn = 73.41;
+    learn_flat = 165.4;
+    learn_top = 5098.0;
+    learn_loud = 29.39;
+    surprise = 0.5315;
     /// Corrections of the score: by pawns, pieces and the last moves; how fast they are learned.
-    trust_pawns = 2.8;
-    trust_side = 1.4;
-    trust_moves = 1.4;
-    trust_fast = 1.0;
+    trust_pawns = 2.807;
+    trust_side = 1.306;
+    trust_moves = 1.351;
+    /// By which pieces hang, on both sides.
+    trust_hanging = 0.0;
+    trust_fast = 1.212;
     /// First window; captures in quiescence may lose this.
-    window = 9.0;
-    q_see = 21.0;
+    window = 9.466;
+    q_see = 30.32;
     /// A leaf whose doubt is above this, and could matter, gets a ply of search (0: never).
     look = 0.0;
     /// Killers are forgotten once the parent is left (1).
     siblings = 0.0;
     /// History by from and to knows whether the opponent attacks either square (1).
     mapped = 1.0;
+    /// The history after the last move knows it for the square entered (1).
+    mapped_one = 0.0;
     /// Order: a quiet move onto a square that something cheaper attacks loses this much.
     walk = 0.0;
     /// Quiescence: captures that stay this far below alpha are skipped, more for each point of doubt.
-    short = 328.0;
+    short = 325.8;
     short_doubt = 0.0;
     /// Quiescence: a capture that certainly wins enough to clear beta by this, and by the doubt times
     /// the next, is believed without making it (0: never).
@@ -245,10 +251,10 @@ impl Memory {
     fn new() -> Self {
         Memory {
             plain: vec![[0; 4096]; 8],
-            follow: [vec![[0; PLACES]; PLACES + 1], vec![[0; PLACES]; PLACES + 1]],
+            follow: [vec![[0; PLACES]; 2 * (PLACES + 1)], vec![[0; PLACES]; PLACES + 1]],
             pawns: vec![[0; PLACES]; PAWN_SETS],
             captures: vec![[0; 14]; PLACES],
-            wrong: vec![[[0; 2]; SLOTS]; 4],
+            wrong: vec![[[0; 2]; SLOTS]; 5],
         }
     }
 }
@@ -264,6 +270,8 @@ struct Rows<'a> {
     /// What the opponent attacks, where the history is to know.
     attacked: Bitboard,
     after: [&'a [i16; PLACES]; 2],
+    /// The first of them for squares the opponent attacks.
+    entered: &'a [i16; PLACES],
     pawns: &'a [i16; PLACES],
     /// What the last three count, in 256ths.
     weights: [i32; 3],
@@ -273,8 +281,10 @@ impl Rows<'_> {
     #[inline(always)]
     fn of(&self, s: &State, m: Move) -> i32 {
         let place = place(s, m);
+        let hot = self.attacked >> m.to().idx() & 1 != 0;
+        let after = if hot { self.entered } else { self.after[0] };
         self.plain[danger(self.attacked, m)][(m.0 & 4095) as usize] as i32
-            + (self.after[0][place] as i32 * self.weights[0]
+            + (after[place] as i32 * self.weights[0]
                 + self.after[1][place] as i32 * self.weights[1]
                 + self.pawns[place] as i32 * self.weights[2])
                 / 256
@@ -662,7 +672,7 @@ impl Engine {
 
     /// Where this position's errors are kept: by pawns, each side's pieces, and the last two moves.
     #[inline(always)]
-    fn slots(&self, ply: usize) -> [usize; 4] {
+    fn slots(&self, ply: usize) -> [usize; 5] {
         let s = &self.line[ply];
         let small = |key: u64| key as usize & (SLOTS - 1);
         let moves = match ply {
@@ -672,18 +682,24 @@ impl Engine {
                 small(((a * 800 + b) as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40)
             }
         };
-        [small(s.pawn_key), small(s.side_keys[0]), small(s.side_keys[1]), moves]
+        let loose = match self.settings.trust_hanging > 0.0 {
+            true => hanging(s, 0) | hanging(s, 1),
+            false => 0,
+        };
+        let loose = small(loose.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 40);
+        [small(s.pawn_key), small(s.side_keys[0]), small(s.side_keys[1]), moves, loose]
     }
 
     /// The network's score, less for a long quiet spell, and with what the search has found out.
     #[inline(always)]
     fn settled(&self, ply: usize, raw: i32) -> i32 {
         let s = &self.line[ply];
-        let ([p, w, b, m], set) = (self.slots(ply), &self.settings);
+        let ([p, w, b, m, h], set) = (self.slots(ply), &self.settings);
         let (t, us) = (&self.memory.wrong, s.us());
         let sides = t[1][w][us] as i32 + t[2][b][us] as i32;
         let sum = set.trust_pawns * t[0][p][us] as f32
             + set.trust_side * sides as f32
+            + set.trust_hanging * t[4][h][us] as f32
             + set.trust_moves * t[3][m][us] as f32;
         let raw = raw * (200 - s.rule50.min(100) as i32) / 200;
         (raw + (sum / 128.0) as i32).clamp(-MAX_EVAL, MAX_EVAL)
@@ -744,6 +760,16 @@ impl Engine {
         })
     }
 
+    /// How far on in the first follow table the rows for attacked squares begin.
+    #[inline(always)]
+    fn entered(&self) -> usize {
+        if self.settings.mapped_one > 0.0 {
+            PLACES + 1
+        } else {
+            0
+        }
+    }
+
     #[inline(always)]
     fn rows(&self, ply: usize) -> Rows<'_> {
         let s = &self.line[ply];
@@ -752,6 +778,7 @@ impl Engine {
             plain: &self.memory.plain[4 * s.us()..],
             attacked: if self.settings.mapped > 0.0 { s.all_seen(1 - s.us()) } else { 0 },
             after: [&self.memory.follow[0][back(1)], &self.memory.follow[1][back(2)]],
+            entered: &self.memory.follow[0][back(1) + self.entered()],
             pawns: &self.memory.pawns[s.pawn_key as usize & (PAWN_SETS - 1)],
             weights: [self.settings.weigh_one, self.settings.weigh_two, self.settings.weigh_pawns]
                 .map(|w| (w * 256.0) as i32),
@@ -902,7 +929,12 @@ impl Engine {
             let d = plies(depth);
             let set = &self.settings;
             let margin = set.far_ply * (d - set.far_better * improving as i32 as f32)
-                + set.far_doubt * doubt as f32;
+                + set.far_doubt * doubt as f32
+                - if improving {
+                    set.far_rise * (quiet_score - before).clamp(0, 100) as f32
+                } else {
+                    0.0
+                };
             if d < set.far_reach && score as f32 - margin >= beta as f32 && !main_line {
                 return score;
             }
@@ -996,7 +1028,7 @@ impl Engine {
         }
 
         let killers = self.steps[ply].killers;
-        let hanging = if in_check { 0 } else { hanging(&s) };
+        let hanging = if in_check { 0 } else { hanging(&s, s.us()) };
         let walk = self.settings.walk as i32;
         let unsafe_to = if walk > 0 { unsafe_squares(&s) } else { [0; 6] };
         let close = entry.is_some_and(|e| {
@@ -1323,6 +1355,7 @@ impl Engine {
             let back = |n: usize| ply.checked_sub(n).map_or(NOWHERE, |p| self.steps[p].place);
             let backs = [back(1), back(2)];
             let attacked = if self.settings.mapped > 0.0 { s.all_seen(1 - s.us()) } else { 0 };
+            let entered = self.entered();
             let memory = &mut self.memory;
             let pawns = &mut memory.pawns[s.pawn_key as usize & (PAWN_SETS - 1)];
             for (m, delta) in quiets.iter().map(|&m| (m, -size)).chain([(good, size)]) {
@@ -1333,9 +1366,12 @@ impl Engine {
                     size,
                 );
                 drift(&mut pawns[at], delta, size);
-                for (table, back) in memory.follow.iter_mut().zip(backs) {
+                let hot = (attacked >> m.to().idx() & 1) as usize * entered;
+                for (table, (back, extra)) in
+                    memory.follow.iter_mut().zip(backs.into_iter().zip([hot, 0]))
+                {
                     if back != NOWHERE {
-                        drift(&mut table[back][at], delta, size);
+                        drift(&mut table[back + extra][at], delta, size);
                     }
                 }
             }
@@ -1464,10 +1500,10 @@ impl Engine {
     }
 }
 
-/// Our pieces that are attacked by something cheaper, or attacked and not protected.
+/// One side's pieces that are attacked by something cheaper, or attacked and not protected.
 #[inline(always)]
-fn hanging(s: &State) -> Bitboard {
-    let (us, them) = (s.us(), 1 - s.us());
+fn hanging(s: &State, us: usize) -> Bitboard {
+    let them = 1 - us;
     let (k, t) = (&s.kinds, &s.seen[them]);
     let bare = s.all_seen(them) & !s.all_seen(us);
     let cheaper = (k[1] | k[2]) & t[0] | k[3] & (t[0] | t[1]) | k[4] & (t[0] | t[1] | t[2]);

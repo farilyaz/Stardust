@@ -41,7 +41,7 @@ fn verdicts(s: &State) -> [[Bitboard; 2]; 2] {
 
 #[inline(always)]
 fn flip(s: &State, view: usize) -> u8 {
-    56 * view as u8 ^ if s.king(view).file() >= 4 { 7 } else { 0 }
+    (56 * view as u8) ^ if s.king(view).file() >= 4 { 7 } else { 0 }
 }
 
 /// Where the piece rows of `view` begin: by its king's square and the other side's material.
