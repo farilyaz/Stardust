@@ -1,0 +1,36 @@
+# Times the same v5 searches by several builds on whatever processors GitHub gives out.
+name: Speed
+on:
+  push:
+    branches: [core-speed]
+permissions:
+  contents: read
+jobs:
+  time:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      matrix:
+        copy: [1, 2, 3, 4]
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+      - run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+      - name: Build
+        run: |
+          build() { RUSTFLAGS="-C target-cpu=x86-64-v3 $2" cargo build --release --target-dir "t/$1" 2>&1 | tail -1; cp "t/$1/release/stardust" "$1"; }
+          build new "" & build zeros "--cfg plain" & wait
+          git checkout -q origin/main && build main "" && git checkout -q -
+      - name: Network
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download starbreaker-5.0 -p starbreaker-5.nnue -O last.nnue
+          pip install -q numpy && python3 tools/speed/permute.py last.nnue ordered.nnue tools/speed/habits.txt
+      - name: Race
+        run: |
+          lscpu | grep -E "Model name|L2|L3|Flags" | sed 's/Flags.*avx512.*/has AVX-512/; s/Flags.*avx_vnni.*/has AVX-VNNI/' | cut -c1-120
+          for r in $(seq 12); do for x in main@last zeros@last zeros@ordered new@last new@ordered; do
+            echo "$x $(./${x%@*} bench --net ${x#*@}.nnue)"; done; done |
+          awk '{if(!($1 in s))o[++k]=$1; if($4>s[$1])s[$1]=$4; n[$1]=$2} END{for(j=1;j<=k;j++)printf "%-14s %d nodes %9d a second  x%.3f\n",o[j],n[o[j]],s[o[j]],s[o[j]]/s[o[1]]}'
