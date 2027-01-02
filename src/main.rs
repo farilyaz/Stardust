@@ -264,6 +264,10 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             )
         }
         "fresh" => stardust::fresh::uci::run(o.evaluator("net")?),
+        "own-games" => {
+            let book = selfplay::load_book(&o.text("book", "books/natural.txt"))?;
+            stardust::fresh::probe::games(&data("own.txt")?, &book)
+        }
         "nudge" => {
             let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
             let plan = o.text("plan", "tools/lab/steps.txt");

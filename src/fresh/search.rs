@@ -340,7 +340,7 @@ fn place(s: &State, m: Move) -> usize {
     (s.at[m.from().idx()] as usize * 64 + m.to().idx()) % PLACES
 }
 
-fn is_mate(s: i32) -> bool {
+pub(super) fn is_mate(s: i32) -> bool {
     s.abs() >= MATE_BOUND
 }
 fn into_table(s: i32, ply: usize) -> i32 {
@@ -556,6 +556,14 @@ impl Engine {
             logs: std::array::from_fn(|i| (i.max(1) as f32).ln()),
             net,
         }
+    }
+
+    /// The network's own score and doubt, without a search.
+    pub fn opinion(&mut self, s: &State) -> (i32, i32) {
+        self.line[0] = *s;
+        self.work.refresh(&self.net, s, &mut self.sums[0]);
+        self.ready[0] = true;
+        self.ask(0)
     }
 
     pub fn resize(&mut self, megabytes: usize) {

@@ -1,82 +1,42 @@
 [
 {
-"name": "nudge 0",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 300"
+"name": "own games 0",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 500"
 },
 {
-"name": "nudge 1",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 301"
+"name": "own games 1",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 501"
 },
 {
-"name": "nudge 2",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 302"
+"name": "own games 2",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 502"
 },
 {
-"name": "nudge 3",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 303"
+"name": "own games 3",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 503"
 },
 {
-"name": "nudge 4",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 304"
+"name": "own games 4",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 504"
 },
 {
-"name": "nudge 5",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 305"
+"name": "own games 5",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 505"
 },
 {
-"name": "nudge 6",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 306"
+"name": "own games 6",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 506"
 },
 {
-"name": "nudge 7",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 307"
+"name": "own games 7",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 507"
 },
 {
-"name": "nudge 8",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 308"
+"name": "own games 8",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 508"
 },
 {
-"name": "nudge 9",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 309"
-},
-{
-"name": "nudge 10",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 310"
-},
-{
-"name": "nudge 11",
-"args": "nudge --games 2600 --nodes 30000 --threads 4 --seed 311"
-},
-{
-"name": "new centre",
-"args": "duel --games 4000 --nodes 10000 --threads 4 --seed 170 --ours smooth=0 --theirs far_ply=43.15,far_better=1.5,far_doubt=0.2753,low_ply=131.3,low_doubt=0.9336,null_base=5.719,null_ply=0.3093,null_step=135.9,near=23,high=138.7,hind=29.53,flat=50.12,fut_base=18.09,fut_ply=33.74,fut_doubt=0.8429,fut_reach=7.467,hist_ply=3330,hist_reach=4.359,see_quiet=23,see_loud=129.3,cap_base=40.58,cap_ply=56.24,cap_gain=0.6164,cap_hist=0.008182,cap_reach=5.606,most_base=1.308,most_ply=1.02,most_worse=0.4291,red_base=0.9608,red_log=0.5157,red_hist=2.55,red_margin=0.5832,red_doubt=0.4158,red_cut=2.64,red_wide=0.5222,red_better=0.1178,red_blank=-0.007,red_taken=0.7177,red_loud=1.82,red_share=0.7081,red_raised=0.85,red_close=0.5693,red_line=0.7583,close=7.878,holds=40.27,single=1.512,twice=15.39,deeper=40.62,less=6.916,killer=6345,killer2=4731,flee=25400,weigh_pawns=0.5676,weigh_one=1.095,weigh_two=0.9839,loud_hist=0.0615,learn=73.41,learn_flat=165.4,learn_top=5098,learn_loud=29.39,surprise=0.5315,trust_pawns=2.807,trust_side=1.306,trust_moves=1.351,trust_fast=1.212,window=9.466,short=325.8,q_see=30.32"
-},
-{
-"name": "new centre, 40000",
-"args": "duel --games 1600 --nodes 40000 --threads 4 --seed 171 --ours smooth=0 --theirs far_ply=43.15,far_better=1.5,far_doubt=0.2753,low_ply=131.3,low_doubt=0.9336,null_base=5.719,null_ply=0.3093,null_step=135.9,near=23,high=138.7,hind=29.53,flat=50.12,fut_base=18.09,fut_ply=33.74,fut_doubt=0.8429,fut_reach=7.467,hist_ply=3330,hist_reach=4.359,see_quiet=23,see_loud=129.3,cap_base=40.58,cap_ply=56.24,cap_gain=0.6164,cap_hist=0.008182,cap_reach=5.606,most_base=1.308,most_ply=1.02,most_worse=0.4291,red_base=0.9608,red_log=0.5157,red_hist=2.55,red_margin=0.5832,red_doubt=0.4158,red_cut=2.64,red_wide=0.5222,red_better=0.1178,red_blank=-0.007,red_taken=0.7177,red_loud=1.82,red_share=0.7081,red_raised=0.85,red_close=0.5693,red_line=0.7583,close=7.878,holds=40.27,single=1.512,twice=15.39,deeper=40.62,less=6.916,killer=6345,killer2=4731,flee=25400,weigh_pawns=0.5676,weigh_one=1.095,weigh_two=0.9839,loud_hist=0.0615,learn=73.41,learn_flat=165.4,learn_top=5098,learn_loud=29.39,surprise=0.5315,trust_pawns=2.807,trust_side=1.306,trust_moves=1.351,trust_fast=1.212,window=9.466,short=325.8,q_see=30.32"
-},
-{
-"name": "first, 40000 nodes 0",
-"args": "duel --games 1600 --nodes 40000 --threads 4 --seed 180"
-},
-{
-"name": "first, 40000 nodes 1",
-"args": "duel --games 1600 --nodes 40000 --threads 4 --seed 181"
-},
-{
-"name": "first, 250 ms 0",
-"args": "duel --games 360 --limit 250ms --threads 2 --seed 190"
-},
-{
-"name": "first, 250 ms 1",
-"args": "duel --games 360 --limit 250ms --threads 2 --seed 191"
-},
-{
-"name": "first, 250 ms 2",
-"args": "duel --games 360 --limit 250ms --threads 2 --seed 192"
-},
-{
-"name": "first, 250 ms 3",
-"args": "duel --games 360 --limit 250ms --threads 2 --seed 193"
+"name": "own games 9",
+"args": "own-games --games 2400 --nodes 5000 --threads 4 --seed 509"
 }
 ]
