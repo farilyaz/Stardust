@@ -82,6 +82,8 @@ const QP: f32 = 127.0;
 const NOVA_MAX: usize = 2048;
 /// Products of one panel, at most.
 const PANEL_MAX: usize = 4096;
+/// Products of a v5 network, which `listed` is made for.
+const SMALL_PANEL: usize = 1024;
 /// One bucket: the same as a network without king buckets.
 pub const FLAT: [u8; 32] = [0; 32];
 pub const BUCKETS: usize = 8;
@@ -221,6 +223,17 @@ pub const BIG_MAGIC: &[u8; 8] = b"SDNNUE20";
 const BIG_STACKS: usize = 32;
 /// Neurons a block of its rows is added up in.
 const TILE: usize = 128;
+/// Are two neighbouring weights added as one number of 16 bits? See `add_paired`.
+const PAIRED: bool = cfg!(all(target_arch = "x86_64", target_feature = "avx2", not(plain)));
+
+/// The byte weights as `add_paired` wants them, or from there back: 128 is added to every second.
+fn paired(mut bytes: Vec<u8>) -> Vec<u8> {
+    if PAIRED {
+        bytes.iter_mut().step_by(2).for_each(|b| *b ^= 128);
+    }
+    bytes
+}
+
 /// The last neurons of a first layer that is not a multiple of `TILE` wide.
 const HALF_TILE: usize = TILE / 2;
 
@@ -662,6 +675,57 @@ fn add_tiles<'a, const N: usize>(
     *acc = sums;
 }
 
+/// Adds and takes away one tile of each row, the way that suits the processor.
+#[inline(always)]
+fn add_rows_of<'a, const N: usize>(
+    acc: &mut [i16; N],
+    adds: &[u32],
+    subs: &[u32],
+    tile: impl Fn(u32) -> &'a [i8; N],
+) {
+    if PAIRED {
+        add_paired(acc, adds, subs, tile)
+    } else {
+        add_tiles(acc, adds, subs, tile)
+    }
+}
+
+/// `add_tiles` without making every byte 16 bits wide first, which on Intel and AMD takes as long
+/// as the adding. Two weights are read as one number: low + 256 * high. One sum adds these up and
+/// lets them overflow; the other adds only the high ones. 256 times the second, taken from the
+/// first, leaves the sum of the low ones, exact in 16 bits. The low weights are stored with 128
+/// added, so that they never borrow from the high ones.
+#[inline(always)]
+fn add_paired<'a, const N: usize>(
+    acc: &mut [i16; N],
+    adds: &[u32],
+    subs: &[u32],
+    tile: impl Fn(u32) -> &'a [i8; N],
+) {
+    let (mut whole, mut high) = ([0i16; N], [0i16; N]);
+    for &row in adds {
+        let row = tile(row).as_chunks::<2>().0;
+        for i in 0..N / 2 {
+            let x = i16::from_le_bytes(row[i].map(|b| b as u8));
+            whole[i] = whole[i].wrapping_add(x);
+            high[i] += x >> 8;
+        }
+    }
+    for &row in subs {
+        let row = tile(row).as_chunks::<2>().0;
+        for i in 0..N / 2 {
+            let x = i16::from_le_bytes(row[i].map(|b| b as u8));
+            whole[i] = whole[i].wrapping_sub(x);
+            high[i] -= x >> 8;
+        }
+    }
+    let added = 128 * (adds.len() as i16 - subs.len() as i16);
+    for (i, two) in acc.as_chunks_mut::<2>().0.iter_mut().enumerate() {
+        let low = whole[i].wrapping_sub(high[i] << 8).wrapping_sub(added);
+        *two = [two[0] + low, two[1] + high[i]];
+    }
+}
+
 /// Hidden layer values seen from White and from Black, stored back to back.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub struct Accumulator(pub Aligned);
@@ -721,7 +785,7 @@ impl Network {
             out.extend(((<i8 as Lane>::of(&self.big).len() / self.hidden) as u32).to_le_bytes());
             out.extend([head.l2 as u8, L3 as u8, BIG_STACKS as u8, self.shift]);
             out.extend(self.feature_biases.iter().flat_map(|w| w.to_le_bytes()));
-            out.extend(<i8 as Lane>::of(&self.big).iter().map(|&w| w as u8));
+            out.extend(paired(<i8 as Lane>::of(&self.big).iter().map(|&w| w as u8).collect()));
             out.extend(head.w2.iter().map(|&w| w as u8));
             for part in [&head.b2, &head.w3, &head.b3, &head.w4, &head.b4] {
                 out.extend(part.iter().flat_map(|w| w.to_le_bytes()));
@@ -901,7 +965,7 @@ impl Network {
         };
         let biases = take(sizes[0]).as_chunks::<2>().0.iter().map(|b| i16::from_le_bytes(*b));
         let feature_biases = biases.collect();
-        let big = packed(take(sizes[1])).into();
+        let big = packed(&paired(take(sizes[1]).to_vec())).into();
         let w2 = take(sizes[2]).iter().map(|&b| b as i8).collect();
         let [b2, w3, b3, w4, b4] = shapes.map(|n| -> Vec<f32> {
             take(4 * n).as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
@@ -1185,12 +1249,12 @@ impl Network {
             };
             if adds.pieces.1 + subs.pieces.1 > 0 {
                 let mut steps = [0i16; N];
-                add_tiles(&mut steps, adds.pieces.all(), subs.pieces.all(), tile);
+                add_rows_of(&mut steps, adds.pieces.all(), subs.pieces.all(), tile);
                 for i in 0..N {
                     acc[i] += steps[i] << self.shift;
                 }
             }
-            add_tiles(&mut acc, adds.rest.all(), subs.rest.all(), tile);
+            add_rows_of(&mut acc, adds.rest.all(), subs.rest.all(), tile);
             *to = acc;
         }
     }
@@ -1575,9 +1639,16 @@ impl Network {
                     _ => multiply(view, view, 0, out),
                 }
             }
+            // The usual v5 shape: both sets of 16 neurons together, without the zeros.
+            let together = (p == SMALL_PANEL && banks == 2 && !head.w2q.is_empty()).then(|| {
+                let at = b * p * l2 + panel * banks * size;
+                let (first, second) = head.w2q[at..][..2 * size].split_at(size);
+                listed::sums(prods.first_chunk().unwrap(), [first, second])
+            });
             for bank in panel * banks..(panel + 1) * banks {
                 let at = b * p * l2 + bank * size;
                 let y = match head.w2q.get(at..at + size) {
+                    Some(_) if together.is_some() => together.unwrap()[bank % banks],
                     Some(w2q) => quads::sums(&prods[..p], w2q),
                     None => sparse_l2(&prods[..p], &head.w2[at..][..size]),
                 };
@@ -1858,6 +1929,146 @@ fn sparse_l2(prods: &[u8], w2: &[i8]) -> [i32; L2] {
         }
     }
     y
+}
+
+/// Two sets of 16 neurons at once, from the groups of four products that are not all zero. About
+/// 70% are, but a test for each costs more in wrong guesses than it saves, so the others are first
+/// written down in a list, without a branch. Weights lie as `quads::arrange` leaves them.
+mod listed {
+    use super::{L2, SMALL_PANEL};
+
+    /// For every pattern of eight bits, the places of those set.
+    static PLACES: [[u16; 8]; 256] = {
+        let mut table = [[0; 8]; 256];
+        let mut i = 0;
+        while i < 256 * 8 {
+            let (pattern, bit) = (i / 8, i % 8);
+            if pattern >> bit & 1 != 0 {
+                table[pattern][(pattern & ((1 << bit) - 1)).count_ones() as usize] = bit as u16;
+            }
+            i += 1;
+        }
+        table
+    };
+
+    /// Writes the numbers of the groups with a product above zero into `list`; returns how many.
+    #[inline(always)]
+    fn groups(prods: &[u8; SMALL_PANEL], list: &mut [u16; SMALL_PANEL / 4 + 8]) -> usize {
+        let mut n = 0;
+        for (i, part) in prods.as_chunks::<32>().0.iter().enumerate() {
+            #[cfg(target_arch = "aarch64")]
+            // SAFETY: NEON is always present on aarch64, and a part is 32 bytes.
+            let pattern = unsafe {
+                use std::arch::aarch64::*;
+                let bits = vld1q_u16([1, 2, 4, 8, 16, 32, 64, 128].as_ptr());
+                let some = |at| {
+                    let x = vreinterpretq_u32_u8(vld1q_u8(part.as_ptr().add(at)));
+                    vmovn_u32(vtstq_u32(x, x))
+                };
+                vaddvq_u16(vandq_u16(vcombine_u16(some(0), some(16)), bits)) as usize
+            };
+            #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+            // SAFETY: the build has AVX2, and a part is 32 bytes. Products are at most 127, so a
+            // group is above zero as one number.
+            let pattern = unsafe {
+                use std::arch::x86_64::*;
+                let x = _mm256_loadu_si256(part.as_ptr().cast());
+                let some = _mm256_cmpgt_epi32(x, _mm256_setzero_si256());
+                _mm256_movemask_ps(_mm256_castsi256_ps(some)) as usize
+            };
+            #[cfg(not(any(
+                target_arch = "aarch64",
+                all(target_arch = "x86_64", target_feature = "avx2")
+            )))]
+            let pattern = {
+                let some = |k: usize| part[4 * k..][..4].iter().any(|&x| x != 0);
+                (0..8).fold(0, |bits, k| bits | (some(k) as usize) << k)
+            };
+            let to: &mut [u16; 8] = (&mut list[n..n + 8]).try_into().unwrap();
+            for (to, place) in to.iter_mut().zip(PLACES[pattern]) {
+                *to = 8 * i as u16 + place;
+            }
+            n += pattern.count_ones() as usize;
+        }
+        n
+    }
+
+    pub fn sums(prods: &[u8; SMALL_PANEL], w: [&[i8]; 2]) -> [[i32; L2]; 2] {
+        let w: [&[[i8; 4 * L2]]; 2] = w.map(|w| &w.as_chunks().0[..SMALL_PANEL / 4]);
+        let mut list = [0; SMALL_PANEL / 4 + 8];
+        let n = groups(prods, &mut list);
+        let list = &list[..n];
+        let fours = prods.as_chunks::<4>().0;
+        let mut y = [[0i32; L2]; 2];
+        #[cfg(target_arch = "aarch64")]
+        // SAFETY: NEON is always present, and only networks that `arrange` took (it looks for the
+        // dot product) have weights here; the list holds groups below `SMALL_PANEL / 4`.
+        unsafe {
+            use std::arch::aarch64::*;
+            let mut acc = [[[vdupq_n_s32(0); 4]; 2]; 2];
+            let mut add = |turn: usize, g: u16| {
+                let g = g as usize;
+                let x = vdupq_n_s32(i32::from_le_bytes(*fours.get_unchecked(g)));
+                for bank in 0..2 {
+                    let w = w[bank].get_unchecked(g).as_ptr();
+                    for k in 0..4 {
+                        std::arch::asm!(".arch_extension dotprod", "sdot {0:v}.4s, {1:v}.16b, {2:v}.16b",
+                            inout(vreg) acc[turn][bank][k], in(vreg) vld1q_s8(w.add(16 * k)), in(vreg) x,
+                            options(pure, nomem, nostack));
+                    }
+                }
+            };
+            // Two sets of sums, so that no group waits for the one before.
+            let (pairs, last) = list.as_chunks::<2>();
+            for &[a, b] in pairs {
+                add(0, a);
+                add(1, b);
+            }
+            last.iter().for_each(|&g| add(0, g));
+            for bank in 0..2 {
+                for k in 0..4 {
+                    let sum = vaddq_s32(acc[0][bank][k], acc[1][bank][k]);
+                    vst1q_s32(y[bank].as_mut_ptr().add(4 * k), sum);
+                }
+            }
+        }
+        #[cfg(all(target_arch = "x86_64", target_feature = "avx2"))]
+        // SAFETY: the build has AVX2; the list holds groups below `SMALL_PANEL / 4`.
+        unsafe {
+            use std::arch::x86_64::*;
+            let ones = _mm256_set1_epi16(1);
+            let mut acc = [[_mm256_setzero_si256(); 2]; 2];
+            for &g in list {
+                let g = g as usize;
+                let x = _mm256_set1_epi32(i32::from_le_bytes(*fours.get_unchecked(g)));
+                for (acc, w) in acc.iter_mut().zip(w) {
+                    let w = w.get_unchecked(g).as_ptr();
+                    for (k, acc) in acc.iter_mut().enumerate() {
+                        let pairs =
+                            _mm256_maddubs_epi16(x, _mm256_loadu_si256(w.add(32 * k).cast()));
+                        *acc = _mm256_add_epi32(*acc, _mm256_madd_epi16(pairs, ones));
+                    }
+                }
+            }
+            for (y, acc) in y.iter_mut().zip(acc) {
+                for (k, acc) in acc.into_iter().enumerate() {
+                    _mm256_storeu_si256(y.as_mut_ptr().add(8 * k).cast(), acc);
+                }
+            }
+        }
+        #[cfg(not(any(
+            target_arch = "aarch64",
+            all(target_arch = "x86_64", target_feature = "avx2")
+        )))]
+        for &g in list {
+            for (y, w) in y.iter_mut().zip(w) {
+                for (i, &w) in w[g as usize].iter().enumerate() {
+                    y[i / 4] += w as i32 * fours[g as usize][i % 4] as i32;
+                }
+            }
+        }
+        y
+    }
 }
 
 /// `sparse_l2` with four inputs at a time: one instruction multiplies four products by their
@@ -2179,7 +2390,7 @@ pub(crate) mod tests {
     }
 
     /// Its small layers are those of a random Nova network, given twice.
-    fn random_big(rows: usize, h: usize) -> Network {
+    pub(crate) fn random_big(rows: usize, h: usize) -> Network {
         let mut rng = Rng(31);
         let bytes: Vec<u8> = (0..rows * h).map(|_| (rng.below(41) as i8 - 20) as u8).collect();
         let mut net = random_clash(0, Clash::None, h);
@@ -2192,7 +2403,7 @@ pub(crate) mod tests {
         net.head = Some(Box::new(Head::new(w2, [b2, w3, b3], none, [w4, b4])));
         Network {
             shift: 3,
-            big: packed(&bytes).into(),
+            big: packed(&paired(bytes)).into(),
             feature_weights: Aligned::default(),
             kings: FLAT,
             ..net
@@ -2548,6 +2759,9 @@ pub(crate) mod tests {
             let w2q = quads::arrange(&w2);
             if !w2q.is_empty() {
                 assert_eq!(quads::sums(&prods, &w2q), sparse_l2(&prods, &w2));
+                let back: Vec<i8> = w2q.iter().rev().copied().collect();
+                let both = listed::sums(prods.first_chunk().unwrap(), [&w2q, &back]);
+                assert_eq!(both, [&w2q, &back].map(|w| quads::sums(&prods, w)));
             }
         }
     }
@@ -2662,6 +2876,41 @@ pub(crate) mod tests {
 #[cfg(test)]
 mod speed {
     use super::*;
+
+    /// cargo test --release join_speed -- --ignored --nocapture
+    #[test]
+    #[ignore]
+    fn join_speed() {
+        let net = super::tests::random_big(crate::inputs::ROWS, 1024);
+        let mut rng = Rng(5);
+        let mut acc = vec![0i16; net.hidden];
+        // Rows come from this many different ones: all in the nearest cache, or ever further off.
+        for spread in [16, 200, 2_000, 10_000, 100_000] {
+            let pool: Vec<u32> =
+                (0..spread).map(|_| rng.below(crate::inputs::ROWS) as u32).collect();
+            let turns = 40_000;
+            let lists: Vec<[Rows; 2]> = (0..1_000)
+                .map(|_| {
+                    std::array::from_fn(|_| {
+                        let mut rows = Rows::default();
+                        (0..8).for_each(|_| rows.push(pool[rng.below(spread)]));
+                        rows
+                    })
+                })
+                .collect();
+            let mut best = f64::MAX;
+            for _ in 0..5 {
+                let t = std::time::Instant::now();
+                for i in 0..turns {
+                    let [adds, subs] = &lists[i * 7 % 1_000];
+                    let from = acc.clone();
+                    net.join(&from, &mut acc, adds, subs);
+                }
+                best = best.min(t.elapsed().as_nanos() as f64 / turns as f64);
+            }
+            println!("16 rows of {spread:6} different: {best:5.0} ns a side ({})", acc[0]);
+        }
+    }
 
     /// NOVA=path cargo test --release nova_speed -- --ignored --nocapture (any network file)
     #[test]
