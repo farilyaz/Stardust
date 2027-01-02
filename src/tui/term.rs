@@ -54,6 +54,8 @@ pub enum Style {
     Plain,
     Bold,
     Dim,
+    /// The two colours change places; this way the terminal's own can be the character.
+    Swap,
 }
 
 /// Without a colour, the terminal's own shows.
@@ -279,10 +281,10 @@ impl Term {
     pub fn board(&mut self, c: &Canvas, x: usize, y: usize, w: usize, h: usize) {
         let (n, wide) = (c.n, 8 * c.n);
         if self.pictures == Pictures::None {
-            // Each character covers two dots by four.
+            // Each character covers four dots by eight.
             for cy in 0..8 * h {
                 for cx in 0..8 * w {
-                    let at = |i: usize| c.px[(4 * cy + i / 2) * wide + 2 * cx + i % 2];
+                    let at = |i: usize| c.px[(8 * cy + i / 4) * wide + 4 * cx + i % 4];
                     self.grid[(y + cy) * self.cols + x + cx] = block(std::array::from_fn(at));
                 }
             }
@@ -299,7 +301,7 @@ impl Term {
                 continue;
             }
             // Large dots stay sharp however the terminal scales the picture.
-            const K: usize = 8;
+            const K: usize = 6;
             let big: Vec<Rgb> =
                 (0..n * n * K * K).map(|i| tile[i / (n * K) / K * n + i % (n * K) / K]).collect();
             self.tiles[t] = tile;
@@ -376,6 +378,7 @@ impl Term {
                         Style::Plain => "\x1b[0m",
                         Style::Bold => "\x1b[0;1m",
                         Style::Dim => "\x1b[0;2m",
+                        Style::Swap => "\x1b[0;7m",
                     };
                     pen = Some(Cell { style: c.style, ..EMPTY });
                 }
@@ -411,52 +414,65 @@ impl Term {
     }
 }
 
-/// Block characters, and which of two by four dots they fill: the top left dot is the lowest bit.
-const BLOCKS: [(char, u8); 16] = [
-    ('▀', 0x0f),
-    ('▄', 0xf0),
-    ('▌', 0x55),
-    ('▐', 0xaa),
-    ('▂', 0xc0),
-    ('▆', 0xfc),
-    ('▘', 0x05),
-    ('▝', 0x0a),
-    ('▖', 0x50),
-    ('▗', 0xa0),
-    ('▚', 0xa5),
-    ('▞', 0x5a),
-    ('▛', 0x5f),
-    ('▜', 0xaf),
-    ('▙', 0xf5),
-    ('▟', 0xfa),
+/// Characters that split their place in two, the one that is its opposite if there is one, and
+/// which of four by eight dots they fill: the top left dot is the lowest bit.
+pub const SPLITS: [(char, u32, Option<char>); 15] = [
+    ('▀', 0x0000_ffff, Some('▄')),
+    ('▌', 0x3333_3333, Some('▐')),
+    ('▘', 0x0000_3333, Some('▟')),
+    ('▝', 0x0000_cccc, Some('▙')),
+    ('▖', 0x3333_0000, Some('▜')),
+    ('▗', 0xcccc_0000, Some('▛')),
+    ('▚', 0xcccc_3333, Some('▞')),
+    ('▎', 0x1111_1111, None),
+    ('▊', 0x7777_7777, None),
+    ('▁', 0xf000_0000, None),
+    ('▂', 0xff00_0000, None),
+    ('▃', 0xfff0_0000, None),
+    ('▅', 0xffff_f000, None),
+    ('▆', 0xffff_ff00, None),
+    ('▇', 0xffff_fff0, None),
 ];
 
 /// The character and its two colours that come nearest to these dots.
-fn block(dots: [Rgb; 8]) -> Cell {
+fn block(dots: [Rgb; 32]) -> Cell {
     let apart = |a: Rgb, b: Rgb| match (a, b) {
         _ if a == b => 0,
         (CLEAR, _) | (_, CLEAR) => 600,
         _ => (0..3).map(|i| a[i].abs_diff(b[i]) as u32).sum(),
     };
-    // Of the dots in `mask`, the colour that is nearest to all of them, and how far off it is.
-    let pick = |mask: u8| {
-        let those = || (0..8).filter(move |i| mask >> i & 1 == 1).map(|i| dots[i]);
-        let off = |c: Rgb| those().map(|d| apart(c, d)).sum::<u32>();
-        those().map(|c| (off(c), c)).min_by_key(|p| p.0).unwrap()
-    };
     let some = |c: Rgb| Some(c).filter(|&c| c != CLEAR);
-    let (mut best, plain) = pick(0xff);
+    // The colours here, and which dots have them.
+    let mut colors: Vec<(Rgb, u32)> = Vec::new();
+    for (i, &d) in dots.iter().enumerate() {
+        match colors.iter_mut().find(|c| c.0 == d) {
+            Some(c) => c.1 |= 1 << i,
+            None => colors.push((d, 1 << i)),
+        }
+    }
+    // Of the dots in `mask`, the colour that is nearest to all of them, and how far off it is.
+    let pick = |mask: u32| {
+        let here = || colors.iter().filter(move |c| c.1 & mask != 0);
+        let off =
+            |c: Rgb| -> u32 { here().map(|d| apart(c, d.0) * (d.1 & mask).count_ones()).sum() };
+        here().map(|c| (off(c.0), c.0)).min_by_key(|p| p.0).unwrap()
+    };
+    let (mut best, plain) = pick(!0);
     let mut cell = Cell { bg: some(plain), ..EMPTY };
-    for (ch, mask) in BLOCKS {
+    for (ch, mask, opposite) in SPLITS {
         if best == 0 {
             break;
         }
         let ((a, fg), (b, bg)) = (pick(mask), pick(!mask));
-        // Only the ground can be left to the terminal; another character has it the other way.
-        if fg != CLEAR && a + b < best {
-            best = a + b;
-            cell = Cell { ch, fg: Some(fg), bg: some(bg), style: Style::Plain };
+        if a + b >= best || fg == bg {
+            continue;
         }
+        best = a + b;
+        cell = match opposite {
+            _ if fg != CLEAR => Cell { ch, fg: Some(fg), bg: some(bg), style: Style::Plain },
+            Some(ch) => Cell { ch, fg: Some(bg), bg: None, style: Style::Plain },
+            None => Cell { ch, fg: Some(bg), bg: None, style: Style::Swap },
+        };
     }
     cell
 }
@@ -542,6 +558,21 @@ fn sequence(body: &str, end: u8) -> Option<Key> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocks() {
+        const RED: Rgb = [200, 0, 0];
+        let rows =
+            |n: usize, a: Rgb, b: Rgb| block(std::array::from_fn(|i| [b, a][(i / 4 < n) as usize]));
+        assert!(rows(8, CLEAR, RED) == EMPTY);
+        let half = rows(4, CLEAR, RED);
+        assert!((half.ch, half.fg, half.bg) == ('▄', Some(RED), None));
+        // A piece over the terminal's own ground, which only the background can be.
+        let most = rows(6, RED, CLEAR);
+        assert!((most.ch, most.fg, most.bg) == ('▂', Some(RED), None) && most.style == Style::Swap);
+        let split = rows(5, [0; 3], RED);
+        assert!((split.ch, split.fg, split.bg) == ('▃', Some(RED), Some([0; 3])));
+    }
 
     #[test]
     fn keys() {

@@ -9,6 +9,8 @@ mod canvas;
 mod png;
 pub mod record;
 #[cfg(unix)]
+mod shapes;
+#[cfg(unix)]
 mod sound;
 #[cfg(unix)]
 mod term;

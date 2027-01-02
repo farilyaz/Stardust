@@ -34,20 +34,26 @@ impl Theme {
         self.squares[1] == CLEAR
     }
 
-    /// One colour for a side's small pieces: of its line and its light, what stands out more
-    /// from both kinds of squares.
-    pub fn ink(&self, side: Color) -> Rgb {
-        if self.open() {
-            return self.sides[side.idx()][if side == Color::White { 3 } else { 2 }];
+    /// A side's colours where its pieces have no border: body, shade, and the line it stands on.
+    pub fn soft(&self, side: Color) -> [Rgb; 3] {
+        let [line, shade, body, bright] = self.sides[side.idx()];
+        if side == Color::White {
+            return [bright, mix(bright, shade, 0.4), mix(bright, shade, 0.8)];
         }
-        let light = |c: Rgb| c.iter().map(|&v| v as i32).sum::<i32>();
-        let squares = [self.squares, self.low].concat();
-        let far = |c: Rgb| squares.iter().map(|&s| (light(s) - light(c)).abs()).min();
-        let [line, .., bright] = self.sides[side.idx()];
-        if side == Color::White || far(bright) > far(line) {
-            bright
-        } else {
-            line
+        // Dark, but not as dark as a terminal.
+        let body = if self.open() { body } else { mix(shade, body, 0.25) };
+        [body, mix(body, line, 0.25), mix(body, line, 0.5)]
+    }
+
+    /// A square that pieces without a border stand out from.
+    pub fn softer(&self, c: Rgb, dark: bool) -> Rgb {
+        const MOST: f32 = 190.0;
+        let light = c.iter().map(|&v| v as f32).sum::<f32>() / 3.0;
+        match c {
+            CLEAR => c,
+            _ if dark => mix(c, [0; 3], 0.14),
+            _ if light > MOST => c.map(|v| (v as f32 * MOST / light) as u8),
+            _ => c,
         }
     }
 }
@@ -69,7 +75,7 @@ pub const THEMES: [Theme; 6] = [
         low: [rgb(0xffffff), CLEAR],
         sides: [
             four([0x000000, 0xc4c4c4, 0xf0f0f0, 0xffffff]),
-            four([0x000000, 0x484848, 0x6e6e6e, 0xaaaaaa]),
+            four([0x000000, 0x484848, 0x747474, 0xaaaaaa]),
         ],
         hot: rgb(0xffc400),
         ground: Ground::Flat,
