@@ -35,6 +35,8 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
       - run: ./wasm/build.sh
+      - name: Website logic tests
+        run: node --test tests/review.test.js
 
   # Quick checks that the engine itself still works, on every push and pull request.
   engine:
