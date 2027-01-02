@@ -636,6 +636,33 @@ Every established part of the engine, asked whether it still deserves its place.
 | Does memory between moves work? | Yes. Forgetting the move histories costs 62 ± 15 Elo and the table of results 80 ± 15; forgetting the score corrections shows no loss (+3 ± 15). 800 games |
 | Which processor does CCRL mean? | An Intel i7-4770K, one thread for "1CPU" entries: 2 min + 1 s in Blitz, 40 moves in 15 min in 40/15, no pondering. It has AVX2 and nothing newer |
 
+### A second engine, from scratch
+
+Everything except the network was written again, on the branch [`fresh`](https://github.com/farilyaz/Stardust/tree/fresh/src/fresh): a board built around one map of all attacks, a table that keeps the network's answer beside the search result, a new search with every number a setting, clock and UCI. The moves, exchanges and network inputs are tested against the first engine on random games. Matches run on GitHub's free PCs, balanced openings, both colours.
+
+| Question | Games | Answer |
+|---|---:|---|
+| Is the rewrite as good on its first day? | 1,400 by the clock | Level: −0.5 ± 9 |
+| Do the old numbers fit this network? 68 settings nudged at once | 18,000 | **No.** Squared effects add up to 208, chance gives 68 ± 12. The new centre: **+16.8 (+10.5 to +23.1)** in 4,000 other games |
+| And now, against the first engine? | 2,000 by the clock, 60 ms a move | **+17 (+10 to +25)**. At equal positions level: −1 ± 5 at 10,000 a move, −6 ± 9 at 40,000 |
+| Move history that knows whether a move leaves or enters an attacked square | 1,600 | **+16.5 (+6 to +27)**, kept |
+| Depth in fractions of a ply instead of whole plies | 1,600 | −9 ± 10 |
+| Capture history that knows whether the piece is protected | 3,000 | −10 ± 8 |
+| Believe a clearly winning capture without making it | 6,000 | −11 and −15 |
+| Steer quiet moves away from squares that cheaper pieces attack | 3,000 | −15 ± 7 |
+| Look one ply deeper at leaves the network doubts | 9,000 | −70 and worse: it can chain without end |
+| Margin above beta that follows how much the score rose | 8,000 | −7 and −13 |
+| Score corrections kept by which pieces hang | 8,000 | +3 and −5, nothing |
+
+How should time be used? Measured with a clock that counts positions, so that no machine can disturb it, 3,000 games each:
+
+| Rule | Elo |
+|---|---:|
+| More time when the best move changes or the score falls, less when neither does | **worth 34 ± 7** |
+| Also less time when one move takes most of the search | −6, +7, +2 for three strengths: nothing |
+| More time where the network doubts the position | −7 and −23 |
+| No new depth after 45%, or 80%, of the planned time, instead of 60% | −15 and −18 |
+
 ## What we have learned
 
 1. Judge a network where the search uses it, then by games. Error on game positions misled us repeatedly.
