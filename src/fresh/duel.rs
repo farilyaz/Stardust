@@ -254,10 +254,13 @@ pub fn bench(
         _ => Player::First(Box::new(Searcher::new(16, evaluator.clone()))),
     };
     let start = std::time::Instant::now();
+    // Changes when any move or score does.
+    let mut sum = 0u64;
     for board in positions {
-        p.think(board, &[], Limit { nodes: Some(nodes), ..Default::default() });
+        let r = p.think(board, &[], Limit { nodes: Some(nodes), ..Default::default() });
+        sum = (sum * 31 + r.0 .0 as u64 * 7 + r.1 as u64 % 65_536) % 1_000_003;
     }
     let all = nodes * positions.len() as u64;
-    println!("{all} nodes {} nps", (all as f64 / start.elapsed().as_secs_f64()) as u64);
+    println!("{all} nodes {} nps, sum {sum}", (all as f64 / start.elapsed().as_secs_f64()) as u64);
     Ok(())
 }
