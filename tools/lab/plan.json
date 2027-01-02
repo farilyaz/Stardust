@@ -1,0 +1,14 @@
+[
+{"name":"nodes, against the first engine, a","args":"--games 1600 --nodes 10000 --threads 4 --seed 1"},
+{"name":"nodes, against the first engine, b","args":"--games 1600 --nodes 10000 --threads 4 --seed 2"},
+{"name":"time, against the first engine, a","args":"--games 700 --ms 60 --threads 2 --seed 3"},
+{"name":"time, against the first engine, b","args":"--games 700 --ms 60 --threads 2 --seed 4"},
+{"name":"whole-ply reductions","args":"--games 1600 --nodes 10000 --threads 4 --seed 5 --theirs smooth=1 --ours smooth=0"},
+{"name":"reduce=0","args":"--games 1600 --nodes 10000 --threads 4 --seed 6 --theirs smooth=1 --ours reduce=0"},
+{"name":"mapped","args":"--games 1600 --nodes 10000 --threads 4 --seed 7 --theirs smooth=1 --ours mapped=1"},
+{"name":"walk","args":"--games 1600 --nodes 10000 --threads 4 --seed 8 --theirs smooth=1 --ours walk=8000"},
+{"name":"siblings","args":"--games 1600 --nodes 10000 --threads 4 --seed 9 --theirs smooth=1 --ours siblings=1"},
+{"name":"not proven","args":"--games 1600 --nodes 10000 --threads 4 --seed 10 --theirs smooth=1 --ours proven=0"},
+{"name":"floor=1","args":"--games 1600 --nodes 10000 --threads 4 --seed 11 --theirs smooth=1 --ours floor=1"},
+{"name":"floor=0.25","args":"--games 1600 --nodes 10000 --threads 4 --seed 12 --theirs smooth=1 --ours floor=0.25"}
+]

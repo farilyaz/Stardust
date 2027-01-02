@@ -255,15 +255,24 @@ fn run(cmd: &str, o: &Options) -> CliResult {
         "duel" => {
             let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
             let theirs = o.map.get("theirs").map(|s| s.as_str());
-            stardust::fresh::duel::duel(&data("duel.txt")?, &book, &o.text("ours", ""), theirs)
+            stardust::fresh::duel::duel(
+                &data("duel.txt")?,
+                &book,
+                &o.text("ours", ""),
+                theirs,
+                o.get("ms", 0)?,
+            )
         }
         "fresh-bench" => {
-            let Evaluator::Nnue(net) = o.evaluator("net")? else {
-                return Err("needs a network".into());
-            };
             let book = selfplay::load_book(&o.text("book", "books/natural.txt"))?;
             let some: Vec<Board> = book.iter().step_by(book.len() / 12).copied().collect();
-            stardust::fresh::duel::bench(net, o.get("depth", 12)?, &some, &o.text("ours", ""))
+            let ours = (!o.has("first")).then(|| o.text("ours", ""));
+            stardust::fresh::duel::bench(
+                &o.evaluator("net")?,
+                o.get("nodes", 40_000)?,
+                &some,
+                ours.as_deref(),
+            )
         }
         "mix" => {
             let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;

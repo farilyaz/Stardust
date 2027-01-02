@@ -1,0 +1,52 @@
+# Plays the matches of tools/lab/plan.json between builds of the engine in development.
+name: Lab
+on:
+  push:
+    branches: [fresh]
+permissions:
+  contents: read
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      jobs: ${{ steps.read.outputs.jobs }}
+    steps:
+      - uses: actions/checkout@v6
+      - id: read
+        run: echo "jobs=$(python3 -c 'import json;print(json.dumps(json.load(open("tools/lab/plan.json"))))')" >> "$GITHUB_OUTPUT"
+      - run: rustup toolchain install 1.95.0 --profile minimal && rustup default 1.95.0
+      - run: RUSTFLAGS="-C target-cpu=x86-64-v3" cargo build --release 2>&1 | tail -3
+      - run: cp target/release/stardust engine
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine
+          path: engine
+  play:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        job: ${{ fromJson(needs.plan.outputs.jobs) }}
+    name: ${{ matrix.job.name }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine
+      - name: Network
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download starbreaker-5.0 -p starbreaker-5.nnue -O last.nnue
+          pip install -q numpy && python3 tools/lab/permute.py last.nnue net.nnue tools/lab/habits.txt
+          chmod +x engine
+      - name: Speed
+        run: |
+          for r in 1 2 3; do ./engine fresh-bench --net net.nnue --first yes | sed 's/^/first /'; ./engine fresh-bench --net net.nnue | sed 's/^/fresh /'; done
+      - name: Match
+        run: |
+          (while sleep 120; do python3 tools/lab/match.py out.txt; done) &
+          timeout 80m ./engine duel --net net.nnue --book books/level.txt --out out.txt ${{ matrix.job.args }} || true
+          echo "RESULT ${{ matrix.job.name }}: $(python3 tools/lab/match.py out.txt)"

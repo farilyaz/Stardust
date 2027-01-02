@@ -1,5 +1,5 @@
 //! Matches between the fresh engine and the first one, and its fixed measurement.
-use super::search::{Engine, Limits, Report, Settings};
+use super::search::{Engine, Limits, Settings};
 use super::state::State;
 use crate::board::Board;
 use crate::eval::Evaluator;
@@ -23,15 +23,22 @@ impl Player {
             Player::First(s) => s.clear(),
         }
     }
-    fn think(&mut self, board: &Board, keys: &[u64], nodes: u64) -> (crate::types::Move, i32) {
+    fn think(
+        &mut self,
+        board: &Board,
+        keys: &[u64],
+        (nodes, ms): (u64, u64),
+    ) -> (crate::types::Move, i32) {
+        let time = (ms > 0).then(|| std::time::Duration::from_millis(ms));
+        let nodes = (ms == 0).then_some(nodes);
         match self {
             Player::Fresh(e) => {
-                let limits = Limits { nodes: Some(nodes), ..Default::default() };
+                let limits = Limits { nodes, hard: time, ..Default::default() };
                 let r = e.search(&State::new(board), keys, limits, |_| {});
                 (r.best, r.score)
             }
             Player::First(s) => {
-                let limits = crate::search::Limits { nodes: Some(nodes), ..Default::default() };
+                let limits = crate::search::Limits { nodes, hard: time, ..Default::default() };
                 let r = s.search(board, keys, limits, |_| {});
                 (r.best, r.score)
             }
@@ -39,7 +46,7 @@ impl Player {
     }
 }
 
-fn game(mut board: Board, players: [&mut Player; 2], nodes: u64) -> f32 {
+fn game(mut board: Board, players: [&mut Player; 2], limit: (u64, u64)) -> f32 {
     let [white, black] = players;
     let (mut won, mut level) = (0i32, 0);
     let mut keys = [Vec::new(), Vec::new()];
@@ -50,7 +57,7 @@ fn game(mut board: Board, players: [&mut Player; 2], nodes: u64) -> f32 {
         let white_moves = board.stm == Color::White;
         let p = if white_moves { &mut *white } else { &mut *black };
         let own = matches!(p, Player::Fresh(_)) as usize;
-        let (best, score) = p.think(&board, &keys[own], nodes);
+        let (best, score) = p.think(&board, &keys[own], limit);
         // The same early endings as in every other match of ours.
         let score = if white_moves { score } else { -score };
         won = match score {
@@ -72,12 +79,13 @@ fn game(mut board: Board, players: [&mut Player; 2], nodes: u64) -> f32 {
 }
 
 /// Plays the fresh engine with settings `ours` against the first engine, or against itself with
-/// settings `theirs`. A line a pair: points out of 2 for `ours`.
+/// settings `theirs`, at `o.nodes` a move, or `ms` milliseconds if not 0. A line a pair: points out of 2 for `ours`.
 pub fn duel(
     o: &DataOptions,
     book: &[Board],
     ours: &str,
     theirs: Option<&str>,
+    ms: u64,
 ) -> Result<(), String> {
     let net = match &o.evaluator {
         Evaluator::Nnue(n) => n.clone(),
@@ -113,7 +121,7 @@ pub fn duel(
                             a.clear();
                             b.clear();
                             let players = if first { [&mut a, &mut b] } else { [&mut b, &mut a] };
-                            let white = game(opening, players, o.nodes);
+                            let white = game(opening, players, (o.nodes, ms));
                             score += if first { white } else { 1.0 - white };
                         }
                         writeln!(out.lock().unwrap(), "{score} 1").map_err(fail)?;
@@ -125,26 +133,26 @@ pub fn duel(
     })
 }
 
-/// Nodes, and nodes a second, over the bench positions at a fixed depth.
+/// Thinks for `nodes` in each position, with this engine or the first one: for measuring speed.
 pub fn bench(
-    net: std::sync::Arc<crate::nnue::Network>,
-    depth: i32,
+    evaluator: &Evaluator,
+    nodes: u64,
     positions: &[Board],
-    settings: &str,
+    settings: Option<&str>,
 ) -> Result<(), String> {
-    let mut e = Engine::new(net, 16);
-    e.settings = Settings::default().with(settings)?;
+    let mut p = match (settings, evaluator) {
+        (Some(s), Evaluator::Nnue(net)) => {
+            let mut e = Engine::new(net.clone(), 16);
+            e.settings = Settings::default().with(s)?;
+            Player::Fresh(Box::new(e))
+        }
+        _ => Player::First(Box::new(Searcher::new(16, evaluator.clone()))),
+    };
     let start = std::time::Instant::now();
-    let mut nodes = 0;
     for board in positions {
-        let r: Report = e.search(
-            &State::new(board),
-            &[],
-            Limits { depth: Some(depth), ..Default::default() },
-            |_| {},
-        );
-        nodes += r.nodes;
+        p.think(board, &[], (nodes, 0));
     }
-    println!("{nodes} nodes {} nps", (nodes as f64 / start.elapsed().as_secs_f64()) as u64);
+    let all = nodes * positions.len() as u64;
+    println!("{all} nodes {} nps", (all as f64 / start.elapsed().as_secs_f64()) as u64);
     Ok(())
 }

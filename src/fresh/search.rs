@@ -68,6 +68,10 @@ settings! {
     floor = 0.5;
     /// Killers are forgotten once the parent is left (1).
     siblings = 0.0;
+    /// History by from and to knows whether the opponent attacks either square (1).
+    mapped = 0.0;
+    /// Order: a quiet move onto a square that something cheaper attacks loses this much.
+    walk = 0.0;
 }
 
 #[derive(Clone, Default)]
@@ -129,7 +133,7 @@ struct Memory {
 impl Memory {
     fn new() -> Self {
         Memory {
-            plain: vec![[0; 4096]; 2],
+            plain: vec![[0; 4096]; 8],
             follow: [vec![[0; PLACES]; PLACES + 1], vec![[0; PLACES]; PLACES + 1]],
             pawns: vec![[0; PLACES]; PAWN_SETS],
             captures: vec![[0; 7]; PLACES],
@@ -145,7 +149,9 @@ fn drift(h: &mut i16, delta: i32, size: i32) {
 
 /// The rows of the history that matter at one node.
 struct Rows<'a> {
-    plain: &'a [i16; 4096],
+    plain: &'a [[i16; 4096]],
+    /// What the opponent attacks, where the history is to know.
+    attacked: Bitboard,
     after: [&'a [i16; PLACES]; 2],
     pawns: &'a [i16; PLACES],
 }
@@ -154,11 +160,17 @@ impl Rows<'_> {
     #[inline(always)]
     fn of(&self, s: &State, m: Move) -> i32 {
         let place = place(s, m);
-        self.plain[(m.0 & 4095) as usize] as i32
+        self.plain[danger(self.attacked, m)][(m.0 & 4095) as usize] as i32
             + self.after[0][place] as i32
             + self.after[1][place] as i32
             + self.pawns[place] as i32 / 2
     }
+}
+
+/// 0 to 3: does the move leave an attacked square, and does it enter one?
+#[inline(always)]
+fn danger(attacked: Bitboard, m: Move) -> usize {
+    (attacked >> m.from().idx() & 1) as usize * 2 + (attacked >> m.to().idx() & 1) as usize
 }
 
 #[inline(always)]
@@ -606,7 +618,8 @@ impl Engine {
         let s = &self.line[ply];
         let back = |n: usize| ply.checked_sub(n).map_or(NOWHERE, |p| self.steps[p].place);
         Rows {
-            plain: &self.memory.plain[s.us()],
+            plain: &self.memory.plain[4 * s.us()..],
+            attacked: if self.settings.mapped > 0.0 { s.all_seen(1 - s.us()) } else { 0 },
             after: [&self.memory.follow[0][back(1)], &self.memory.follow[1][back(2)]],
             pawns: &self.memory.pawns[s.pawn_key as usize & (PAWN_SETS - 1)],
         }
@@ -839,6 +852,8 @@ impl Engine {
 
         let killers = self.steps[ply].killers;
         let hanging = if in_check { 0 } else { hanging(&s) };
+        let walk = self.settings.walk as i32;
+        let unsafe_to = if walk > 0 { unsafe_squares(&s) } else { [0; 6] };
         let close = entry.is_some_and(|e| {
             e.bound() != NONE
                 && e.depth() >= depth - 4 * PLY
@@ -866,7 +881,9 @@ impl Engine {
                     _ if m == killers[1] => 4200,
                     _ => 0,
                 };
-                h + killer + if hanging & m.from().bb() != 0 { 20_000 } else { 0 }
+                let walks = unsafe_to[s.kind_on(m.from()) % 6] >> m.to().idx() & 1;
+                h + killer - walk * walks as i32
+                    + if hanging & m.from().bb() != 0 { 20_000 } else { 0 }
             };
             let Some((m, _)) = picker.next(&s, |m| self.loud_score(&s, m), quiet_key) else {
                 break;
@@ -1138,11 +1155,16 @@ impl Engine {
             let size = size as i32;
             let back = |n: usize| ply.checked_sub(n).map_or(NOWHERE, |p| self.steps[p].place);
             let backs = [back(1), back(2)];
+            let attacked = if self.settings.mapped > 0.0 { s.all_seen(1 - s.us()) } else { 0 };
             let memory = &mut self.memory;
             let pawns = &mut memory.pawns[s.pawn_key as usize & (PAWN_SETS - 1)];
             for (m, delta) in quiets.iter().map(|&m| (m, -size)).chain([(good, size)]) {
                 let at = place(&s, m);
-                drift(&mut memory.plain[s.us()][(m.0 & 4095) as usize], delta, size);
+                drift(
+                    &mut memory.plain[4 * s.us() + danger(attacked, m)][(m.0 & 4095) as usize],
+                    delta,
+                    size,
+                );
                 drift(&mut pawns[at], delta, size);
                 for (table, back) in memory.follow.iter_mut().zip(backs) {
                     if back != NOWHERE {
@@ -1265,4 +1287,10 @@ fn hanging(s: &State) -> Bitboard {
     let bare = s.all_seen(them) & !s.all_seen(us);
     let cheaper = (k[1] | k[2]) & t[0] | k[3] & (t[0] | t[1]) | k[4] & (t[0] | t[1] | t[2]);
     s.sides[us] & !k[0] & !k[5] & (cheaper | bare)
+}
+
+/// For each of our kinds of piece, the squares where something cheaper would take it.
+fn unsafe_squares(s: &State) -> [Bitboard; 6] {
+    let t = &s.seen[1 - s.us()];
+    [0, t[0], t[0], t[0] | t[1], t[0] | t[1] | t[2], 0]
 }
