@@ -263,6 +263,12 @@ fn run(cmd: &str, o: &Options) -> CliResult {
                 o.get("ms", 0)?,
             )
         }
+        "nudge" => {
+            let book = selfplay::load_book(&o.text("book", "books/fair.txt"))?;
+            let plan = o.text("plan", "tools/lab/steps.txt");
+            let text = std::fs::read_to_string(&plan).map_err(|e| format!("{plan}: {e}"))?;
+            stardust::fresh::duel::nudge(&data("nudge.txt")?, &book, &text, &o.text("ours", ""))
+        }
         "fresh-bench" => {
             let book = selfplay::load_book(&o.text("book", "books/natural.txt"))?;
             let some: Vec<Board> = book.iter().step_by(book.len() / 12).copied().collect();

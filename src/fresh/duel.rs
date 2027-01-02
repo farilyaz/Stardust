@@ -5,7 +5,7 @@ use crate::board::Board;
 use crate::eval::Evaluator;
 use crate::search::Searcher;
 use crate::selfplay::{finished, DataOptions};
-use crate::types::Color;
+use crate::types::{Color, Rng};
 use std::io::Write;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
@@ -125,6 +125,69 @@ pub fn duel(
                             score += if first { white } else { 1.0 - white };
                         }
                         writeln!(out.lock().unwrap(), "{score} 1").map_err(fail)?;
+                    }
+                })
+            })
+            .collect();
+        workers.into_iter().try_for_each(|w| w.join().expect("worker panicked"))
+    })
+}
+
+/// Plays the fresh engine against itself with every setting of `plan` ("name step" a line) moved by
+/// its step, up on one side and down on the other, at random for each pair. A line a pair: points
+/// out of 2 for side A, then for each setting 1 if A had it up, -1 if down.
+pub fn nudge(o: &DataOptions, book: &[Board], plan: &str, base: &str) -> Result<(), String> {
+    let Evaluator::Nnue(net) = &o.evaluator else { return Err("needs a network".into()) };
+    let base = Settings::default().with(base)?;
+    let mut steps = Vec::new();
+    for line in plan.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
+        let (name, step) = line.split_once(' ').ok_or("expected: name step")?;
+        let step: f32 = step.trim().parse().map_err(|_| format!("bad step: {line}"))?;
+        steps.push((name, base.get(name).ok_or(format!("unknown setting {name}"))?, step));
+    }
+    let fail = |e: std::io::Error| format!("{}: {e}", o.output);
+    let file = std::fs::OpenOptions::new().create(true).append(true).open(&o.output);
+    let (out, next) = (Mutex::new(file.map_err(fail)?), AtomicUsize::new(0));
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..o.threads)
+            .map(|_| {
+                scope.spawn(|| -> Result<(), String> {
+                    let player = || Player::Fresh(Box::new(Engine::new(net.clone(), 16)));
+                    let (mut a, mut b) = (player(), player());
+                    loop {
+                        let pair = next.fetch_add(1, Ordering::Relaxed);
+                        if pair >= o.games / 2 {
+                            return Ok(());
+                        }
+                        let mut rng = Rng(o.seed.wrapping_mul(1_000_003).wrapping_add(pair as u64));
+                        for _ in 0..4 {
+                            rng.below(2);
+                        }
+                        let way: Vec<f32> =
+                            steps.iter().map(|_| [1.0, -1.0][rng.below(2)]).collect();
+                        for (player, side) in [(&mut a, 1.0), (&mut b, -1.0)] {
+                            let text: Vec<_> = steps
+                                .iter()
+                                .zip(&way)
+                                .map(|((name, v, step), w)| {
+                                    format!("{name}={}", v + side * w * step)
+                                })
+                                .collect();
+                            if let Player::Fresh(e) = player {
+                                e.settings = base.clone().with(&text.join(";"))?;
+                            }
+                        }
+                        let opening = book[rng.below(book.len())];
+                        let mut score = 0.0;
+                        for first in [true, false] {
+                            a.clear();
+                            b.clear();
+                            let players = if first { [&mut a, &mut b] } else { [&mut b, &mut a] };
+                            let white = game(opening, players, (o.nodes, 0));
+                            score += if first { white } else { 1.0 - white };
+                        }
+                        let way: Vec<_> = way.iter().map(|w| w.to_string()).collect();
+                        writeln!(out.lock().unwrap(), "{score} {}", way.join(" ")).map_err(fail)?;
                     }
                 })
             })

@@ -48,5 +48,13 @@ jobs:
       - name: Match
         run: |
           (while sleep 120; do python3 tools/lab/match.py out.txt; done) &
-          timeout 80m ./engine duel --net net.nnue --book books/level.txt --out out.txt ${{ matrix.job.args }} || true
+          set -- ${{ matrix.job.args }}; cmd=$1; shift
+          timeout 80m ./engine $cmd --net net.nnue --book books/level.txt --out out.txt "$@" || true
           echo "RESULT ${{ matrix.job.name }}: $(python3 tools/lab/match.py out.txt)"
+          echo "${{ matrix.job.args }}" > args.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: out-${{ strategy.job-index }}
+          path: |
+            out.txt
+            args.txt

@@ -8,6 +8,7 @@ use super::table::{Table, EXACT, LOWER, NONE, UPPER};
 use crate::attacks;
 use crate::nnue::{Accumulator, Aligned, Network};
 use crate::types::*;
+use std::mem::MaybeUninit;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
@@ -35,6 +36,11 @@ macro_rules! settings {
         /// What can be tried out without building again.
         #[derive(Clone, Debug)]
         pub struct Settings { $($(#[$doc])* pub $name: f32,)* }
+        impl Settings {
+            pub fn get(&self, name: &str) -> Option<f32> {
+                match name { $(stringify!($name) => Some(self.$name),)* _ => None }
+            }
+        }
         impl Default for Settings {
             fn default() -> Self { Settings { $($name: $value,)* } }
         }
@@ -66,12 +72,109 @@ settings! {
     effort = 1.0;
     /// Budget below which a position goes to quiescence, in plies.
     floor = 0.5;
+    /// Far above beta: margin for each ply, plies off it when improving, share of the doubt, reach.
+    far_ply = 39.2;
+    far_better = 1.0;
+    far_doubt = 0.142;
+    far_reach = 17.5;
+    /// Far below alpha: the same.
+    low_ply = 141.0;
+    low_doubt = 1.0;
+    low_reach = 3.5;
+    /// Passing the turn: plies less, for each ply, and for this much above beta; almost held.
+    null_base = 6.04;
+    null_ply = 0.288;
+    null_step = 120.0;
+    near = 48.0;
+    /// A capture this far above beta in a short search is believed.
+    high = 124.0;
+    /// The last move lost this much more than expected; the line is flat below this.
+    hind = 36.0;
+    flat = 90.0;
+    /// Quiet moves too far below alpha, with a bad history, or that lose material.
+    fut_base = 0.0;
+    fut_ply = 35.0;
+    fut_doubt = 1.0;
+    fut_reach = 8.0;
+    hist_ply = 3500.0;
+    hist_reach = 5.0;
+    see_quiet = 18.0;
+    see_loud = 139.0;
+    /// Captures too far below alpha.
+    cap_base = 40.0;
+    cap_ply = 60.0;
+    cap_gain = 0.6;
+    cap_hist = 0.01;
+    cap_reach = 6.0;
+    /// How many quiet moves are tried, and the share of it when not improving.
+    most_base = 0.933;
+    most_ply = 1.05;
+    most_worse = 0.5;
+    /// Reductions, in plies.
+    red_base = 1.296;
+    red_log = 0.5405;
+    red_hist = 2.271;
+    red_margin = 0.5693;
+    red_doubt = 0.422;
+    red_cut = 2.988;
+    red_wide = 0.783;
+    red_better = 0.174;
+    red_blank = 0.343;
+    red_taken = 0.969;
+    red_loud = 1.8055;
+    red_share = 0.7;
+    red_raised = 0.5;
+    red_close = 0.5;
+    red_line = 1.0;
+    close = 9.0;
+    /// A move holds if it is at most this much below the static score.
+    holds = 30.0;
+    /// The only good move: margin for each ply, and for two plies.
+    single = 1.543;
+    twice = 12.0;
+    /// A reduced move that beats the best by much is searched deeper, by little less deep.
+    deeper = 40.0;
+    less = 6.0;
+    /// Order of quiet moves.
+    killer = 6000.0;
+    killer2 = 4200.0;
+    flee = 20000.0;
+    weigh_pawns = 0.5;
+    weigh_one = 1.0;
+    weigh_two = 1.0;
+    /// Order of captures: the share of history.
+    loud_hist = 0.0667;
+    /// Capture history knows whether the square is protected (1).
+    guarded = 0.0;
+    /// Learning: for each ply squared, each ply, at most, and more after a surprise.
+    learn = 59.5;
+    learn_flat = 120.0;
+    learn_top = 4800.0;
+    learn_loud = 29.75;
+    surprise = 0.3;
+    /// Corrections of the score: by pawns, pieces and the last moves; how fast they are learned.
+    trust_pawns = 2.8;
+    trust_side = 1.4;
+    trust_moves = 1.4;
+    trust_fast = 1.0;
+    /// First window; captures in quiescence may lose this.
+    window = 9.0;
+    q_see = 21.0;
+    /// A leaf whose doubt is above this, and could matter, gets a ply of search (0: never).
+    look = 0.0;
     /// Killers are forgotten once the parent is left (1).
     siblings = 0.0;
     /// History by from and to knows whether the opponent attacks either square (1).
-    mapped = 0.0;
+    mapped = 1.0;
     /// Order: a quiet move onto a square that something cheaper attacks loses this much.
     walk = 0.0;
+    /// Quiescence: captures that stay this far below alpha are skipped, more for each point of doubt.
+    short = 328.0;
+    short_doubt = 0.0;
+    /// Quiescence: a capture that certainly wins enough to clear beta by this, and by the doubt times
+    /// the next, is believed without making it (0: never).
+    sure = 0.0;
+    sure_doubt = 2.0;
 }
 
 #[derive(Clone, Default)]
@@ -125,7 +228,7 @@ struct Memory {
     /// After each of the last two moves.
     follow: [Vec<[i16; PLACES]>; 2],
     pawns: Vec<[i16; PLACES]>,
-    captures: Vec<[i16; 7]>,
+    captures: Vec<[i16; 14]>,
     /// How far the network was off: by pawns, by each side's pieces, by the last two moves.
     wrong: Vec<[[i16; 2]; SLOTS]>,
 }
@@ -136,7 +239,7 @@ impl Memory {
             plain: vec![[0; 4096]; 8],
             follow: [vec![[0; PLACES]; PLACES + 1], vec![[0; PLACES]; PLACES + 1]],
             pawns: vec![[0; PLACES]; PAWN_SETS],
-            captures: vec![[0; 7]; PLACES],
+            captures: vec![[0; 14]; PLACES],
             wrong: vec![[[0; 2]; SLOTS]; 4],
         }
     }
@@ -154,6 +257,8 @@ struct Rows<'a> {
     attacked: Bitboard,
     after: [&'a [i16; PLACES]; 2],
     pawns: &'a [i16; PLACES],
+    /// What the last three count, in 256ths.
+    weights: [i32; 3],
 }
 
 impl Rows<'_> {
@@ -161,9 +266,10 @@ impl Rows<'_> {
     fn of(&self, s: &State, m: Move) -> i32 {
         let place = place(s, m);
         self.plain[danger(self.attacked, m)][(m.0 & 4095) as usize] as i32
-            + self.after[0][place] as i32
-            + self.after[1][place] as i32
-            + self.pawns[place] as i32 / 2
+            + (self.after[0][place] as i32 * self.weights[0]
+                + self.after[1][place] as i32 * self.weights[1]
+                + self.pawns[place] as i32 * self.weights[2])
+                / 256
     }
 }
 
@@ -218,7 +324,8 @@ static STEPS: LazyLock<Vec<(u64, u8, u8)>> = LazyLock::new(|| {
 /// Hands out moves best first, and makes the quiet ones only once the others have run out.
 struct Picker {
     list: MoveList,
-    scores: [i32; 256],
+    /// Written for the first `end` moves of `list`.
+    scores: [MaybeUninit<i32>; 256],
     at: usize,
     end: usize,
     stage: u8,
@@ -241,7 +348,7 @@ impl Picker {
     fn new(first: Move, quiets: bool) -> Self {
         Picker {
             list: MoveList::default(),
-            scores: [0; 256],
+            scores: [MaybeUninit::uninit(); 256],
             at: 0,
             end: 0,
             stage: if first.is_none() { LOUD } else { FIRST },
@@ -259,16 +366,18 @@ impl Picker {
         if self.at >= n {
             return None;
         }
-        let mut best = self.at;
-        for i in self.at + 1..n {
-            if self.scores[i] > self.scores[best] {
-                best = i;
+        // SAFETY: `end` only covers moves whose scores were written.
+        let scores = unsafe { self.scores[..n].assume_init_ref() };
+        let (mut best, mut top) = (self.at, scores[self.at]);
+        for (i, &score) in scores.iter().enumerate().skip(self.at + 1) {
+            if score > top {
+                (best, top) = (i, score);
             }
         }
         self.list.swap(self.at, best);
         self.scores.swap(self.at, best);
         self.at += 1;
-        Some((self.list[self.at - 1], self.scores[self.at - 1]))
+        Some((self.list[self.at - 1], top))
     }
 
     /// The next move, and its history if it is quiet.
@@ -288,7 +397,7 @@ impl Picker {
                 LOUD => {
                     s.moves::<true>(&mut self.list);
                     for (i, &m) in self.list.iter().enumerate() {
-                        self.scores[i] = loud(m);
+                        self.scores[i].write(loud(m));
                     }
                     self.end = self.list.len();
                     self.stage = GOOD;
@@ -304,7 +413,7 @@ impl Picker {
                     self.at = 0;
                     s.moves::<false>(&mut self.list);
                     for (i, &m) in self.list.iter().enumerate() {
-                        self.scores[i] = quiet(m);
+                        self.scores[i].write(quiet(m));
                     }
                     self.end = self.list.len();
                     self.stage = QUIETS;
@@ -467,7 +576,7 @@ impl Engine {
     }
 
     fn window(&mut self, depth: i32, last: i32) -> i32 {
-        let mut delta = 9;
+        let mut delta = self.settings.window as i32;
         let (mut alpha, mut beta) =
             if depth >= 5 { (last - delta, last + delta) } else { (-INF, INF) };
         let mut kept = Vec::new();
@@ -550,16 +659,18 @@ impl Engine {
     #[inline(always)]
     fn settled(&self, ply: usize, raw: i32) -> i32 {
         let s = &self.line[ply];
-        let [p, w, b, m] = self.slots(ply);
+        let ([p, w, b, m], set) = (self.slots(ply), &self.settings);
         let (t, us) = (&self.memory.wrong, s.us());
-        let sum =
-            2 * t[0][p][us] as i32 + t[1][w][us] as i32 + t[2][b][us] as i32 + t[3][m][us] as i32;
+        let sides = t[1][w][us] as i32 + t[2][b][us] as i32;
+        let sum = set.trust_pawns * t[0][p][us] as f32
+            + set.trust_side * sides as f32
+            + set.trust_moves * t[3][m][us] as f32;
         let raw = raw * (200 - s.rule50.min(100) as i32) / 200;
-        (raw + sum * 7 / 640).clamp(-MAX_EVAL, MAX_EVAL)
+        (raw + (sum / 128.0) as i32).clamp(-MAX_EVAL, MAX_EVAL)
     }
 
     fn correct(&mut self, ply: usize, error: i32, depth: i32) {
-        let weight = (depth / PLY + 1).min(16);
+        let weight = ((depth / PLY + 1).min(16) as f32 * self.settings.trust_fast) as i32;
         let target = (error * 32).clamp(-CORRECTION_TOP, CORRECTION_TOP);
         let us = self.line[ply].us();
         let slots = self.slots(ply);
@@ -622,6 +733,8 @@ impl Engine {
             attacked: if self.settings.mapped > 0.0 { s.all_seen(1 - s.us()) } else { 0 },
             after: [&self.memory.follow[0][back(1)], &self.memory.follow[1][back(2)]],
             pawns: &self.memory.pawns[s.pawn_key as usize & (PAWN_SETS - 1)],
+            weights: [self.settings.weigh_one, self.settings.weigh_two, self.settings.weigh_pawns]
+                .map(|w| (w * 256.0) as i32),
         }
     }
 
@@ -630,8 +743,15 @@ impl Engine {
         let victim = s.kind_on(m.to());
         let promoted = m.promotion().map_or(0, |k| k.idx() as i32 * 1280);
         let gain = if victim < 6 { victim as i32 * 2048 } else { 0 };
-        gain + promoted + self.memory.captures[place(s, m)][victim] as i32 / 15
-            - s.kind_on(m.from()) as i32
+        let learned = self.memory.captures[place(s, m)][self.victim(s, m)] as f32;
+        gain + promoted + (learned * self.settings.loud_hist) as i32 - s.kind_on(m.from()) as i32
+    }
+
+    /// What a capture takes, and whether that is protected if the history is to know.
+    #[inline(always)]
+    fn victim(&self, s: &State, m: Move) -> usize {
+        let guards = if self.settings.guarded > 0.0 { s.all_seen(1 - s.us()) } else { 0 };
+        s.kind_on(m.to()) + 7 * (guards >> m.to().idx() & 1) as usize
     }
 
     /// Is a move from the table, or from an earlier node, legal here?
@@ -660,7 +780,7 @@ impl Engine {
         self.pv[ply].clear();
         let floor = (self.settings.floor * PLY as f32) as i32;
         if depth < floor.max(1) {
-            return self.settle(alpha, beta, ply);
+            return self.settle(alpha, beta, ply, ply > 0 && self.steps[ply].excluded.is_none());
         }
         self.check_limits();
         if self.aborted {
@@ -728,7 +848,7 @@ impl Engine {
             let change = quiet_score + self.steps[ply - 1].eval;
             if reduced >= 2 * PLY && change < 0 {
                 depth += PLY;
-            } else if !wide && depth >= 2 * PLY && change > 36 {
+            } else if !wide && depth >= 2 * PLY && change > self.settings.hind as i32 {
                 depth -= PLY;
             }
         }
@@ -760,13 +880,17 @@ impl Engine {
         if !wide && !in_check && !is_mate(beta) && alone {
             // Far above beta.
             let d = plies(depth);
-            let margin = 39.2 * (d - improving as i32 as f32) + 0.142 * doubt as f32;
-            if d < 17.5 && score as f32 - margin >= beta as f32 && !main_line {
+            let set = &self.settings;
+            let margin = set.far_ply * (d - set.far_better * improving as i32 as f32)
+                + set.far_doubt * doubt as f32;
+            if d < set.far_reach && score as f32 - margin >= beta as f32 && !main_line {
                 return score;
             }
             // Far below alpha: only captures could help.
-            if d < 3.5 && score + (141.0 * d) as i32 + doubt < alpha {
-                let t = self.settle(alpha, beta, ply);
+            if d < set.low_reach
+                && score + (set.low_ply * d + set.low_doubt * doubt as f32) as i32 <= alpha
+            {
+                let t = self.settle(alpha, beta, ply, false);
                 if t <= alpha {
                     return t;
                 }
@@ -774,7 +898,11 @@ impl Engine {
             // Even passing the turn holds.
             let passed = ply > 0 && self.steps[ply - 1].passed;
             if d >= 3.0 && score >= beta && !passed && cut && ply > 0 && s.has_pieces(s.us()) {
-                let less = 5.5 + 0.288 * d + ((score - beta) as f32 / 120.0).min(3.0);
+                let set = &self.settings;
+                let lead = ((score - beta) as f32 / set.null_step).min(3.0);
+                let less = set.null_base + set.null_ply * d;
+                let less =
+                    if set.smooth > 0.0 { less - 0.5 + lead } else { less.floor() + lead.floor() };
                 let next = s.after_null();
                 self.table.prefetch(next.key);
                 let step = &mut self.steps[ply];
@@ -793,13 +921,13 @@ impl Engine {
                 if t >= beta {
                     return if is_mate(t) { beta } else { t };
                 }
-                if t >= beta - 48 {
+                if t >= beta - self.settings.near as i32 {
                     depth -= PLY;
                 }
             }
         }
         // A capture that clears beta by far in a short search very likely does in a long one.
-        let high = beta + 124;
+        let high = beta + self.settings.high as i32;
         if !wide
             && !in_check
             && depth >= 4 * PLY
@@ -812,14 +940,11 @@ impl Engine {
             let try_first = if first.is_quiet() { Move::NONE } else { first };
             let mut picker = Picker::new(try_first, false);
             while let Some((m, _)) = picker.next(&s, |m| self.loud_score(&s, m), |_| 0) {
-                if picker.stage == LOSING && m != try_first {
-                    break;
-                }
                 if !s.wins(m, high - score) {
                     continue;
                 }
                 self.enter(ply, m);
-                let mut t = -self.settle(-high, 1 - high, ply + 1);
+                let mut t = -self.settle(-high, 1 - high, ply + 1, false);
                 if t >= high {
                     t = -self.node(-high, 1 - high, depth - 4 * PLY, ply + 1, !cut);
                 }
@@ -857,12 +982,14 @@ impl Engine {
         let close = entry.is_some_and(|e| {
             e.bound() != NONE
                 && e.depth() >= depth - 4 * PLY
-                && (from_table(e.score as i32, ply) - alpha).abs() <= 9
+                && (from_table(e.score as i32, ply) - alpha).abs() <= self.settings.close as i32
         });
         let d = plies(depth);
         let log_depth = self.logs[(depth / PLY).clamp(1, 255) as usize]
             + if depth >= PLY { (depth % PLY) as f32 / depth as f32 } else { 0.0 };
-        let most = if improving { 0.933 + 1.05 * d * d } else { 0.467 + 0.525 * d * d };
+        let set = &self.settings;
+        let most =
+            (set.most_base + set.most_ply * d * d) * if improving { 1.0 } else { set.most_worse };
         let floor_alpha = alpha;
         let (mut best, mut best_move) = (-INF, Move::NONE);
         let (mut quiets, mut louds) = (MoveList::default(), MoveList::default());
@@ -877,13 +1004,13 @@ impl Engine {
             let quiet_key = |m: Move| {
                 let h = rows.of(&s, m);
                 let killer = match () {
-                    _ if m == killers[0] => 6000,
-                    _ if m == killers[1] => 4200,
+                    _ if m == killers[0] => self.settings.killer as i32,
+                    _ if m == killers[1] => self.settings.killer2 as i32,
                     _ => 0,
                 };
                 let walks = unsafe_to[s.kind_on(m.from()) % 6] >> m.to().idx() & 1;
                 h + killer - walk * walks as i32
-                    + if hanging & m.from().bb() != 0 { 20_000 } else { 0 }
+                    + if hanging & m.from().bb() != 0 { self.settings.flee as i32 } else { 0 }
             };
             let Some((m, _)) = picker.next(&s, |m| self.loud_score(&s, m), quiet_key) else {
                 break;
@@ -895,46 +1022,54 @@ impl Engine {
             let h = if quiet {
                 rows.of(&s, m)
             } else {
-                self.memory.captures[place(&s, m)][s.kind_on(m.to())] as i32
+                self.memory.captures[place(&s, m)][self.victim(&s, m)] as i32
             };
             // How much of the budget a late move does not get.
             let mut less = 0.0;
             if index > 0 {
                 let w = self.logs[(index + 1).min(255)];
-                less = 1.127 + 0.47 * log_depth * w
-                    - h as f32 * 1.975e-4
-                    - 0.01 * (score - alpha).clamp(-480, 480) as f32 * 0.495
-                    - 0.00367 * doubt as f32;
-                less += if cut { 1.729 } else { 0.0 };
-                less -= if wide { 0.681 } else { 0.0 };
-                less -= if improving { 0.151 } else { 0.0 };
-                less += if first.is_none() { 0.298 } else { 0.0 };
-                less += if first.is_capture() { 0.843 } else { 0.0 };
-                less -= if quiet { 0.0 } else { 1.57 };
-                less *= 1.15;
-                less += if cut { 1.0 } else { 0.0 };
-                less += if raised { 0.5 } else { 0.0 };
-                less -= if close { 0.5 } else { 0.0 };
-                less -= if main_line { 1.0 } else { 0.0 };
+                let set = &self.settings;
+                less = set.red_base + set.red_log * log_depth * w
+                    - set.red_hist * h as f32 / 10_000.0
+                    - set.red_margin * (score - alpha).clamp(-480, 480) as f32 / 100.0
+                    - set.red_doubt * doubt as f32 / 100.0;
+                less += if cut { set.red_cut } else { 0.0 };
+                less -= if wide { set.red_wide } else { 0.0 };
+                less -= if improving { set.red_better } else { 0.0 };
+                less += if first.is_none() { set.red_blank } else { 0.0 };
+                less += if first.is_capture() { set.red_taken } else { 0.0 };
+                less -= if quiet { 0.0 } else { set.red_loud };
+                less += if raised { set.red_raised } else { 0.0 };
+                less -= if close { set.red_close } else { 0.0 };
+                less -= if main_line { set.red_line } else { 0.0 };
                 if !quiet {
-                    less *= 0.7;
+                    less *= set.red_share;
                 }
                 let real = (d - 1.0 - less.max(0.0)).max(0.0);
                 if ply > 0 && best > -MATE_BOUND && !in_check {
-                    let holds = best >= score - 30;
-                    let below = |margin: f32| score as f32 + margin + doubt as f32 <= alpha as f32;
+                    let holds = best >= score - set.holds as i32;
+                    let below = |margin: f32| {
+                        score as f32 + margin + set.fut_doubt * doubt as f32 <= alpha as f32
+                    };
                     let weak = if quiet {
                         holds && index as f32 > most
-                            || !wide && real < 8.0 && below(35.0 * real)
-                            || holds && real < 5.0 && (h as f32) < -3500.0 * d
-                            || !s.wins(m, -(18.0 * real * real) as i32)
+                            || !wide
+                                && real < set.fut_reach
+                                && below(set.fut_base + set.fut_ply * real)
+                            || holds && real < set.hist_reach && (h as f32) < -set.hist_ply * d
+                            || !s.wins(m, -(set.see_quiet * real * real) as i32)
                     } else {
                         let gain = GAIN[s.kind_on(m.to())] as f32;
                         !wide
                             && m.promotion().is_none()
-                            && real < 6.0
-                            && below(40.0 + 60.0 * real + 0.6 * gain + 0.01 * h as f32)
-                            || d < 7.0 && !s.wins(m, -(139.0 * d) as i32)
+                            && real < set.cap_reach
+                            && below(
+                                set.cap_base
+                                    + set.cap_ply * real
+                                    + set.cap_gain * gain
+                                    + set.cap_hist * h as f32,
+                            )
+                            || d < 7.0 && !s.wins(m, -(set.see_loud * d) as i32)
                     };
                     if weak && !self.gives_check(&s, m) {
                         skipped |= quiet;
@@ -960,7 +1095,7 @@ impl Engine {
                 let e = entry.expect("the first move came from it");
                 let t = from_table(e.score as i32, ply);
                 if e.bound() != UPPER && e.depth() >= depth - 3 * PLY && !is_mate(t) {
-                    let target = t - (1.543 * d) as i32;
+                    let target = t - (self.settings.single * d) as i32;
                     let saved = self.steps[ply];
                     self.steps[ply].excluded = m;
                     let rest = self.node(target - 1, target, (depth - PLY) / 2, ply, cut);
@@ -970,7 +1105,12 @@ impl Engine {
                         return 0;
                     }
                     if rest < target {
-                        more = PLY + if !wide && rest < target - 12 { PLY } else { 0 };
+                        more = PLY
+                            + if !wide && rest < target - self.settings.twice as i32 {
+                                PLY
+                            } else {
+                                0
+                            };
                     } else if target >= beta {
                         return target;
                     } else if rest >= beta && !is_mate(rest) {
@@ -1003,8 +1143,8 @@ impl Engine {
                 self.steps[ply + 1].reduced = 0;
                 if t > alpha && r > 0 {
                     if !is_mate(t) && ply > 0 {
-                        next += if t > best + 40 { PLY } else { 0 };
-                        next -= if t < best + 6 { PLY } else { 0 };
+                        next += if t > best + self.settings.deeper as i32 { PLY } else { 0 };
+                        next -= if t < best + self.settings.less as i32 { PLY } else { 0 };
                     }
                     t = -self.node(-alpha - 1, -alpha, next, ply + 1, !cut);
                 }
@@ -1114,7 +1254,7 @@ impl Engine {
             let e = if i % 2 == 1 { -step.eval } else { step.eval };
             (low, high) = (low.min(e), high.max(e));
         }
-        (high - low) * (depth / PLY) <= 90
+        (high - low) * (depth / PLY) <= self.settings.flat as i32
     }
 
     /// Is the reply to some move already known to be good enough for us?
@@ -1145,13 +1285,16 @@ impl Engine {
     ) {
         let s = self.line[ply];
         let d = depth as f32 / PLY as f32;
-        let loud = (29.75 * d * d).min(1363.0);
+        let set = &self.settings;
+        let loud = (set.learn_loud * d * d).min(1363.0);
+        let guards = if set.guarded > 0.0 { s.all_seen(1 - s.us()) } else { 0 };
         if good.is_quiet() {
             let k = &mut self.steps[ply].killers;
             if k[0] != good {
                 *k = [good, k[0]];
             }
-            let size = (loud + 60.0 * d).min(2400.0) * 2.0 * if surprised { 1.3 } else { 1.0 };
+            let size = (set.learn * d * d).min(2726.0) + set.learn_flat * d;
+            let size = size.min(set.learn_top) * if surprised { 1.0 + set.surprise } else { 1.0 };
             let size = size as i32;
             let back = |n: usize| ply.checked_sub(n).map_or(NOWHERE, |p| self.steps[p].place);
             let backs = [back(1), back(2)];
@@ -1176,12 +1319,13 @@ impl Engine {
         let size = loud as i32;
         let good = (!good.is_quiet()).then_some((good, size));
         for (m, delta) in louds.iter().map(|&m| (m, -size)).chain(good) {
-            drift(&mut self.memory.captures[place(&s, m)][s.kind_on(m.to())], delta, size);
+            let victim = s.kind_on(m.to()) + 7 * (guards >> m.to().idx() & 1) as usize;
+            drift(&mut self.memory.captures[place(&s, m)][victim], delta, size);
         }
     }
 
     /// Captures only, until nothing hangs; every move when in check.
-    fn settle(&mut self, mut alpha: i32, beta: i32, ply: usize) -> i32 {
+    fn settle(&mut self, mut alpha: i32, beta: i32, ply: usize, leaf: bool) -> i32 {
         self.pv[ply].clear();
         self.check_limits();
         if self.aborted {
@@ -1227,6 +1371,11 @@ impl Engine {
                     stand = t;
                 }
             }
+            // Not sure enough of this to stop here.
+            let (look, doubt) = (self.settings.look as i32, kept.1);
+            if look > 0 && leaf && doubt > look && stand < beta + doubt && stand + doubt > alpha {
+                return self.node(alpha, beta, PLY, ply, false);
+            }
             best = stand;
             if best >= beta {
                 return best;
@@ -1234,6 +1383,14 @@ impl Engine {
             alpha = alpha.max(best);
         }
         let s = self.line[ply];
+        let set = &self.settings;
+        let short = (set.short + set.short_doubt * kept.1 as f32) as i32;
+        // What a capture must win, in the exchange's own points, to be believed.
+        let sure = if set.sure > 0.0 && !in_check && beta - alpha == 1 && !is_mate(beta) {
+            ((beta - stand) as f32 + set.sure + set.sure_doubt * kept.1 as f32) / 0.6
+        } else {
+            1e6
+        } as i32;
         let first = entry.map_or(Move::NONE, |e| e.mv);
         let first = if (in_check || !first.is_quiet()) && self.allows(&s, first) {
             first
@@ -1249,16 +1406,20 @@ impl Engine {
                 break;
             };
             if !in_check {
-                if (picker.stage == LOSING || m == first) && !s.wins(m, -21) {
+                if (picker.stage == LOSING || m == first) && !s.wins(m, -self.settings.q_see as i32)
+                {
                     continue;
                 }
                 // Too little to get back to alpha, even if the piece came for free.
-                if m.promotion().is_none() && stand + 328 + GAIN[s.kind_on(m.to())] <= alpha {
+                if m.promotion().is_none() && stand + short + GAIN[s.kind_on(m.to())] <= alpha {
                     continue;
                 }
             }
+            if sure <= 1000 && s.wins(m, sure) {
+                return beta;
+            }
             self.enter(ply, m);
-            let t = -self.settle(-beta, -alpha, ply + 1);
+            let t = -self.settle(-beta, -alpha, ply + 1, false);
             self.keys.pop();
             if self.aborted {
                 return 0;

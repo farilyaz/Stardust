@@ -1,14 +1,78 @@
 [
-{"name":"nodes, against the first engine, a","args":"--games 1600 --nodes 10000 --threads 4 --seed 1"},
-{"name":"nodes, against the first engine, b","args":"--games 1600 --nodes 10000 --threads 4 --seed 2"},
-{"name":"time, against the first engine, a","args":"--games 700 --ms 60 --threads 2 --seed 3"},
-{"name":"time, against the first engine, b","args":"--games 700 --ms 60 --threads 2 --seed 4"},
-{"name":"whole-ply reductions","args":"--games 1600 --nodes 10000 --threads 4 --seed 5 --theirs smooth=1 --ours smooth=0"},
-{"name":"reduce=0","args":"--games 1600 --nodes 10000 --threads 4 --seed 6 --theirs smooth=1 --ours reduce=0"},
-{"name":"mapped","args":"--games 1600 --nodes 10000 --threads 4 --seed 7 --theirs smooth=1 --ours mapped=1"},
-{"name":"walk","args":"--games 1600 --nodes 10000 --threads 4 --seed 8 --theirs smooth=1 --ours walk=8000"},
-{"name":"siblings","args":"--games 1600 --nodes 10000 --threads 4 --seed 9 --theirs smooth=1 --ours siblings=1"},
-{"name":"not proven","args":"--games 1600 --nodes 10000 --threads 4 --seed 10 --theirs smooth=1 --ours proven=0"},
-{"name":"floor=1","args":"--games 1600 --nodes 10000 --threads 4 --seed 11 --theirs smooth=1 --ours floor=1"},
-{"name":"floor=0.25","args":"--games 1600 --nodes 10000 --threads 4 --seed 12 --theirs smooth=1 --ours floor=0.25"}
+{
+"name": "nudge 0",
+"args": "nudge --games 6000 --nodes 10000 --threads 4 --seed 100"
+},
+{
+"name": "nudge 1",
+"args": "nudge --games 6000 --nodes 10000 --threads 4 --seed 101"
+},
+{
+"name": "nudge 2",
+"args": "nudge --games 6000 --nodes 10000 --threads 4 --seed 102"
+},
+{
+"name": "nudge 3",
+"args": "nudge --games 6000 --nodes 10000 --threads 4 --seed 103"
+},
+{
+"name": "nudge 4",
+"args": "nudge --games 6000 --nodes 10000 --threads 4 --seed 104"
+},
+{
+"name": "nudge 5",
+"args": "nudge --games 6000 --nodes 10000 --threads 4 --seed 105"
+},
+{
+"name": "first, nodes 0",
+"args": "duel --games 2400 --nodes 10000 --threads 4 --seed 20"
+},
+{
+"name": "first, nodes 1",
+"args": "duel --games 2400 --nodes 10000 --threads 4 --seed 21"
+},
+{
+"name": "first, time 0",
+"args": "duel --games 1000 --ms 60 --threads 2 --seed 30"
+},
+{
+"name": "first, time 1",
+"args": "duel --games 1000 --ms 60 --threads 2 --seed 31"
+},
+{
+"name": "guarded=1",
+"args": "duel --games 3000 --nodes 10000 --threads 4 --seed 40 --theirs smooth=0 --ours guarded=1"
+},
+{
+"name": "walk=8000",
+"args": "duel --games 3000 --nodes 10000 --threads 4 --seed 41 --theirs smooth=0 --ours walk=8000"
+},
+{
+"name": "look=40",
+"args": "duel --games 3000 --nodes 10000 --threads 4 --seed 42 --theirs smooth=0 --ours look=40"
+},
+{
+"name": "look=80",
+"args": "duel --games 3000 --nodes 10000 --threads 4 --seed 43 --theirs smooth=0 --ours look=80"
+},
+{
+"name": "look=150",
+"args": "duel --games 3000 --nodes 10000 --threads 4 --seed 44 --theirs smooth=0 --ours look=150"
+},
+{
+"name": "sure=60",
+"args": "duel --games 3000 --nodes 10000 --threads 4 --seed 45 --theirs smooth=0 --ours sure=60"
+},
+{
+"name": "sure=120",
+"args": "duel --games 3000 --nodes 10000 --threads 4 --seed 46 --theirs smooth=0 --ours sure=120"
+},
+{
+"name": "short=150,short_doubt=3",
+"args": "duel --games 3000 --nodes 10000 --threads 4 --seed 47 --theirs smooth=0 --ours short=150,short_doubt=3"
+},
+{
+"name": "siblings=1",
+"args": "duel --games 3000 --nodes 10000 --threads 4 --seed 48 --theirs smooth=0 --ours siblings=1"
+}
 ]
