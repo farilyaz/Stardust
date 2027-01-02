@@ -22,7 +22,7 @@ pub struct Work {
 
 /// The pieces of each side whose exchange is lost, and those whose exchange is even.
 #[inline(always)]
-fn verdicts(s: &State) -> [[Bitboard; 2]; 2] {
+pub(super) fn verdicts(s: &State) -> [[Bitboard; 2]; 2] {
     let k = &s.kinds;
     [0, 1].map(|side| {
         let (theirs, held, ours) = (&s.seen[1 - side], s.all_seen(side), s.sides[side]);
@@ -258,6 +258,84 @@ pub fn stack(s: &State) -> usize {
     let queen = |side| (s.of(side, 4) != 0) as usize;
     let few = (s.occ().count_ones() as usize).saturating_sub(2).min(31) / 4;
     few + 8 * queen(s.us()) + 16 * queen(1 - s.us())
+}
+
+/// Names of the families that `family_rows` sorts the inputs into. The first `WHOLE` make up all of
+/// them, the others are parts of those.
+pub const FAMILIES: [&str; 25] = [
+    "pieces on squares",
+    "pairs: we attack them",
+    "pairs: we protect ours",
+    "pairs: they attack us",
+    "pairs: they protect theirs",
+    "verdicts: lost",
+    "verdicts: even",
+    "pawn pairs",
+    "passed pawns",
+    "material",
+    "of pieces: the two kings",
+    "of pieces: pawns",
+    "of pieces: the others",
+    "of pairs: by pawns",
+    "of pairs: by knights",
+    "of pairs: by bishops",
+    "of pairs: by rooks",
+    "of pairs: by queens",
+    "of pairs: on pawns",
+    "of pairs: on knights",
+    "of pairs: on bishops",
+    "of pairs: on rooks",
+    "of pairs: on queens",
+    "all attack pairs",
+    "both verdicts",
+];
+pub const WHOLE: usize = 10;
+
+/// The rows that are on, by family and by whose view: 0 White's.
+pub fn family_rows(s: &State) -> Vec<[Vec<u32>; 2]> {
+    let mut out = vec![[Vec::new(), Vec::new()]; FAMILIES.len()];
+    for view in 0..2 {
+        let f = flip(s, view);
+        let b = block(s, view, f);
+        for sq in Squares(s.occ()) {
+            let row = piece_row(b, view, s.at[sq.idx()], sq.0 ^ f);
+            out[0][view].push(row);
+            out[[11, 12, 12, 12, 12, 10][s.kind_on(sq)]][view].push(row);
+        }
+        let targets = s.occ() & !s.kinds[KING];
+        for from in Squares(targets) {
+            for to in Squares(s.reach[from.idx()] & targets) {
+                let (by, on) = (s.at[from.idx()], s.at[to.idx()]);
+                let mut one = Pairs::default();
+                one.push(Pair::raw(in_pairs(by), from.0, in_pairs(on), to.0));
+                let mut seen = Seen::default();
+                let theirs = (by as usize / 6) ^ view;
+                let same = by / 6 == on / 6;
+                let family = 1 + 2 * theirs + same as usize;
+                for &row in one.seen(Color::ALL[view], f, PAIRS as u32, &mut seen) {
+                    for at in [family, 13 + by as usize % 6, 18 + on as usize % 6, 23] {
+                        out[at][view].push(row);
+                    }
+                }
+            }
+        }
+        for (side, sets) in verdicts(s).into_iter().enumerate() {
+            for (v, set) in sets.into_iter().enumerate() {
+                for sq in Squares(set) {
+                    let plane = (v * 2 + (side ^ view)) * 5 + s.kind_on(sq);
+                    let row = (VERDICTS + plane * 64) as u32 + (sq.0 ^ f) as u32;
+                    out[5 + v][view].push(row);
+                    out[24][view].push(row);
+                }
+            }
+        }
+        let pawns = Pawns::seen([s.of(view, 0), s.of(1 - view, 0)], f);
+        pawns.unlike(&Pawns::seen([0; 2], f), &mut |x| {
+            out[7 + (x as usize >= crate::inputs::PASSED) as usize][view].push(x)
+        });
+        material(s, view, &mut |x| out[9][view].push(x));
+    }
+    out
 }
 
 #[cfg(test)]

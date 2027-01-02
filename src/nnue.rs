@@ -1197,6 +1197,12 @@ impl Network {
         }
     }
 
+    /// Adds one row of the v5 network to plain sums: slow, for looking into the network.
+    pub(crate) fn add_row(&self, row: usize, to: &mut [i32]) {
+        let shift = if row < crate::inputs::PAIRS { self.shift } else { 0 };
+        to.iter_mut().zip(self.big_row(row as u32)).for_each(|(a, &w)| *a += (w as i32) << shift);
+    }
+
     /// Asks the processor to bring the start of a row into its cache. It foresees the rest by
     /// itself: asking for all of a row costs a PC 8% of its time and gains an M2 nothing.
     #[inline(always)]

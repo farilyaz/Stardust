@@ -79,132 +79,132 @@ settings! {
     /// Budget below which a position goes to quiescence, in plies.
     floor = 0.5;
     /// Far above beta: margin for each ply, plies off it when improving, share of the doubt, reach.
-    far_ply = 50.39;
-    far_better = 1.172;
+    far_ply = 44.81;
+    far_better = 1.672;
     /// And less margin for each point the score rose since our last turn.
-    far_rise = 0.0;
-    far_doubt = 0.3587;
+    far_rise = 0.09354;
+    far_doubt = 0.2361;
     far_reach = 17.5;
     /// Far below alpha: the same.
-    low_ply = 126.7;
-    low_doubt = 0.9497;
+    low_ply = 128.0;
+    low_doubt = 0.969;
     low_reach = 3.5;
     /// Passing the turn: plies less, for each ply, and for this much above beta; almost held.
-    null_base = 5.714;
-    null_ply = 0.2848;
-    null_step = 133.1;
-    near = 40.99;
+    null_base = 5.313;
+    null_ply = 0.2286;
+    null_step = 126.3;
+    near = 15.99;
     /// A capture this far above beta in a short search is believed.
-    high = 155.8;
+    high = 162.4;
     /// The last move lost this much more than expected; the line is flat below this.
-    hind = 19.71;
-    flat = 10.12;
+    hind = 18.2;
+    flat = 10.68;
     /// Quiet moves too far below alpha, with a bad history, or that lose material.
-    fut_base = -1.91;
-    fut_ply = 37.19;
-    fut_doubt = 0.4429;
-    fut_reach = 7.905;
-    hist_ply = 3431.0;
-    hist_reach = 4.035;
-    see_quiet = 21.71;
-    see_loud = 114.1;
+    fut_base = 18.09;
+    fut_ply = 45.67;
+    fut_doubt = 0.3463;
+    fut_reach = 8.069;
+    hist_ply = 3599.0;
+    hist_reach = 3.261;
+    see_quiet = 23.48;
+    see_loud = 86.52;
     /// Captures too far below alpha.
-    cap_base = 37.92;
-    cap_ply = 54.27;
-    cap_gain = 0.6;
-    cap_hist = 0.008057;
-    cap_reach = 4.889;
+    cap_base = 50.02;
+    cap_ply = 56.01;
+    cap_gain = 0.5483;
+    cap_hist = 0.008414;
+    cap_reach = 4.827;
     /// How many quiet moves are tried, and the share of it when not improving.
-    most_base = 1.65;
-    most_ply = 1.07;
-    most_worse = 0.3818;
+    most_base = 1.749;
+    most_ply = 1.147;
+    most_worse = 0.4104;
     /// Reductions, in plies.
-    red_base = 1.156;
-    red_log = 0.4496;
-    red_hist = 2.439;
-    red_margin = 0.5037;
-    red_doubt = 0.6055;
-    red_cut = 2.884;
-    red_wide = 0.328;
-    red_better = 0.1581;
-    red_blank = -0.09095;
-    red_taken = 0.6925;
-    red_loud = 1.995;
-    red_share = 0.6286;
-    red_raised = 0.8277;
-    red_close = 0.4509;
-    red_line = 0.6152;
-    close = 5.908;
+    red_base = 0.8366;
+    red_log = 0.3796;
+    red_hist = 1.839;
+    red_margin = 0.5366;
+    red_doubt = 0.743;
+    red_cut = 2.968;
+    red_wide = 0.3851;
+    red_better = 0.4006;
+    red_blank = -0.2054;
+    red_taken = 0.6603;
+    red_loud = 2.025;
+    red_share = 0.7184;
+    red_raised = 0.7568;
+    red_close = 0.5255;
+    red_line = 0.8526;
+    close = 9.556;
     /// A move holds if it is at most this much below the static score.
-    holds = 60.27;
+    holds = 66.39;
     /// The only good move: margin for each ply, and for two plies.
-    single = 1.176;
-    twice = 12.36;
+    single = 1.236;
+    twice = 8.262;
     /// A reduced move that beats the best by much is searched deeper, by little less deep.
-    deeper = 47.81;
-    less = 8.08;
+    deeper = 48.13;
+    less = 8.932;
     /// Order of quiet moves.
-    killer = 7065.0;
-    killer2 = 4450.0;
-    flee = 25800.0;
-    weigh_pawns = 0.4902;
-    weigh_one = 1.127;
-    weigh_two = 1.038;
+    killer = 7595.0;
+    killer2 = 3466.0;
+    flee = 26020.0;
+    weigh_pawns = 0.4959;
+    weigh_one = 1.026;
+    weigh_two = 0.9273;
     /// Order of captures: the share of history.
-    loud_hist = 0.06183;
+    loud_hist = 0.0602;
     /// Capture history knows whether the square is protected (1).
     guarded = 0.0;
     /// Learning: for each ply squared, each ply, at most, and more after a surprise.
-    learn = 80.93;
-    learn_flat = 189.4;
-    learn_top = 5562.0;
-    learn_loud = 31.44;
-    surprise = 0.304;
+    learn = 78.68;
+    learn_flat = 169.6;
+    learn_top = 5427.0;
+    learn_loud = 32.32;
+    surprise = 0.389;
     /// Corrections of the score: by pawns, pieces and the last moves; how fast they are learned.
-    trust_pawns = 2.764;
-    trust_side = 1.648;
-    trust_moves = 1.494;
+    trust_pawns = 2.886;
+    trust_side = 1.836;
+    trust_moves = 1.47;
     /// By which pieces hang, on both sides.
-    trust_hanging = 0.0;
-    trust_fast = 1.32;
+    trust_hanging = -0.1344;
+    trust_fast = 1.421;
     /// First window; captures in quiescence may lose this.
-    window = 11.2;
-    q_see = 30.07;
+    window = 8.2;
+    q_see = 36.33;
     // Possible reasons, none of them counted until games say that they matter.
     /// Margin far above beta: one of our pieces hangs; the network has been off, for each point.
-    far_hang = 0.0;
-    far_wrong = 0.0;
+    far_hang = 1.993;
+    far_wrong = 0.0675;
     /// Passing the turn, when one of our pieces hangs: this much further above beta.
-    null_hang = 0.0;
+    null_hang = -2.087;
     /// Far below alpha, and for quiet moves below it: one of theirs hangs.
-    low_hang = 0.0;
-    fut_hang = 0.0;
+    low_hang = -22.05;
+    fut_hang = -2.495;
     /// Share of quiet moves more when one of our pieces hangs.
-    most_hang = 0.0;
+    most_hang = -0.1279;
     /// Reductions: the replies keep refuting; the network has been off, and the score has moved, for
     /// each 100 points; the move checks; we are in check; it enters, or leaves, an attacked square.
-    red_kids = 0.0;
-    red_wrong = 0.0;
-    red_swing = 0.0;
-    red_check = 0.0;
-    red_checked = 0.0;
-    red_enter = 0.0;
-    red_leave = 0.0;
+    red_kids = -0.2341;
+    red_wrong = -0.2178;
+    red_swing = 0.03789;
+    red_check = 0.01208;
+    red_checked = -0.0275;
+    red_enter = -0.3;
+    red_leave = -0.1246;
     /// The stored search was as deep; its score was exact; ours or theirs hang; pieces are gone;
     /// a pawn nears promotion; a killer.
-    red_deep = 0.0;
-    red_exact = 0.0;
-    red_ours = 0.0;
-    red_theirs = 0.0;
-    red_phase = 0.0;
-    red_push = 0.0;
-    red_killer = 0.0;
+    red_deep = 0.01979;
+    red_exact = -0.1269;
+    red_ours = -0.05726;
+    red_theirs = -0.07176;
+    red_phase = -2.125e-05;
+    red_push = -0.2785;
+    red_killer = -0.2137;
     /// Order: pawns near promotion; rooks and queens that flee; captures of unprotected pieces.
-    key_push = 0.0;
-    key_big = 0.0;
-    loud_free = 0.0;
+    key_push = 1190.0;
+    key_big = 2491.0;
+    loud_free = -262.7;
     /// The only good move: a wider margin on the main line, for each ply.
-    single_line = 0.0;
+    single_line = -0.2129;
     /// A leaf whose doubt is above this, and could matter, gets a ply of search (0: never).
     look = 0.0;
     /// Killers are forgotten once the parent is left (1).
@@ -216,7 +216,7 @@ settings! {
     /// Order: a quiet move onto a square that something cheaper attacks loses this much.
     walk = 0.0;
     /// Quiescence: captures that stay this far below alpha are skipped, more for each point of doubt.
-    short = 328.4;
+    short = 353.7;
     short_doubt = 0.0;
     /// Quiescence: a capture that certainly wins enough to clear beta by this, and by the doubt times
     /// the next, is believed without making it (0: never).

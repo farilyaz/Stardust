@@ -6,3 +6,4 @@ pub mod search;
 pub mod state;
 pub mod table;
 pub mod uci;
+pub mod weigh;

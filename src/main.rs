@@ -264,6 +264,21 @@ fn run(cmd: &str, o: &Options) -> CliResult {
             )
         }
         "fresh" => stardust::fresh::uci::run(o.evaluator("net")?),
+        "weigh" => {
+            use stardust::fresh::weigh;
+            let files = o.text("data", "own.txt");
+            let files: Vec<&str> = files.split(',').collect();
+            let rows = weigh::read(&files, o.get("every", 1)?)?;
+            if o.has("silence") {
+                let Evaluator::Nnue(net) = o.evaluator("net")? else {
+                    return Err("needs a network".into());
+                };
+                weigh::silence(&net, &rows);
+            } else {
+                weigh::explain(&rows);
+            }
+            Ok(())
+        }
         "own-games" => {
             let book = selfplay::load_book(&o.text("book", "books/natural.txt"))?;
             stardust::fresh::probe::games(&data("own.txt")?, &book)
