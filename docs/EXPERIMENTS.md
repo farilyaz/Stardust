@@ -645,6 +645,8 @@ Everything except the network was written again, on the branch [`fresh`](https:/
 | Is the rewrite as good on its first day? | 1,400 by the clock | Level: −0.5 ± 9 |
 | Do the old numbers fit this network? 68 settings nudged at once | 18,000 | **No.** Squared effects add up to 208, chance gives 68 ± 12. The new centre: **+16.8 (+10.5 to +23.1)** in 4,000 other games |
 | And now, against the first engine? | 2,000 by the clock, 60 ms a move | **+17 (+10 to +25)**. At equal positions level: −1 ± 5 at 10,000 a move, −6 ± 9 at 40,000 |
+| Nudged again, 36,000 games at 10,000 positions | 4,000 and 1,600 | Against the first centre **+26.3 (+19.8 to +32.8)** at 10,000 positions and **+17.2 (+9.0 to +25.4)** at 40,000 |
+| That second centre against the first engine, with more time | 1,440 and 3,194 | Only +5 ± 7 at 250 ms a move and +6 ± 6 at 40,000 positions. Tuning with short searches partly fits short searches, and its positions cost 7% more to judge |
 | Move history that knows whether a move leaves or enters an attacked square | 1,600 | **+16.5 (+6 to +27)**, kept |
 | Depth in fractions of a ply instead of whole plies | 1,600 | −9 ± 10 |
 | Capture history that knows whether the piece is protected | 3,000 | −10 ± 8 |

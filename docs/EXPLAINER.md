@@ -8,7 +8,7 @@ Written on 3 January 2027, for anyone who knows chess but not engines. It covers
 |---|---|---|
 | Version 5 computes the same answers faster | 3 to 8% faster on PCs | `main` |
 | A new search, in two steps | +55, then another +18, at 10,000 positions a move; +38 and +24 at 40,000 | `main` |
-| A second engine: everything except the network is new | level with `main` on day one, +17 (+10 to +25) after its first tuning, at 60 ms a move | branch `fresh` |
+| A second engine: everything except the network is new | level with `main` on day one; after the first tuning +17 (+10 to +25) at 60 ms a move; after the second +5 ± 7 at 250 ms a move | branch `fresh` |
 | Its 68 search numbers tuned together, by games | +17, then another +26, at 10,000 positions a move, each against its own version before | branch `fresh` |
 | What the clock should react to | changes of mind and falling scores, worth 34 ± 7; not the network's doubt | both |
 | Which inputs version 5 uses, and what it misses | piece squares and material carry it; the simple facts we could think of would remove 1 to 2% of its error | below |
@@ -53,7 +53,7 @@ What can be better is *what is remembered*. Version 5 asks for every attack on t
 
 ### Moves cost fewer changes
 
-After a move the network is not computed again; only what changed is added or taken away. The new engine reads those changes off two boards that already know their attacks. On PCs this makes the whole engine 6 to 7% faster than the main one.
+After a move the network is not computed again; only what changed is added or taken away. The new engine reads those changes off two boards that already know their attacks. On PCs this made the whole engine 6 to 7% faster than the main one at first. The numbers of the second tuning then led it to positions that cost more to judge, and the lead was gone: speed depends on where a search goes, too.
 
 ### One table instead of two
 
@@ -78,7 +78,7 @@ Trying one number at a time would take thousands of games for each. Instead, **i
 | 2, 10,000 | 36,000 | 191 | 68 ± 12 | **+26.3** (+19.8 to +32.8); +17.2 (+9.0 to +25.4) at 40,000 |
 | 3, 30,000, and 26 more numbers | 29,350 | 324 | 94 ± 14 | being played |
 
-The result is always tested in separate games. The biggest lesson: the numbers inherited from older networks did not suit version 5, and the strongest pull came from a rule of trust: when the score is high *and rising*, cut sooner.
+The result is always tested in separate games. **The gain shrinks with more time.** Against the main engine, the numbers of the second round are only +5 ± 7 ahead at 250 ms a move (1,440 games) and +6 ± 6 at 40,000 positions (3,194 games). Short searches teach what suits short searches, so the third round uses 30,000 positions. The biggest lesson: the numbers inherited from older networks did not suit version 5, and the strongest pull came from a rule of trust: when the score is high *and rising*, cut sooner.
 
 The games run on **the Lab**, a small system that plays them on GitHub's free computers for public projects, about 1,600 games in a quarter of an hour for each job. It has cost nothing.
 
